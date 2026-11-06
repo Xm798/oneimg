@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"oneimg/backend/middlewares/sessionstore"
 	"oneimg/backend/models"
 	"oneimg/backend/services"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	gsessions "github.com/gorilla/sessions"
 	"gorm.io/gorm"
 )
 
@@ -94,7 +96,7 @@ func (s *Server) login(c *gin.Context) {
 		writeProblem(c, http.StatusInternalServerError, "account_read_failed", "无法读取账户")
 		return
 	}
-	if err := s.saveSession(c, &user); err != nil {
+	if err := s.establishSession(c, &user); err != nil {
 		writeProblem(c, http.StatusInternalServerError, "session_save_failed", "无法保存登录会话")
 		return
 	}
@@ -138,12 +140,11 @@ func (s *Server) register(c *gin.Context) {
 func (s *Server) logout(c *gin.Context) {
 	session := sessions.Default(c)
 	session.Clear()
+	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), SameSite: http.SameSiteStrictMode})
 	if err := session.Save(); err != nil {
 		writeProblem(c, http.StatusInternalServerError, "session_clear_failed", "无法退出登录")
 		return
 	}
-	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), SameSite: http.SameSiteStrictMode})
-	_ = session.Save()
 	c.SetSameSite(http.SameSiteStrictMode)
 	c.SetCookie(csrfCookieName, "", -1, "/", "", strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), false)
 	writeNoContent(c)
@@ -223,7 +224,18 @@ func (s *Server) updateMe(c *gin.Context) {
 	writeData(c, http.StatusOK, gin.H{"user": toUserDTO(updated), "reauthentication_required": true}, nil)
 }
 
-func (s *Server) saveSession(c *gin.Context, user *models.User) error {
+// gorillaBacked is implemented by gin-contrib's session; its Session method is not on the public interface.
+type gorillaBacked interface{ Session() *gsessions.Session }
+
+func sessionStore(c *gin.Context) (*gsessions.Session, *sessionstore.Store) {
+	gs := sessions.Default(c).(gorillaBacked).Session()
+	return gs, gs.Store().(*sessionstore.Store)
+}
+
+// establishSession issues a fresh session ID, so only IDs created at authentication carry a login.
+func (s *Server) establishSession(c *gin.Context, user *models.User) error {
+	gs, store := sessionStore(c)
+	store.Regenerate(gs)
 	session := sessions.Default(c)
 	session.Set("user_id", user.ID)
 	session.Set("user_role", user.Role)

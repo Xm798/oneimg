@@ -61,12 +61,12 @@ func writeProblem(c *gin.Context, status int, code, detail string, fields ...Fie
 		Detail:    detail,
 		Code:      code,
 		Instance:  c.Request.URL.Path,
-		RequestID: requestID(c),
+		RequestID: RequestID(c),
 		Errors:    fields,
 	})
 }
 
-func requestID(c *gin.Context) string {
+func RequestID(c *gin.Context) string {
 	value, _ := c.Get(contextRequestID)
 	id, _ := value.(string)
 	return id

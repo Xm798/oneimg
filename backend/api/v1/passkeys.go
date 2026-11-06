@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"oneimg/backend/middlewares/sessionstore"
 	"oneimg/backend/models"
 	"oneimg/backend/services"
 	passkeyutil "oneimg/backend/utils/passkeys"
@@ -51,7 +52,7 @@ func (s *Server) passkeyLoginOptions(c *gin.Context) {
 		return
 	}
 	if err := savePasskeyCeremony(c, passkeyLoginKey, passkeyCeremony{Session: *data}); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_session_failed", "无法保存 Passkey 登录挑战")
+		writeCeremonySaveError(c, err, "无法保存 Passkey 登录挑战")
 		return
 	}
 	writeData(c, http.StatusOK, gin.H{"options": options.Response}, nil)
@@ -88,7 +89,7 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录失败")
 		return
 	}
-	if err := s.saveSession(c, &passkeyUser.Account); err != nil {
+	if err := s.establishSession(c, &passkeyUser.Account); err != nil {
 		writeProblem(c, http.StatusInternalServerError, "session_save_failed", "无法保存登录会话")
 		return
 	}
@@ -137,7 +138,7 @@ func (s *Server) passkeyRegistrationOptions(c *gin.Context) {
 		return
 	}
 	if err := savePasskeyCeremony(c, passkeyRegistrationKey, passkeyCeremony{Session: *data, UserID: user.ID, Name: name}); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_session_failed", "无法保存 Passkey 注册挑战")
+		writeCeremonySaveError(c, err, "无法保存 Passkey 注册挑战")
 		return
 	}
 	writeData(c, http.StatusOK, gin.H{"options": options.Response}, nil)
@@ -272,13 +273,20 @@ func savePasskeyCeremony(c *gin.Context, key string, ceremony passkeyCeremony) e
 	return session.Save()
 }
 
-func consumePasskeyCeremony(c *gin.Context, key string) (passkeyCeremony, error) {
-	session := sessions.Default(c)
-	value := session.Get(key)
-	session.Delete(key)
-	if err := session.Save(); err != nil {
-		return passkeyCeremony{}, err
+func writeCeremonySaveError(c *gin.Context, err error, detail string) {
+	if errors.Is(err, sessionstore.ErrSessionGone) {
+		writeProblem(c, http.StatusUnauthorized, "invalid_session", "登录会话已失效")
+		return
 	}
+	writeProblem(c, http.StatusInternalServerError, "passkey_session_failed", detail)
+}
+
+// consumePasskeyCeremony removes the ceremony from the store without writing a
+// cookie, so a successful login sends exactly one session cookie and a replay finds nothing.
+func consumePasskeyCeremony(c *gin.Context, key string) (passkeyCeremony, error) {
+	gs, store := sessionStore(c)
+	value, _ := store.Take(gs.ID, key)
+	delete(gs.Values, key)
 	raw, ok := value.(string)
 	if !ok || raw == "" {
 		return passkeyCeremony{}, errors.New("ceremony not found")

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"strings"
@@ -25,9 +26,18 @@ var (
 type AccountService struct {
 	db           *gorm.DB
 	recoveryPath string
+	compare      func(hash, password []byte) error
+	// dummyHash is compared for unknown usernames so a miss costs the same bcrypt work as a wrong password.
+	dummyHash []byte
 }
 
-func NewAccountService(db *gorm.DB) *AccountService { return &AccountService{db: db} }
+func NewAccountService(db *gorm.DB) *AccountService {
+	dummy, err := bcrypt.GenerateFromPassword([]byte(rand.Text()), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return &AccountService{db: db, compare: bcrypt.CompareHashAndPassword, dummyHash: dummy}
+}
 
 func (s *AccountService) Get(id int) (models.User, error) {
 	var user models.User
@@ -53,9 +63,10 @@ func (s *AccountService) Authenticate(username, password string) (models.User, e
 	}
 	var user models.User
 	if err := s.db.Where("username = ?", username).First(&user).Error; err != nil {
+		_ = s.compare(s.dummyHash, []byte(password))
 		return models.User{}, ErrInvalidCredentials
 	}
-	if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) != nil {
+	if s.compare([]byte(user.Password), []byte(password)) != nil {
 		return models.User{}, ErrInvalidCredentials
 	}
 	if !activeRole(user.Role) {

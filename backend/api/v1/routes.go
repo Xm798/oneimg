@@ -2,7 +2,6 @@ package v1
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,22 +14,22 @@ func (s *Server) Register(engine *gin.Engine) {
 	public.GET("/images/random", s.randomImagesPlaceholder)
 
 	authPublic := v1.Group("/auth")
-	authPublic.POST("/login", s.limitByIP("login", 10, 5*time.Minute), s.login)
-	authPublic.POST("/register", s.limitByIP("register", 5, time.Hour), s.register)
-	authPublic.POST("/passkeys/login/options", s.limitByIP("passkey-login", 10, 5*time.Minute), s.passkeyLoginOptions)
-	authPublic.POST("/passkeys/login/verify", s.limitByIP("passkey-login", 10, 5*time.Minute), s.passkeyLoginVerify)
+	authPublic.POST("/login", s.limitByIP("login"), s.login)
+	authPublic.POST("/register", s.limitByIP("register"), s.register)
+	authPublic.POST("/passkeys/login/options", s.limitByIP("passkey-login"), s.passkeyLoginOptions)
+	authPublic.POST("/passkeys/login/verify", s.limitByIP("passkey-login"), s.passkeyLoginVerify)
 
 	auth := v1.Group("")
 	auth.Use(s.requireAuth(), s.limitBearer, s.csrfProtection())
 	auth.POST("/auth/logout", requireSession(), s.logout)
 	auth.GET("/me", s.me)
-	auth.PATCH("/me", requireSession(), s.limitByPrincipal("password-change", 5, 5*time.Minute), s.updateMe)
+	auth.PATCH("/me", requireSession(), s.limitByPrincipal("password-verify"), s.updateMe)
 	auth.GET("/me/passkeys", requireSession(), s.listPasskeys)
-	auth.POST("/me/passkeys/registration/options", requireSession(), s.passkeyRegistrationOptions)
+	auth.POST("/me/passkeys/registration/options", requireSession(), s.limitByPrincipal("password-verify"), s.passkeyRegistrationOptions)
 	auth.POST("/me/passkeys/registration/verify", requireSession(), s.passkeyRegistrationVerify)
 	auth.PATCH("/me/passkeys/:id", requireSession(), s.renamePasskey)
-	auth.POST("/me/passkeys/:id/revoke", requireSession(), s.revokePasskey)
-	auth.PUT("/me/avatar", requireSession(), s.limitByPrincipal("avatar", 10, time.Minute), s.updateMyAvatar)
+	auth.POST("/me/passkeys/:id/revoke", requireSession(), s.limitByPrincipal("password-verify"), s.revokePasskey)
+	auth.PUT("/me/avatar", requireSession(), s.limitByPrincipal("avatar"), s.updateMyAvatar)
 	auth.DELETE("/me/avatar", requireSession(), s.deleteMyAvatar)
 	auth.GET("/me/tokens", requireSession(), s.listTokens)
 	auth.POST("/me/tokens", requireSession(), s.createToken)
@@ -38,11 +37,11 @@ func (s *Server) Register(engine *gin.Engine) {
 
 	auth.GET("/upload-options", requireScope("images:write"), s.uploadOptions)
 	auth.GET("/images", requireScope("images:read"), s.listImages)
-	auth.POST("/images", requireScope("images:write"), s.limitByPrincipal("upload", 30, time.Minute), s.uploadImages)
+	auth.POST("/images", requireScope("images:write"), s.limitByPrincipal("upload"), s.uploadImages)
 	auth.GET("/images/:id", requireScope("images:read"), s.getImage)
 	auth.DELETE("/images/:id", requireScope("images:delete"), s.deleteImage)
 	auth.GET("/image-storages", requireScope("images:read"), s.listImageStorages)
-	auth.POST("/image-imports", requireScope("images:write"), s.limitByPrincipal("upload", 30, time.Minute), s.importImage)
+	auth.POST("/image-imports", requireScope("images:write"), s.limitByPrincipal("upload"), s.importImage)
 	auth.PUT("/images/:id/tags/:tag_id", requireScope("images:write"), s.putImageTag)
 	auth.DELETE("/images/:id/tags/:tag_id", requireScope("images:write"), s.deleteImageTag)
 	auth.PATCH("/images/tags", requireScope("images:write"), s.patchImageTags)

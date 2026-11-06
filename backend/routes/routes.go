@@ -2,6 +2,7 @@ package routes
 
 import (
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,12 +34,14 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	}
 	r.HandleMethodNotAllowed = true
 	v1Server := apiV1.NewServer(system.Services)
+	media.RequestID = apiV1.RequestID
 
 	// 基础中间件
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 	r.Use(middlewares.SessionMiddleware(cfg))
 	r.Use(apiV1.RequestIDMiddleware())
+	r.Use(securityHeaders())
 	r.Use(v1Server.OriginProtection())
 
 	// 跨域配置
@@ -85,9 +88,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 		}
 		c.Data(http.StatusOK, "application/json; charset=utf-8", jsonContent)
 	})
-	r.GET("/api/docs", func(c *gin.Context) {
-		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html><html><head><meta charset="utf-8"><title>OneImg API</title><link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head><body><div id="swagger-ui"></div><script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script><script>SwaggerUIBundle({url:'/api/openapi.yaml',dom_id:'#swagger-ui',deepLinking:true,persistAuthorization:true})</script></body></html>`))
-	})
+	r.GET("/api/docs", serveAPIDocs)
 	r.NoMethod(v1Server.MethodNotAllowed)
 
 	// 前端SPA路由与图片代理逻辑集成
@@ -109,11 +110,12 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 		// 3. 回退到前端 SPA 页面
 		indexContent, err := fs.ReadFile(distFS, "index.html")
 		if err != nil {
-			c.String(http.StatusInternalServerError, "加载前端页面失败：%s", err)
+			log.Printf("spa_error code=spa_index_read request_id=%s", apiV1.RequestID(c))
+			c.String(http.StatusInternalServerError, "加载前端页面失败")
 			return
 		}
 
-		// 返回HTML内容
+		pageSecurityHeaders(c.Writer.Header())
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, string(indexContent))
 	})

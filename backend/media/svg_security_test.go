@@ -52,6 +52,10 @@ func TestRemoteSVGMIMEProtectsNonSVGExtension(t *testing.T) {
 				proxyWebDAVFile(c, "legacy.png", "image/png", 0, models.Buckets{Type: "webdav", Config: map[string]any{"webdav_url": upstream.URL}})
 			}
 			c.Writer.WriteHeaderNow()
+			if test.status == 416 {
+				assertBodylessError(t, w, 416)
+				continue
+			}
 			if w.Code != test.status || w.Header().Get("Content-Type") != "image/svg+xml" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Content-Security-Policy") == "" {
 				t.Fatal(storage, test, w.Code, w.Header())
 			}
@@ -95,10 +99,22 @@ func TestLegacySVGPolicyOnGETHEADRangeAndValidation(t *testing.T) {
 			if w.Code != test.status {
 				t.Fatal(storage, test, w.Code)
 			}
+			if test.status == 416 {
+				assertBodylessError(t, w, 416)
+				continue
+			}
 			h := w.Header()
 			if h.Get("Content-Type") != "image/svg+xml" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "sandbox; default-src 'none'") || h.Get("Cache-Control") != "no-cache, max-age=0, must-revalidate" {
 				t.Fatal(h)
 			}
 		}
+	}
+}
+
+func assertBodylessError(t *testing.T, w *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	h := w.Header()
+	if w.Code != status || h.Get("Content-Type") != "" || h.Get("Content-Security-Policy") != "" || h.Get("Cache-Control") != "no-store" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(w.Code, h)
 	}
 }

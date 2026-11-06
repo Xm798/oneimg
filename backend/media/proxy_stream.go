@@ -40,8 +40,13 @@ func mediaHeaders(c *gin.Context, mime, storage string) {
 		}
 	} else {
 		c.Header("Cache-Control", "public, max-age=31536000")
+		// An empty Content-Type lets net/http sniff stored bytes into text/html or text/xml on the app origin.
+		if mime = strings.TrimSpace(mime); mime == "" {
+			mime = "application/octet-stream"
+		}
 	}
 	c.Header("Content-Type", mime)
+	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("X-Storage-Type", storage)
 	c.Header("Access-Control-Allow-Origin", "*")
 	c.Header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
@@ -129,7 +134,7 @@ func requestedRange(c *gin.Context) string {
 
 func rangeError(c *gin.Context, size int64) {
 	c.Header("Content-Range", fmt.Sprintf("bytes */%d", size))
-	c.Status(http.StatusRequestedRangeNotSatisfiable)
+	writeStatus(c, http.StatusRequestedRangeNotSatisfiable, nil)
 }
 
 func proxyR2File(c *gin.Context, key, mime string, _ int64, bucket models.Buckets, client *awss3.Client) {
@@ -139,28 +144,28 @@ func proxyS3File(c *gin.Context, key, mime string, _ int64, bucket models.Bucket
 	proxyObject(c, key, mime, bucket, client, buckets.ConvertToS3Bucket(bucket.Config).S3Bucket)
 }
 
-func objectError(c *gin.Context, err error) {
-	status := http.StatusBadGateway
+func objectError(c *gin.Context, err error, bucket models.Buckets) {
 	var response *smithyhttp.ResponseError
 	if errors.As(err, &response) {
 		switch response.HTTPStatusCode() {
 		case 403, 404, 416:
-			status = response.HTTPStatusCode()
+			writeStatus(c, response.HTTPStatusCode(), nil)
+			return
 		}
 	}
-	c.Status(status)
+	writeStatus(c, http.StatusBadGateway, bucketFailure("media_object_read", bucket))
 }
 
 func proxyObject(c *gin.Context, key, mime string, bucket models.Buckets, client *awss3.Client, name string) {
 	key = strings.TrimPrefix(key, "/")
 	if key == "" || name == "" {
-		c.Status(http.StatusInternalServerError)
+		writeStatus(c, http.StatusInternalServerError, bucketFailure("media_object_config", bucket))
 		return
 	}
 	ctx := c.Request.Context()
 	meta, err := client.HeadObject(ctx, &awss3.HeadObjectInput{Bucket: aws.String(name), Key: aws.String(key)})
 	if err != nil {
-		objectError(c, err)
+		objectError(c, err, bucket)
 		return
 	}
 	size := aws.ToInt64(meta.ContentLength)
@@ -196,7 +201,7 @@ func proxyObject(c *gin.Context, key, mime string, bucket models.Buckets, client
 		if partial {
 			c.Header("Content-Range", fmt.Sprintf("bytes */%d", size))
 		}
-		objectError(c, err)
+		objectError(c, err, bucket)
 		return
 	}
 	defer resp.Body.Close()
@@ -215,16 +220,23 @@ func proxyObject(c *gin.Context, key, mime string, bucket models.Buckets, client
 func proxyWebDAVFile(c *gin.Context, path, mime string, _ int64, bucket models.Buckets) {
 	cfg := buckets.ConvertToWebDavBucket(bucket.Config)
 	if cfg.WebdavURL == "" {
-		c.Status(http.StatusInternalServerError)
+		writeStatus(c, http.StatusInternalServerError, bucketFailure("media_webdav_config", bucket))
 		return
 	}
 	client := webdav.Client(webdav.Config{BaseURL: cfg.WebdavURL, Username: cfg.WebdavUser, Password: cfg.WebdavPass, Timeout: 30 * time.Second})
 	resp, err := client.WebDAVMedia(c.Request.Context(), path, c.Request.Method, requestedRange(c), c.GetHeader("If-Range"), c.GetHeader("If-None-Match"), c.GetHeader("If-Modified-Since"))
 	if err != nil {
-		c.Status(http.StatusBadGateway)
+		writeStatus(c, http.StatusBadGateway, bucketFailure("media_webdav_read", bucket))
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			c.Header("Content-Range", resp.Header.Get("Content-Range"))
+		}
+		writeStatus(c, resp.StatusCode, nil)
+		return
+	}
 	if isSVGMIME(resp.Header.Get("Content-Type")) {
 		mime = "image/svg+xml"
 	}
@@ -249,13 +261,13 @@ func proxyFTPFile(c *gin.Context, path, mime string, bucket models.Buckets) {
 	defer util.Close()
 	client, err := util.GetClient()
 	if err != nil {
-		c.Status(http.StatusBadGateway)
+		writeStatus(c, http.StatusBadGateway, bucketFailure("media_ftp_read", bucket))
 		return
 	}
 	path = cleanFTPPath(path)
 	size, err := client.FileSize(path)
 	if err != nil {
-		c.Status(http.StatusBadGateway)
+		writeStatus(c, http.StatusBadGateway, bucketFailure("media_ftp_read", bucket))
 		return
 	}
 	raw := requestedRange(c)
@@ -282,7 +294,7 @@ func proxyFTPFile(c *gin.Context, path, mime string, bucket models.Buckets) {
 		length = size
 	}
 	if err != nil {
-		c.Status(http.StatusBadGateway)
+		writeStatus(c, http.StatusBadGateway, bucketFailure("media_ftp_read", bucket))
 		return
 	}
 	// SetDeadline interrupts blocked data reads without racing Response.Close's control commands.

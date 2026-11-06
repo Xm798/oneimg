@@ -8,5 +8,5 @@ type Server struct {
 }
 
 func NewServer(services *services.Services) *Server {
-	return &Server{services: services, limiter: newRateLimiter()}
+	return &Server{services: services, limiter: newRateLimiter(defaultRatePolicies)}
 }

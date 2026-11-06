@@ -2,7 +2,6 @@ package media
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -58,7 +57,7 @@ func ImageProxy(c *gin.Context) bool {
 	// 获取配置信息
 	setting, setErr := settings.GetSettings()
 	if setErr != nil {
-		c.JSON(http.StatusInternalServerError, mediaError(500, fmt.Sprintf("获取系统配置失败: %v", setErr)))
+		writeError(c, http.StatusInternalServerError, "图片服务暂不可用", &mediaFailure{code: "media_setting_load", backend: imageModel.Storage, bucketID: imageModel.BucketId})
 		return true
 	}
 
@@ -66,7 +65,7 @@ func ImageProxy(c *gin.Context) bool {
 	if setting.RefererWhiteEnable && setting.RefererWhiteList != "" {
 		// 校验Referer白名单
 		if !checkReferer(c.Request.Referer(), setting.RefererWhiteList, GetSelfDomain(c)) {
-			c.JSON(http.StatusForbidden, mediaError(403, "来源非法"))
+			writeError(c, http.StatusForbidden, "来源非法", nil)
 			return true
 		}
 	}
@@ -79,11 +78,11 @@ func ImageProxy(c *gin.Context) bool {
 	// 获取存储配置
 	var bucket models.Buckets
 	if err := db.DB.Where("id = ?", imageModel.BucketId).First(&bucket).Error; err != nil {
+		code := "media_bucket_lookup"
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusForbidden, mediaError(400, "存储配置不存在"))
-			return true
+			code = "media_bucket_missing"
 		}
-		c.JSON(http.StatusForbidden, mediaError(400, "存储配置查询失败"))
+		writeError(c, http.StatusInternalServerError, "存储配置不可用", &mediaFailure{code: code, backend: imageModel.Storage, bucketID: imageModel.BucketId})
 		return true
 	}
 
@@ -110,7 +109,7 @@ func ImageProxy(c *gin.Context) bool {
 		// 初始化S3客户端
 		s3Client, err := s3.NewS3Client(setting, bucket)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, mediaError(500, fmt.Sprintf("R2客户端初始化失败: %v", err)))
+			writeError(c, http.StatusInternalServerError, "存储配置不可用", bucketFailure("media_s3_client_init", bucket))
 			return true
 		}
 		proxyR2File(c, imageUrl, mimeType, imageModel.FileSize, bucket, s3Client)
@@ -119,7 +118,7 @@ func ImageProxy(c *gin.Context) bool {
 		// 初始化S3客户端
 		s3Client, err := s3.NewS3Client(setting, bucket)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, mediaError(500, fmt.Sprintf("S3客户端初始化失败: %v", err)))
+			writeError(c, http.StatusInternalServerError, "存储配置不可用", bucketFailure("media_s3_client_init", bucket))
 			return true
 		}
 		// 代理S3/R2文件
@@ -129,7 +128,7 @@ func ImageProxy(c *gin.Context) bool {
 		proxyFTPFile(c, imageUrl, mimeType, bucket)
 
 	default:
-		c.JSON(http.StatusUnprocessableEntity, mediaError(422, fmt.Sprintf("不支持的存储类型: %s", imageModel.Storage)))
+		writeError(c, http.StatusInternalServerError, "存储配置不可用", &mediaFailure{code: "media_unsupported_storage", backend: imageModel.Storage, bucketID: bucket.Id})
 	}
 
 	return true
@@ -153,15 +152,15 @@ func proxyLocalFile(c *gin.Context, realPath string, mimeType string) {
 
 	fileInfo, err := os.Stat(fullPath)
 	if os.IsNotExist(err) {
-		c.JSON(http.StatusNotFound, mediaError(404, "文件不存在"))
+		writeError(c, http.StatusNotFound, "文件不存在", nil)
 		return
 	} else if err != nil {
-		c.JSON(http.StatusInternalServerError, mediaError(500, "文件状态验证失败"))
+		writeError(c, http.StatusInternalServerError, "文件状态验证失败", &mediaFailure{code: "media_local_stat", backend: "default"})
 		return
 	}
 
 	if fileInfo.IsDir() {
-		c.JSON(http.StatusForbidden, mediaError(403, "文件不可访问"))
+		writeError(c, http.StatusForbidden, "文件不可访问", nil)
 		return
 	}
 

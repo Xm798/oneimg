@@ -3,18 +3,20 @@ package middlewares
 import (
 	"net/http"
 	"oneimg/backend/config"
+	"oneimg/backend/middlewares/sessionstore"
+	passkeyutil "oneimg/backend/utils/passkeys"
 	"strings"
 
 	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/memstore"
 	"github.com/gin-gonic/gin"
 )
 
+// maxAnonymousSessions bounds pending passkey ceremonies; a full table evicts the oldest.
+const maxAnonymousSessions = 10000
+
 // SessionMiddleware 配置session中间件
 func SessionMiddleware(cfg *config.Config) gin.HandlerFunc {
-	store := memstore.NewStore(
-		[]byte(cfg.SessionSecret),
-	)
+	store := sessionstore.NewStore([]byte(cfg.SessionSecret), passkeyutil.CeremonyTimeout, maxAnonymousSessions)
 
 	store.Options(sessions.Options{
 		MaxAge:   24 * 60 * 60, // 24小时，单位秒

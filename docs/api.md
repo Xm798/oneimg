@@ -171,4 +171,4 @@ unset ONEIMG_TOKEN
 | OpenAPI JSON | `https://oneimg.example.com/api/openapi.json` |
 | Swagger UI | `https://oneimg.example.com/api/docs` |
 
-仓库契约源文件为 [api/openapi.yaml](../api/openapi.yaml)。Swagger UI 的界面资源由外部 CDN 加载；无外网环境可直接读取 YAML / JSON 契约。新增接口或生成客户端的维护方式见[开发指南](development.md#接口契约与客户端生成)。
+仓库契约源文件为 [api/openapi.yaml](../api/openapi.yaml)。Swagger UI 从 jsDelivr 加载固定版本并校验完整性；CDN 不可达时页面为空白，可直接读取 YAML / JSON 契约。在 Swagger UI 中填写的令牌只保存在当前页面，刷新后需重新填写。新增接口或生成客户端的维护方式见[开发指南](development.md#接口契约与客户端生成)。
