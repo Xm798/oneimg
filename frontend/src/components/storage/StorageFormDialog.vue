@@ -25,7 +25,8 @@ interface FieldDef {
 const directFields = (type: 's3' | 'r2'): FieldDef[] => [
   { key: `${type}_endpoint`, label: 'Endpoint', wide: true, placeholder: 'https://…' },
   { key: `${type}_bucket`, label: 'Bucket' },
-  { key: 'public_domain', label: '直链域名', optional: true, placeholder: '留空则经 OneImg 访问', hint: '存储桶绑定的公开域名，浏览器直接访问' },
+  { key: `${type}_region`, label: 'Region', optional: true, placeholder: type === 's3' ? 'us-east-1' : 'auto', hint: '签名使用的区域，留空使用默认值' },
+  { key: 'public_domain', label: '直链域名', wide: true, optional: true, placeholder: '留空则经 OneImg 访问', hint: '存储桶绑定的公开域名，浏览器直接访问' },
   { key: `${type}_access_key`, label: 'Access Key', secret: true },
   { key: `${type}_secret_key`, label: 'Secret Key', secret: true },
 ]
