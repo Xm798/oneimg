@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
-import { api, type Image } from '@/api/client.ts'
+import { api, type Image, type ListImagesQuery } from '@/api/client.ts'
 import BatchCopyDialog from '@/components/gallery/BatchCopyDialog.vue'
 import BatchTagDialog from '@/components/gallery/BatchTagDialog.vue'
 import GalleryFilters from '@/components/gallery/GalleryFilters.vue'
@@ -15,8 +15,9 @@ import { LINK_FORMATS, useLinkFormat } from '@/composables/useLinkFormat'
 import { useSession } from '@/composables/useSession'
 import { loadTags, tagById, tagColor } from '@/composables/useTags'
 import { formatBytes, formatCount, formatDateTime, formatDay } from '@/utils/format'
-import { copyMediaText, isVideo, mediaLink, safeMediaURL } from '@/utils/media'
+import { copyMediaText, isVideo, mediaLink, previewURL, safeMediaURL } from '@/utils/media'
 import { canManageImage, hasPermission, ROLE_ADMIN } from '@/utils/permissions.ts'
+import { first, positiveInt } from '@/utils/query'
 
 const PAGE_SIZE = 20
 const VIEW_KEY = 'gallery-view'
@@ -37,8 +38,6 @@ const tagPermissions = computed(() => ({
 const canManageTags = computed(() => tagPermissions.value.create || tagPermissions.value.update || tagPermissions.value.delete)
 
 /* ---------- 筛选条件（同步到地址栏，书签和「在图库中查看」可用） ---------- */
-const first = (value: LocationQuery[string]) => (Array.isArray(value) ? value[0] : value) ?? ''
-const positiveInt = (value: string) => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : null }
 const pick = <T extends string>(value: string, allowed: readonly T[], fallback: T) => (allowed as readonly string[]).includes(value) ? value as T : fallback
 
 const filterFromQuery = (query: LocationQuery): GalleryFilter => ({
@@ -80,15 +79,15 @@ const loadImages = async () => {
   loading.value = true
   loadError.value = ''
   const sort = SORT_OPTIONS.find(option => option.value === filter.sort) ?? SORT_OPTIONS[0]
-  const params = new URLSearchParams({ page: String(page.value), page_size: String(PAGE_SIZE), sort: sort.sort, order: sort.order })
-  if (filter.type !== 'all') params.set('media_type', filter.type)
-  if (filter.tags.length) params.set('tag_ids', filter.tags.join(','))
-  if (filter.untagged) params.set('untagged', 'true')
-  if (filter.storage) params.set('bucket_id', String(filter.storage))
-  if (isAdmin.value && filter.role !== 'all') params.set('uploader_role', filter.role === 'admin' ? '1' : '3')
-  if (committedQ.value) params.set('q', committedQ.value)
+  const query: ListImagesQuery = { page: page.value, page_size: PAGE_SIZE, sort: sort.sort, order: sort.order }
+  if (filter.type !== 'all') query.media_type = filter.type
+  if (filter.tags.length) query.tag_ids = filter.tags.join(',')
+  if (filter.untagged) query.untagged = true
+  if (filter.storage) query.bucket_id = filter.storage
+  if (isAdmin.value && filter.role !== 'all') query.uploader_role = filter.role === 'admin' ? 1 : 3
+  if (committedQ.value) query.q = committedQ.value
   try {
-    const result = await api.listImagesPage(params.toString())
+    const result = await api.listImagesPage(query)
     if (seq !== requestSeq) return
     images.value = Array.isArray(result.data) ? result.data : []
     total.value = result.meta?.pagination?.total ?? images.value.length
@@ -374,7 +373,7 @@ onBeforeUnmount(() => {
                     @dblclick="openViewer(image)"
                     @keydown.space.prevent="toggleSelected(image.id)"
                   >
-                    <MediaThumb :src="image.thumbnail || image.poster || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
+                    <MediaThumb :src="previewURL(image)" :alt="name(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
                   </button>
                   <button
                     type="button"
@@ -444,7 +443,7 @@ onBeforeUnmount(() => {
                 <td>
                   <div class="flex min-w-0 items-center gap-3">
                     <button type="button" class="h-10 w-10 flex-none overflow-hidden rounded-lg border border-oi-line" :aria-label="`放大查看 ${name(image)}`" @click="openViewer(image)">
-                      <MediaThumb :src="image.thumbnail || image.poster || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full" />
+                      <MediaThumb :src="previewURL(image)" :alt="name(image)" :video="isVideo(image)" class="h-full w-full" />
                     </button>
                     <button type="button" class="min-w-0 text-left" :aria-label="`查看详情 ${name(image)}`" @click="inspect(image)">
                       <span class="block max-w-[260px] truncate font-[540] text-oi-ink">{{ name(image) }}</span>

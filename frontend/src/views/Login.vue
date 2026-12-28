@@ -6,6 +6,7 @@ import { api, errorMessage, type User } from '@/api/client.ts'
 import AuthCard from '@/components/auth/AuthCard.vue'
 import { isPasskeyCancellation, safeRedirect } from '@/components/auth/auth'
 import { UiButton, UiInput, UiPasswordInput } from '@/components/ui'
+import { setSessionUser, toSessionUser } from '@/composables/useSession'
 
 const route = useRoute()
 const username = ref(typeof route.query.username === 'string' ? route.query.username : '')
@@ -17,15 +18,9 @@ const passkeyAvailable = ref(false)
 const passkeySupported = ref(false)
 const passwordInput = ref<InstanceType<typeof UiPasswordInput> | null>(null)
 
-// 登录信息存在 localStorage 的 userInfo 里，整页跳转以重新加载应用外壳
+// 整页跳转以重新加载应用外壳
 const finish = (user: User) => {
-  localStorage.setItem('userInfo', JSON.stringify({
-    id: user.id,
-    username: user.username,
-    avatar_url: user.avatar_url ?? null,
-    role: user.role,
-    permission: user.permission || { codes: [], bucket_ids: [] },
-  }))
+  setSessionUser(toSessionUser(user))
   window.location.replace(safeRedirect(route.query.redirect))
 }
 

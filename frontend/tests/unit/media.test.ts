@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { mediaLink } from '../../src/utils/media'
+import { mediaLink, previewURL } from '../../src/utils/media'
 
 const scope = globalThis as { window?: unknown }
 
@@ -75,5 +75,14 @@ describe('mediaLink', () => {
       'gif',
     )
     assert.equal(videoGif, '<video src="https://cdn.example.com/clip.mp4" autoplay loop muted playsinline></video>')
+  })
+})
+
+describe('previewURL', () => {
+  it('falls back from thumbnail to poster to the original', () => {
+    assert.equal(previewURL({ thumbnail: 't', poster: 'p', url: 'u' }), 't')
+    assert.equal(previewURL({ thumbnail: '', poster: 'p', url: 'u' }), 'p')
+    assert.equal(previewURL({ thumbnail: '', poster: '', url: 'u' }), 'u')
+    assert.equal(previewURL({}), '')
   })
 })

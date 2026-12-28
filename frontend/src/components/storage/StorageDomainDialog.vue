@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api, ApiError, type StorageBucket } from '@/api/client.ts'
+import { api, errorMessage, fieldErrors, type StorageBucket } from '@/api/client.ts'
 import { toast, UiButton, UiDialog, UiField, UiInput } from '@/components/ui'
 import { domainError, normalizeDomain, sampleUrl } from './storageInfo'
 
@@ -60,12 +60,7 @@ const save = async () => {
     open.value = false
     emit('saved')
   } catch (err) {
-    if (err instanceof ApiError) {
-      const field = err.problem?.errors?.find(item => item.field === 'config.public_domain')
-      serverError.value = field?.message || err.problem?.detail || '保存失败'
-    } else {
-      serverError.value = '保存失败，请稍后重试'
-    }
+    serverError.value = fieldErrors(err)['config.public_domain'] || errorMessage(err, '保存失败，请稍后重试')
   } finally {
     saving.value = false
   }

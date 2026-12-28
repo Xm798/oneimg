@@ -266,13 +266,13 @@ describe('generated SDK integration', () => {
       )
     }) as typeof fetch
 
-    const envelope = await api.listImagesPage('page=2&page_size=20&q=hello&tag_id=3')
+    const envelope = await api.listImagesPage({ page: 2, page_size: 20, q: 'hello', tag_ids: '3,4' })
     assert.ok(capturedUrl)
     assert.equal(capturedUrl.pathname, '/api/v1/images')
     assert.equal(capturedUrl.searchParams.get('page'), '2')
     assert.equal(capturedUrl.searchParams.get('page_size'), '20')
     assert.equal(capturedUrl.searchParams.get('q'), 'hello')
-    assert.equal(capturedUrl.searchParams.get('tag_id'), '3')
+    assert.equal(capturedUrl.searchParams.get('tag_ids'), '3,4')
     assert.equal(envelope.data.length, 1)
     assert.equal(envelope.data[0]?.id, 10)
     assert.deepEqual(envelope.meta?.pagination, {

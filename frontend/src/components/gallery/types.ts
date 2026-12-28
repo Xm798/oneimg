@@ -1,3 +1,5 @@
+import type { ListImagesQuery } from '@/api/client.ts'
+
 export type MediaKind = 'all' | 'image' | 'video'
 export type UploaderRole = 'all' | 'admin' | 'user'
 export type GallerySort = 'new' | 'old' | 'big' | 'name'
@@ -22,7 +24,7 @@ export interface MediaStorage {
   disabled: boolean
 }
 
-export const SORT_OPTIONS: { value: GallerySort; label: string; sort: string; order: 'asc' | 'desc' }[] = [
+export const SORT_OPTIONS: { value: GallerySort; label: string; sort: ListImagesQuery['sort']; order: ListImagesQuery['order'] }[] = [
   { value: 'new', label: '最新上传', sort: 'created_at', order: 'desc' },
   { value: 'old', label: '最早上传', sort: 'created_at', order: 'asc' },
   { value: 'big', label: '体积最大', sort: 'file_size', order: 'desc' },

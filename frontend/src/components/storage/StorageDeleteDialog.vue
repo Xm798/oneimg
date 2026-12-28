@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api, ApiError, type StorageBucket } from '@/api/client.ts'
+import { api, errorMessage, type StorageBucket } from '@/api/client.ts'
 import { toast, UiButton, UiDialog, UiField, UiInput } from '@/components/ui'
 import { formatCount } from '@/utils/format'
 
@@ -27,7 +27,7 @@ watch(open, async isOpen => {
   records.value = null
   const seq = ++countSeq
   try {
-    const page = await api.listImagesPage(`bucket_id=${props.storage.id}&page_size=1`)
+    const page = await api.listImagesPage({ bucket_id: props.storage.id, page_size: 1 })
     if (seq === countSeq) records.value = page.meta?.pagination?.total ?? null
   } catch { /* 读不到数量时只说明影响范围 */ }
 })
@@ -51,7 +51,7 @@ const remove = async () => {
     open.value = false
     emit('deleted')
   } catch (err) {
-    error.value = err instanceof ApiError ? err.problem?.detail || '删除失败' : '删除失败，请稍后重试'
+    error.value = errorMessage(err, '删除失败，请稍后重试')
   } finally {
     deleting.value = false
   }

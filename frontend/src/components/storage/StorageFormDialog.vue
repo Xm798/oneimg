@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { api, ApiError, type StorageBucket, type StorageRequest } from '@/api/client.ts'
+import { api, errorMessage, fieldErrors, type StorageBucket, type StorageRequest } from '@/api/client.ts'
 import { toast, UiButton, UiDialog, UiField, UiInput } from '@/components/ui'
 import StorageTypeIcon from './StorageTypeIcon.vue'
 import { domainError, normalizeDomain, REMOTE_TYPES, supportsDirectDomain, TYPE_LABELS } from './storageInfo'
@@ -127,11 +127,9 @@ const payload = (): StorageRequest => {
 }
 
 const showProblem = (error: unknown, fallback: string) => {
-  if (!(error instanceof ApiError)) { formError.value = fallback; return }
-  const problem = error.problem
-  const domain = problem?.errors?.find(item => item.field === 'config.public_domain')
-  if (domain) { errors.public_domain = domain.message; return }
-  formError.value = problem?.detail || fallback
+  const domain = fieldErrors(error)['config.public_domain']
+  if (domain) errors.public_domain = domain
+  else formError.value = errorMessage(error, fallback)
 }
 
 const save = async () => {
@@ -157,7 +155,7 @@ const test = async () => {
     const result = await api.testBucketConnection({ ...payload(), ...(props.storage ? { id: props.storage.id } : {}) })
     testResult.value = { ok: true, text: result?.detail || '连接正常' }
   } catch (error) {
-    testResult.value = { ok: false, text: error instanceof ApiError ? error.problem?.detail || '连接测试失败' : '连接测试失败，请稍后重试' }
+    testResult.value = { ok: false, text: errorMessage(error, '连接测试失败，请稍后重试') }
   } finally {
     testing.value = false
   }

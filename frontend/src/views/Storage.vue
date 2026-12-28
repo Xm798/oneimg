@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, ApiError, type StorageBucket } from '@/api/client.ts'
+import { api, errorMessage, type StorageBucket } from '@/api/client.ts'
 import StorageCard from '@/components/storage/StorageCard.vue'
 import StorageDeleteDialog from '@/components/storage/StorageDeleteDialog.vue'
 import StorageDomainDialog from '@/components/storage/StorageDomainDialog.vue'
@@ -40,7 +40,7 @@ const load = async () => {
     selectedDefault.value = defaultStorage.value
     cdnDomain.value = settings ? String(settings.cdn_domain ?? '') : null
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.problem?.detail || '读取存储列表失败' : '读取存储列表失败'
+    loadError.value = errorMessage(error, '读取存储列表失败')
   } finally {
     loading.value = false
   }
@@ -64,7 +64,7 @@ const saveDefault = async () => {
     toast.success('默认存储已更新')
     await refresh()
   } catch (error) {
-    toast.error(error instanceof ApiError ? error.problem?.detail || '保存失败' : '保存失败，请稍后重试')
+    toast.error(errorMessage(error, '保存失败，请稍后重试'))
   } finally {
     savingDefault.value = false
   }
@@ -117,7 +117,7 @@ const setDisabled = async (storage: StorageBucket, disabled: boolean, skipConfir
     toast.success(disabled ? `「${storage.name}」已停用` : `「${storage.name}」已启用`)
     await refresh()
   } catch (error) {
-    toast.error(error instanceof ApiError ? error.problem?.detail || '操作失败' : '操作失败，请稍后重试')
+    toast.error(errorMessage(error, '操作失败，请稍后重试'))
   } finally {
     busyId.value = null
   }
@@ -130,7 +130,7 @@ const testConnection = async (storage: StorageBucket) => {
     const result = await api.testBucketConnection({ id: storage.id, name: storage.name, type: storage.type, capacity_bytes: storage.capacity_bytes, config: {} })
     toast.success(`「${storage.name}」${result?.detail || '连接正常'}`)
   } catch (error) {
-    toast.error(`「${storage.name}」${error instanceof ApiError ? error.problem?.detail || '连接测试失败' : '连接测试失败'}`)
+    toast.error(`「${storage.name}」${errorMessage(error, '连接测试失败')}`)
   } finally {
     busyId.value = null
   }

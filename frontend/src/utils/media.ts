@@ -1,6 +1,7 @@
 export type MediaRecord = {
   mime_type?: string
   url?: string
+  thumbnail?: string
   poster?: string
   is_animated?: boolean
   width?: number
@@ -19,6 +20,7 @@ export function safeMediaURL(value: unknown): string {
 export function safeDownloadName(value: string): string {
   return (value || 'file').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:"'<>|?#*]/g, '-').slice(0, 120).replace(/^[ .]+|[ .]+$/g, '') || 'file'
 }
+export const previewURL = (media: MediaRecord) => media.thumbnail || media.poster || media.url || ''
 export const isVideo = (media: MediaRecord) => ['video/mp4', 'video/webm'].includes(String(media?.mime_type || '').split(';')[0].trim().toLowerCase())
 export const fileVideoMime = (file: File) => {
   const ext = file.name.split('.').pop()?.toLowerCase()

@@ -35,6 +35,9 @@ export interface PasskeyRecord {
   last_used_at: string | null
 }
 
+export type ListImagesQuery = NonNullable<ListImagesData['query']>
+export type ListUsersQuery = NonNullable<ListUsersData['query']>
+
 /** 上传趋势的统计粒度：day 为最近 30 天，week 为 12 周，month 为 12 个月，year 为 5 年 */
 export type TrendPeriod = 'day' | 'week' | 'month' | 'year'
 
@@ -166,23 +169,6 @@ generatedClient.interceptors.response.use(async (response, request) => {
 
 export { generatedClient }
 
-function parseQueryParams<T extends Record<string, unknown>>(query: string): T | undefined {
-  if (!query) return undefined
-  const params = new URLSearchParams(query)
-  const result: Record<string, string | string[]> = {}
-  for (const [key, value] of params.entries()) {
-    const existing = result[key]
-    if (existing === undefined) {
-      result[key] = value
-    } else if (Array.isArray(existing)) {
-      existing.push(value)
-    } else {
-      result[key] = [existing, value]
-    }
-  }
-  return Object.keys(result).length > 0 ? (result as T) : undefined
-}
-
 export function unwrapSdkResponse<T>({ data, error, response }: SdkResult): Envelope<T> {
   if (!response) throw new TransportError('network')
   if (!response.ok) throw responseError(response.status, error, response.headers.get('Retry-After'))
@@ -210,9 +196,8 @@ export const api = {
   createTag: (name: string) => unwrapData<Tag>(sdk.createTag({ body: { name } })),
   updateTag: (id: number, name: string) => unwrapData<Tag>(sdk.updateTag({ path: { id }, body: { name } })),
   deleteTag: (id: number) => unwrapData<void>(sdk.deleteTag({ path: { id } })),
-  listImages: (query = '') => unwrapData<Image[]>(sdk.listImages({ query: parseQueryParams<NonNullable<ListImagesData['query']>>(query) })),
   /** 带分页信息的图片列表 */
-  listImagesPage: (query = '') => unwrapEnvelope<Image[]>(sdk.listImages({ query: parseQueryParams<NonNullable<ListImagesData['query']>>(query) })),
+  listImagesPage: (query: ListImagesQuery) => unwrapEnvelope<Image[]>(sdk.listImages({ query })),
   getImage: (id: number) => unwrapData<Image>(sdk.getImage({ path: { id } })),
   deleteImage: (id: number) => unwrapData<void>(sdk.deleteImage({ path: { id } })),
   addImageTag: (imageId: number, tagId: number) => unwrapData<void>(sdk.addImageTag({ path: { image_id: imageId, tag_id: tagId } })),
@@ -232,9 +217,8 @@ export const api = {
   deleteBucket: (id: number, purgeObjects = false) => unwrapData<void>(sdk.deleteStorageBucket({ path: { id }, query: purgeObjects ? { purge_objects: true } : undefined })),
   setBucketDisabled: (id: number, disabled: boolean) => unwrapData<StorageBucket>(disabled ? sdk.disableStorageBucket({ path: { id } }) : sdk.enableStorageBucket({ path: { id } })),
   testBucketConnection: (body: StorageConnectionTestRequest) => unwrapData<{ detail: string }>(sdk.testStorageConnection({ body })),
-  listUsers: (query = '') => unwrapData<User[]>(sdk.listUsers({ query: parseQueryParams<NonNullable<ListUsersData['query']>>(query) })),
   /** 带分页信息的用户列表 */
-  listUsersPage: (query = '') => unwrapEnvelope<ManagedUser[]>(sdk.listUsers({ query: parseQueryParams<NonNullable<ListUsersData['query']>>(query) })),
+  listUsersPage: (query: ListUsersQuery) => unwrapEnvelope<ManagedUser[]>(sdk.listUsers({ query })),
   createUser: (body: { username: string; password: string; role: number }) => unwrapData<User>(sdk.createUser({ body: body as CreateUserRequest })),
   /** 改用户名或角色；改为普通用户时后端会清空功能权限 */
   updateUser: (id: number, body: { username?: string; role?: number }) => unwrapData<User>(sdk.updateUser({ path: { id }, body: body as UpdateUserData['body'] })),

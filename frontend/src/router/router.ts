@@ -1,6 +1,6 @@
 import { api, ApiError, onSessionExpired, type User } from "@/api/client.ts"
 import { createRouter, createWebHistory, type RouteComponent, type RouteLocationNormalized, type RouteMeta, type RouteRecordRaw } from 'vue-router'
-import { canAccessRoute, setSessionUser, clearSession, type SessionUser } from '@/composables/useSession'
+import { canAccessRoute, setSessionUser, clearSession, toSessionUser, type SessionUser } from '@/composables/useSession'
 import { loadSiteConfig, useSite } from '@/composables/useSite'
 import { toast } from '@/components/ui/toast'
 import { getStoredUser } from '@/utils/permissions'
@@ -111,15 +111,7 @@ router.beforeEach(async (to, from) => {
     return '/login'
   }
 
-  const current: SessionUser = {
-    ...userInfo,
-    id: me.id ?? userInfo.id,
-    avatar_url: me.avatar_url ?? null,
-    role: me.role,
-    permission: me.permission || { codes: [], bucket_ids: [] },
-    password_change_required: me.password_change_required,
-    bootstrap_verification_required: me.bootstrap_verification_required,
-  }
+  const current: SessionUser = { ...userInfo, ...toSessionUser(me) }
   setSessionUser(current)
   verifiedUsername = me.username
   return accessTarget(to, current)

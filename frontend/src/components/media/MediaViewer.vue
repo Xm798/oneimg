@@ -5,7 +5,7 @@ import type { Image } from '@/api/client.ts'
 import { toast } from '@/components/ui'
 import { LINK_FORMATS, useLinkFormat } from '@/composables/useLinkFormat'
 import { formatBytes } from '@/utils/format'
-import { copyMediaText, isVideo, mediaLink, safeDownloadName, safeMediaURL } from '@/utils/media'
+import { copyMediaText, isVideo, mediaLink, previewURL, safeDownloadName, safeMediaURL } from '@/utils/media'
 import MediaThumb from './MediaThumb.vue'
 
 // 全屏查看器：图片可缩放（滚轮、双指、双击、+ / - / 0）和拖动，左右切换；视频用浏览器原生控件播放
@@ -301,7 +301,7 @@ const summary = computed(() => {
             ]"
             @click="index = itemIndex"
           >
-            <MediaThumb :src="item.thumbnail || item.poster || item.url" :alt="name(item)" :video="isVideo(item)" class="h-full w-full" />
+            <MediaThumb :src="previewURL(item)" :alt="name(item)" :video="isVideo(item)" class="h-full w-full" />
           </button>
         </div>
         <img v-for="src in neighbors" :key="src" :src="src" alt="" hidden>

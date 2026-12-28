@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter, type LocationQuery } from 'vue-router'
-import { api, errorMessage, isStaleError, type ManagedUser } from '@/api/client.ts'
+import { useRoute, useRouter } from 'vue-router'
+import { api, errorMessage, isStaleError, type ListUsersQuery, type ManagedUser } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import { confirm, toast, UiAvatar, UiButton, UiDialog, UiMenu, UiMenuItem, UiMenuSeparator, UiSegmented } from '@/components/ui'
 import UserCreateDialog from '@/components/users/UserCreateDialog.vue'
@@ -10,6 +10,7 @@ import { ALL_CODES } from '@/components/users/permissions'
 import type { UserStorage } from '@/components/users/types'
 import { useSession } from '@/composables/useSession'
 import { canManage, effectiveCodes, hasPermission, ROLE_ADMIN, SUPER_ADMIN_ID } from '@/utils/permissions.ts'
+import { first, positiveInt } from '@/utils/query'
 
 const PAGE_SIZE = 20
 const route = useRoute()
@@ -25,8 +26,6 @@ const canDelete = computed(() => can('user:delete'))
 const hasMoreActions = computed(() => canReset.value || canRevokePasskeys.value || canDelete.value)
 
 /* ---------- 筛选（同步到地址栏） ---------- */
-const first = (value: LocationQuery[string]) => (Array.isArray(value) ? value[0] : value) ?? ''
-const positiveInt = (value: string) => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : null }
 const query = ref(first(route.query.q))
 const searchInput = ref(query.value)
 const role = ref(['1', '3'].includes(first(route.query.role)) ? first(route.query.role) : 'all')
@@ -56,11 +55,11 @@ const load = async () => {
   const current = ++sequence
   loading.value = true
   loadError.value = ''
-  const params = new URLSearchParams({ page: String(page.value), page_size: String(PAGE_SIZE), sort: 'id', order: 'asc' })
-  if (query.value) params.set('username', query.value)
-  if (role.value !== 'all') params.set('role', role.value)
+  const filters: ListUsersQuery = { page: page.value, page_size: PAGE_SIZE, sort: 'id', order: 'asc' }
+  if (query.value) filters.username = query.value
+  if (role.value !== 'all') filters.role = role.value === '1' ? 1 : 3
   try {
-    const result = await api.listUsersPage(params.toString())
+    const result = await api.listUsersPage(filters)
     if (current !== sequence) return
     users.value = result.data ?? []
     total.value = result.meta?.pagination?.total ?? users.value.length

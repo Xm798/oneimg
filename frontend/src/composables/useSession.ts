@@ -1,5 +1,5 @@
 import { computed, readonly, ref, type DeepReadonly } from 'vue'
-import { endSession } from '@/api/client.ts'
+import { endSession, type User } from '@/api/client.ts'
 import { getStoredUser, hasAnyPermission, isSuperAdmin, ROLE_ADMIN } from '@/utils/permissions.ts'
 
 export interface SessionUser {
@@ -17,7 +17,17 @@ const STORAGE_KEY = 'userInfo'
 // 登录信息仍存在 localStorage 的 userInfo 里（旧页面直接读取它），这里额外保留一份响应式副本给外壳使用
 const user = ref<SessionUser>(getStoredUser())
 
-/** 由路由守卫在每次校验 /me 之后调用 */
+export const toSessionUser = (value: User): SessionUser => ({
+  id: value.id,
+  username: value.username,
+  avatar_url: value.avatar_url ?? null,
+  role: value.role,
+  permission: value.permission || { codes: [], bucket_ids: [] },
+  password_change_required: value.password_change_required,
+  bootstrap_verification_required: value.bootstrap_verification_required,
+})
+
+/** 登录成功后，以及路由守卫每次校验 /me 之后调用 */
 export const setSessionUser = (value: SessionUser) => {
   user.value = value
   localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
