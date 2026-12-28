@@ -226,7 +226,7 @@ func (f *FTPUtil) GetClient() (*ftp.ServerConn, error) {
 	return conn, nil
 }
 
-// DeleteImageContext 使用指定上下文删除FTP服务器上的图片。
+// DeleteImageContext returns storageobject.ErrNotFound when the file is already absent.
 func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) error {
 	if ctx == nil {
 		ctx = context.Background()

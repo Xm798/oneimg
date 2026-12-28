@@ -7,7 +7,6 @@ import (
 	"oneimg/backend/utils/secureconfig"
 )
 
-// ConvertToFTPBucket 将map转换为FTPBucket
 func ConvertToFTPBucket(config map[string]any) (models.FTPBucket, error) {
 	host, err := secureconfig.GetStringValue(config, "ftp_host")
 	if err != nil {
@@ -29,7 +28,6 @@ func ConvertToFTPBucket(config map[string]any) (models.FTPBucket, error) {
 	}, nil
 }
 
-// ConvertToWebDavBucket 将map转换为WebDavBucket
 func ConvertToWebDavBucket(config map[string]any) (models.WebDavBucket, error) {
 	urlValue, err := secureconfig.GetStringValue(config, "webdav_url")
 	if err != nil {

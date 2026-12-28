@@ -785,175 +785,176 @@ func TestConfigVersionNormalizationEdgeCases(t *testing.T) {
 	db, _ := setupUploadTopologyEnv(t)
 	storageSvc := NewStorageService(db)
 
-	// 1. WebDAV: trailing slash, default :443 port, uppercase host -> NO bump; base path change -> BUMP.
-	dav, err := storageSvc.Create(StorageInput{
-		Name: "dav-norm",
-		Type: "webdav",
-		Config: map[string]any{
-			"webdav_url":  "https://dav.example.test/media",
-			"webdav_user": "alice",
-			"webdav_pass": "pass-1",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dav.ConfigVersion != 1 {
-		t.Fatalf("initial dav config_version = %d, want 1", dav.ConfigVersion)
-	}
+	t.Run("WebDAV", func(t *testing.T) {
+		dav, err := storageSvc.Create(StorageInput{
+			Name: "dav-norm",
+			Type: "webdav",
+			Config: map[string]any{
+				"webdav_url":  "https://dav.example.test/media",
+				"webdav_user": "alice",
+				"webdav_pass": "pass-1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dav.ConfigVersion != 1 {
+			t.Fatalf("initial dav config_version = %d, want 1", dav.ConfigVersion)
+		}
 
-	dav, err = storageSvc.Update(dav.Id, StorageInput{
-		Name: "dav-norm",
-		Type: "webdav",
-		Config: map[string]any{
-			"webdav_url":  "HTTPS://DAV.EXAMPLE.TEST:443/media/",
-			"webdav_user": "bob",
-			"webdav_pass": "pass-2",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dav.ConfigVersion != 1 {
-		t.Fatalf("WebDAV equivalent URL + credential change bumped config_version to %d, want 1", dav.ConfigVersion)
-	}
+		dav, err = storageSvc.Update(dav.Id, StorageInput{
+			Name: "dav-norm",
+			Type: "webdav",
+			Config: map[string]any{
+				"webdav_url":  "HTTPS://DAV.EXAMPLE.TEST:443/media/",
+				"webdav_user": "bob",
+				"webdav_pass": "pass-2",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dav.ConfigVersion != 1 {
+			t.Fatalf("WebDAV equivalent URL + credential change bumped config_version to %d, want 1", dav.ConfigVersion)
+		}
 
-	dav, err = storageSvc.Update(dav.Id, StorageInput{
-		Name: "dav-norm",
-		Type: "webdav",
-		Config: map[string]any{
-			"webdav_url":  "https://dav.example.test/other",
-			"webdav_user": "bob",
-			"webdav_pass": "pass-3",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dav.ConfigVersion != 2 {
-		t.Fatalf("WebDAV base path change config_version = %d, want 2", dav.ConfigVersion)
-	}
+		dav, err = storageSvc.Update(dav.Id, StorageInput{
+			Name: "dav-norm",
+			Type: "webdav",
+			Config: map[string]any{
+				"webdav_url":  "https://dav.example.test/other",
+				"webdav_user": "bob",
+				"webdav_pass": "pass-3",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dav.ConfigVersion != 2 {
+			t.Fatalf("WebDAV base path change config_version = %d, want 2", dav.ConfigVersion)
+		}
 
-	// IPv6 default port alias should also not change identity.
-	changed, err := storage.LocationChanged(
-		"webdav",
-		map[string]any{"webdav_url": "https://[2001:db8::1]/media"},
-		map[string]any{"webdav_url": "https://[2001:DB8::1]:443/media/"},
-	)
-	if err != nil || changed {
-		t.Fatalf("IPv6 WebDAV equivalent URL reported changed=%v err=%v, want false, nil", changed, err)
-	}
+		// IPv6 default port alias should also not change identity.
+		changed, err := storage.LocationChanged(
+			"webdav",
+			map[string]any{"webdav_url": "https://[2001:db8::1]/media"},
+			map[string]any{"webdav_url": "https://[2001:DB8::1]:443/media/"},
+		)
+		if err != nil || changed {
+			t.Fatalf("IPv6 WebDAV equivalent URL reported changed=%v err=%v, want false, nil", changed, err)
+		}
 
-	// A location that cannot be used is replaced like any other.
-	changed, err = storage.LocationChanged(
-		"webdav",
-		map[string]any{"webdav_url": "dav.example.test/media"},
-		map[string]any{"webdav_url": "https://dav.example.test/media"},
-	)
-	if err != nil || !changed {
-		t.Fatalf("repairing an unusable URL reported changed=%v err=%v, want true, nil", changed, err)
-	}
+		// A location that cannot be used is replaced like any other.
+		changed, err = storage.LocationChanged(
+			"webdav",
+			map[string]any{"webdav_url": "dav.example.test/media"},
+			map[string]any{"webdav_url": "https://dav.example.test/media"},
+		)
+		if err != nil || !changed {
+			t.Fatalf("repairing an unusable URL reported changed=%v err=%v, want true, nil", changed, err)
+		}
+	})
+	t.Run("FTP", func(t *testing.T) {
+		ftpBucket, err := storageSvc.Create(StorageInput{
+			Name: "ftp-norm",
+			Type: "ftp",
+			Config: map[string]any{
+				"ftp_host": "ftp.example.test",
+				"ftp_port": 21,
+				"ftp_user": "alice",
+				"ftp_pass": "pass-1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ftpBucket.ConfigVersion != 1 {
+			t.Fatalf("initial ftp config_version = %d, want 1", ftpBucket.ConfigVersion)
+		}
 
-	// 2. FTP: host case / password-only -> NO bump; ftp_user change -> BUMP.
-	ftpBucket, err := storageSvc.Create(StorageInput{
-		Name: "ftp-norm",
-		Type: "ftp",
-		Config: map[string]any{
-			"ftp_host": "ftp.example.test",
-			"ftp_port": 21,
-			"ftp_user": "alice",
-			"ftp_pass": "pass-1",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ftpBucket.ConfigVersion != 1 {
-		t.Fatalf("initial ftp config_version = %d, want 1", ftpBucket.ConfigVersion)
-	}
+		ftpBucket, err = storageSvc.Update(ftpBucket.Id, StorageInput{
+			Name: "ftp-norm",
+			Type: "ftp",
+			Config: map[string]any{
+				"ftp_host": "FTP.EXAMPLE.TEST",
+				"ftp_port": 21,
+				"ftp_user": "alice",
+				"ftp_pass": "pass-2",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ftpBucket.ConfigVersion != 1 {
+			t.Fatalf("FTP host case + pass rotation bumped config_version to %d, want 1", ftpBucket.ConfigVersion)
+		}
 
-	ftpBucket, err = storageSvc.Update(ftpBucket.Id, StorageInput{
-		Name: "ftp-norm",
-		Type: "ftp",
-		Config: map[string]any{
-			"ftp_host": "FTP.EXAMPLE.TEST",
-			"ftp_port": 21,
-			"ftp_user": "alice",
-			"ftp_pass": "pass-2",
-		},
+		ftpBucket, err = storageSvc.Update(ftpBucket.Id, StorageInput{
+			Name: "ftp-norm",
+			Type: "ftp",
+			Config: map[string]any{
+				"ftp_host": "ftp.example.test",
+				"ftp_port": 21,
+				"ftp_user": "bob",
+				"ftp_pass": "pass-3",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ftpBucket.ConfigVersion != 2 {
+			t.Fatalf("FTP user change config_version = %d, want 2", ftpBucket.ConfigVersion)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ftpBucket.ConfigVersion != 1 {
-		t.Fatalf("FTP host case + pass rotation bumped config_version to %d, want 1", ftpBucket.ConfigVersion)
-	}
+	t.Run("S3", func(t *testing.T) {
+		s3Bucket, err := storageSvc.Create(StorageInput{
+			Name: "s3-norm",
+			Type: "s3",
+			Config: map[string]any{
+				"s3_endpoint":   "https://s3.example.test",
+				"s3_bucket":     "bucket-a",
+				"s3_access_key": "ak-1",
+				"s3_secret_key": "sk-1",
+				"s3_region":     "us-east-1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s3Bucket, err = storageSvc.Update(s3Bucket.Id, StorageInput{
+			Name: "s3-norm",
+			Type: "s3",
+			Config: map[string]any{
+				"s3_endpoint":   "HTTPS://S3.EXAMPLE.TEST:443/",
+				"s3_bucket":     "bucket-a",
+				"s3_access_key": "ak-2",
+				"s3_secret_key": "sk-2",
+				"s3_region":     "eu-west-1",
+				"public_domain": "https://img.example.test",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s3Bucket.ConfigVersion != 1 {
+			t.Fatalf("S3 equivalent endpoint + metadata/creds bumped config_version to %d, want 1", s3Bucket.ConfigVersion)
+		}
 
-	ftpBucket, err = storageSvc.Update(ftpBucket.Id, StorageInput{
-		Name: "ftp-norm",
-		Type: "ftp",
-		Config: map[string]any{
-			"ftp_host": "ftp.example.test",
-			"ftp_port": 21,
-			"ftp_user": "bob",
-			"ftp_pass": "pass-3",
-		},
+		s3Bucket, err = storageSvc.Update(s3Bucket.Id, StorageInput{
+			Name: "s3-norm",
+			Type: "s3",
+			Config: map[string]any{
+				"s3_endpoint":   "https://s3.example.test",
+				"s3_bucket":     "bucket-b",
+				"s3_access_key": "ak-2",
+				"s3_secret_key": "sk-3",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s3Bucket.ConfigVersion != 2 {
+			t.Fatalf("S3 bucket change config_version = %d, want 2", s3Bucket.ConfigVersion)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ftpBucket.ConfigVersion != 2 {
-		t.Fatalf("FTP user change config_version = %d, want 2", ftpBucket.ConfigVersion)
-	}
-
-	// 3. S3: default port + uppercase host + region/creds/public_domain -> NO bump; bucket change -> BUMP.
-	s3Bucket, err := storageSvc.Create(StorageInput{
-		Name: "s3-norm",
-		Type: "s3",
-		Config: map[string]any{
-			"s3_endpoint":   "https://s3.example.test",
-			"s3_bucket":     "bucket-a",
-			"s3_access_key": "ak-1",
-			"s3_secret_key": "sk-1",
-			"s3_region":     "us-east-1",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s3Bucket, err = storageSvc.Update(s3Bucket.Id, StorageInput{
-		Name: "s3-norm",
-		Type: "s3",
-		Config: map[string]any{
-			"s3_endpoint":   "HTTPS://S3.EXAMPLE.TEST:443/",
-			"s3_bucket":     "bucket-a",
-			"s3_access_key": "ak-2",
-			"s3_secret_key": "sk-2",
-			"s3_region":     "eu-west-1",
-			"public_domain": "https://img.example.test",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s3Bucket.ConfigVersion != 1 {
-		t.Fatalf("S3 equivalent endpoint + metadata/creds bumped config_version to %d, want 1", s3Bucket.ConfigVersion)
-	}
-
-	s3Bucket, err = storageSvc.Update(s3Bucket.Id, StorageInput{
-		Name: "s3-norm",
-		Type: "s3",
-		Config: map[string]any{
-			"s3_endpoint":   "https://s3.example.test",
-			"s3_bucket":     "bucket-b",
-			"s3_access_key": "ak-2",
-			"s3_secret_key": "sk-3",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s3Bucket.ConfigVersion != 2 {
-		t.Fatalf("S3 bucket change config_version = %d, want 2", s3Bucket.ConfigVersion)
-	}
 }
