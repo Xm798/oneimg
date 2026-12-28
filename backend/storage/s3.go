@@ -93,7 +93,7 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 		Bucket: aws.String(s.bucketName),
 		Key:    aws.String(cleanKey),
 	})
-	if s3.IsNotFound(err) {
+	if s3.IsNoSuchKey(err) {
 		return storageobject.ErrNotFound
 	}
 	return err

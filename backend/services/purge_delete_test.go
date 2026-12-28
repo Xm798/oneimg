@@ -15,10 +15,7 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
-	"oneimg/backend/utils/s3"
 
-	"github.com/aws/smithy-go"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"gorm.io/gorm"
 )
 
@@ -576,38 +573,5 @@ func TestBucketPurgeContextDeadlineExceededPreservesPartialProgress(t *testing.T
 	mu.Unlock()
 	if err := NewStorageService(db).Delete(context.Background(), 2, true); err != nil {
 		t.Fatalf("retry after timeout failed: %v", err)
-	}
-}
-
-func TestIsS3NotFound(t *testing.T) {
-	notFoundResp := &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusNotFound}},
-		Err:      errors.New("404"),
-	}
-	serverErrResp := &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusInternalServerError}},
-		Err:      errors.New("500"),
-	}
-	noSuchBucket404 := &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusNotFound}},
-		Err:      &smithy.GenericAPIError{Code: "NoSuchBucket", Message: "bucket missing"},
-	}
-
-	for _, tc := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"nil", nil, false},
-		{"NoSuchKey", &smithy.GenericAPIError{Code: "NoSuchKey"}, true},
-		{"NotFound", &smithy.GenericAPIError{Code: "NotFound"}, true},
-		{"AccessDenied", &smithy.GenericAPIError{Code: "AccessDenied"}, false},
-		{"NoSuchBucket with 404", noSuchBucket404, false},
-		{"bare HTTP 404", notFoundResp, true},
-		{"HTTP 500", serverErrResp, false},
-	} {
-		if got := s3.IsNotFound(tc.err); got != tc.want {
-			t.Fatalf("%s: s3.IsNotFound=%v, want %v", tc.name, got, tc.want)
-		}
 	}
 }

@@ -262,21 +262,10 @@ func ClassifyPutError(err error) error {
 	return fmt.Errorf("%w: %w", storageobject.ErrOutcomeUncertain, err)
 }
 
-// IsNotFound reports whether an S3/R2 error indicates that the target object key does not exist.
-func IsNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
+// IsNoSuchKey reports whether S3 itself said that the object does not exist. Any
+// other 404, for which the SDK makes up the code "NotFound", can come from a proxy
+// or a wrong endpoint.
+func IsNoSuchKey(err error) bool {
 	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		switch apiErr.ErrorCode() {
-		case "NoSuchKey", "NotFound":
-			return true
-		}
-		if apiErr.ErrorCode() != "" {
-			return false
-		}
-	}
-	var respErr *smithyhttp.ResponseError
-	return errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusNotFound
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey"
 }

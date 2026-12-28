@@ -396,6 +396,39 @@ func TestS3CreateErrorClassification(t *testing.T) {
 	}
 }
 
+func TestS3DeleteOfAMissingObjectNeedsItsErrorCode(t *testing.T) {
+	const missing = `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>gone</Message></Error>`
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		missing    bool
+	}{
+		{"S3 error", missing, http.StatusNotFound, true},
+		{"empty body", "", http.StatusNotFound, false},
+		{"HTML page", "<html><body>404 not found</body></html>", http.StatusNotFound, false},
+		{"text", "404 page not found\n", http.StatusNotFound, false},
+		{"generic code", "<Error><Code>NotFound</Code></Error>", http.StatusNotFound, false},
+		{"missing bucket", "<Error><Code>NoSuchBucket</Code></Error>", http.StatusNotFound, false},
+		{"denied", "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			store, err := DefaultFactory.Open(s3TestBucket(srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = store.Delete(context.Background(), contractKey)
+			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.missing {
+				t.Fatalf("Delete = %v, want missing = %v", err, tc.missing)
+			}
+		})
+	}
+}
+
 func TestWebDAVStoreContract(t *testing.T) {
 	server, endpoint := startContractHTTPServer(t, "/", http.StatusNotFound)
 	runStoreContractSuite(t, contractBackend{
