@@ -28,26 +28,9 @@ func Open(sqlitePath string) (*database.Database, func(), error) {
 		return nil, nil, errors.New("ONEIMG_TEST_POSTGRES_URL is empty")
 	}
 	cfg := &config.Config{DBType: "postgres", DatabaseURL: raw}
-	admin, err := database.OpenPostgres(cfg, "public")
+	name, cleanupSchema, err := createSchema(cfg)
 	if err != nil {
 		return nil, nil, err
-	}
-	defer admin.Close()
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, nil, err
-	}
-	name := "oneimg_test_" + hex.EncodeToString(nonce[:])
-	if err := admin.DB.Exec(`CREATE SCHEMA "` + name + `"`).Error; err != nil {
-		return nil, nil, errors.New("cannot create isolated test schema")
-	}
-	cleanupSchema := func() {
-		connection, err := database.OpenPostgres(cfg, "public")
-		if err != nil {
-			return
-		}
-		defer connection.Close()
-		_ = connection.DB.Exec(`DROP SCHEMA "` + name + `" CASCADE`).Error
 	}
 	db, err := database.OpenPostgres(cfg, name)
 	if err != nil {
@@ -55,6 +38,49 @@ func Open(sqlitePath string) (*database.Database, func(), error) {
 		return nil, nil, err
 	}
 	return db, func() { _ = db.Close(); cleanupSchema() }, nil
+}
+
+func createSchema(cfg *config.Config) (name string, drop func(), err error) {
+	admin, err := database.OpenPostgres(cfg, "public")
+	if err != nil {
+		return "", nil, err
+	}
+	defer admin.Close()
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", nil, err
+	}
+	name = "oneimg_test_" + hex.EncodeToString(nonce[:])
+	if err := admin.DB.Exec(`CREATE SCHEMA "` + name + `"`).Error; err != nil {
+		return "", nil, errors.New("cannot create isolated test schema")
+	}
+	return name, func() {
+		connection, err := database.OpenPostgres(cfg, "public")
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		_ = connection.DB.Exec(`DROP SCHEMA "` + name + `" CASCADE`).Error
+	}, nil
+}
+
+// NewPostgresSchema creates an empty schema for a test that opens its own pools.
+// It skips the test when no PostgreSQL URL is configured.
+func NewPostgresSchema(t testing.TB) (rawURL, schema string) {
+	t.Helper()
+	rawURL, enabled := os.LookupEnv("ONEIMG_TEST_POSTGRES_URL")
+	if !enabled {
+		t.Skip("PostgreSQL integration explicitly disabled")
+	}
+	if rawURL == "" {
+		t.Fatal("ONEIMG_TEST_POSTGRES_URL is empty")
+	}
+	schema, drop, err := createSchema(&config.Config{DBType: "postgres", DatabaseURL: rawURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(drop)
+	return rawURL, schema
 }
 
 func New(t testing.TB) *database.Database {

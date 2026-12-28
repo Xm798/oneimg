@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -362,46 +359,6 @@ func TestInitializeDatabaseRepairsOldBuildRegressions(t *testing.T) {
 	}
 }
 
-func requirePostgresTestURL(t *testing.T) string {
-	t.Helper()
-	raw, enabled := os.LookupEnv("ONEIMG_TEST_POSTGRES_URL")
-	if !enabled {
-		t.Skip("PostgreSQL integration explicitly disabled")
-	}
-	if raw == "" {
-		t.Fatal("ONEIMG_TEST_POSTGRES_URL is empty")
-	}
-	return raw
-}
-
-func createIsolatedPostgresSchema(t *testing.T, rawURL string) string {
-	t.Helper()
-	adminCfg := &config.Config{DBType: "postgres", DatabaseURL: rawURL}
-	admin, err := database.OpenPostgres(adminCfg, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "oneimg_test_" + hex.EncodeToString(nonce[:])
-	if err := admin.DB.Exec(`CREATE SCHEMA "` + schema + `"`).Error; err != nil {
-		t.Fatalf("cannot create isolated schema %s: %v", schema, err)
-	}
-	t.Cleanup(func() {
-		conn, err := database.OpenPostgres(adminCfg, "public")
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_ = conn.DB.Exec(`DROP SCHEMA "` + schema + `" CASCADE`).Error
-	})
-	return schema
-}
-
 func assertCoreBootState(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	var settingsCount int64
@@ -423,11 +380,9 @@ func assertCoreBootState(t *testing.T, db *gorm.DB) {
 }
 
 func TestInitializeDatabasePostgresConcurrentBoot(t *testing.T) {
-	rawURL := requirePostgresTestURL(t)
+	rawURL, schema := testdb.NewPostgresSchema(t)
 	root := t.TempDir()
 	t.Chdir(root)
-
-	schema := createIsolatedPostgresSchema(t, rawURL)
 
 	runConcurrentPair := func(phase string) {
 		t.Helper()
@@ -479,7 +434,6 @@ func TestInitializeDatabasePostgresConcurrentBoot(t *testing.T) {
 }
 
 func TestInitializeDatabasePostgresSingleConnectionPool(t *testing.T) {
-	rawURL := requirePostgresTestURL(t)
 	root := t.TempDir()
 	t.Chdir(root)
 
@@ -492,7 +446,7 @@ func TestInitializeDatabasePostgresSingleConnectionPool(t *testing.T) {
 		{name: "max_open_1_max_idle_1", maxOpen: 1, maxIdle: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			schema := createIsolatedPostgresSchema(t, rawURL)
+			rawURL, schema := testdb.NewPostgresSchema(t)
 			stateRoot := t.TempDir()
 			cfg := startupTestConfig(stateRoot, "postgres")
 			cfg.DatabaseURL = rawURL

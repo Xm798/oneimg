@@ -2,16 +2,14 @@ package database_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"oneimg/backend/config"
 	"oneimg/backend/database"
+	"oneimg/internal/testdb"
 )
 
 func TestWithStartupLockValidation(t *testing.T) {
@@ -52,45 +50,16 @@ func TestWithStartupLockSQLitePassthrough(t *testing.T) {
 }
 
 func TestWithStartupLockPostgresSerializesAndReleasesOnPanic(t *testing.T) {
-	raw, enabled := os.LookupEnv("ONEIMG_TEST_POSTGRES_URL")
-	if !enabled {
-		t.Skip("PostgreSQL integration explicitly disabled")
-	}
-	if raw == "" {
-		t.Fatal("ONEIMG_TEST_POSTGRES_URL is empty")
-	}
+	raw, schema := testdb.NewPostgresSchema(t)
+	cfg := &config.Config{DBType: "postgres", DatabaseURL: raw}
 
-	adminCfg := &config.Config{DBType: "postgres", DatabaseURL: raw}
-	admin, err := database.OpenPostgres(adminCfg, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "oneimg_test_" + hex.EncodeToString(nonce[:])
-	if err := admin.DB.Exec(`CREATE SCHEMA "` + schema + `"`).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		conn, err := database.OpenPostgres(adminCfg, "public")
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_ = conn.DB.Exec(`DROP SCHEMA "` + schema + `" CASCADE`).Error
-	})
-
-	pool1, err := database.OpenPostgres(adminCfg, schema)
+	pool1, err := database.OpenPostgres(cfg, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool1.Close()
 
-	pool2, err := database.OpenPostgres(adminCfg, schema)
+	pool2, err := database.OpenPostgres(cfg, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
