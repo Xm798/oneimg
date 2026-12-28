@@ -5,6 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"image"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/textproto"
@@ -92,6 +95,20 @@ func TestPrepareVideoStreamsAndValidates(t *testing.T) {
 		cancel()
 		if _, err := prepareUpload(ctx, uploadHeader(t, "sample."+format, "", data), &models.Settings{VideoUploadEnabled: true, MaxVideoFileSize: 100 << 20}, 1); err == nil {
 			t.Fatal("ignored cancellation")
+		}
+	}
+}
+
+func TestPrepareImageRejectsEverythingWithoutAllowedTypes(t *testing.T) {
+	images.InitImageService()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	for _, allowed := range []string{"", " "} {
+		settings := models.Settings{MaxFileSize: 1 << 20, AllowedTypes: allowed}
+		if _, err := prepareUpload(context.Background(), uploadHeader(t, "a.png", "image/png", data.Bytes()), &settings, 1); !errors.Is(err, images.ErrUnsupportedFormat) {
+			t.Fatalf("allowed types %q: err = %v, want ErrUnsupportedFormat", allowed, err)
 		}
 	}
 }

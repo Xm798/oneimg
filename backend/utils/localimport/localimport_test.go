@@ -622,16 +622,16 @@ func TestImportAllowedTypesSemantics(t *testing.T) {
 			wantFailed:   0,
 		},
 		{
-			name:         "empty allowed types accepts valid raster image",
+			name:         "empty allowed types reject everything, as for uploads",
 			allowedTypes: "",
-			wantImported: 1,
-			wantFailed:   0,
+			wantImported: 0,
+			wantFailed:   1,
 		},
 		{
-			name:         "whitespace only allowed types accepts valid raster image",
+			name:         "blank allowed types reject everything",
 			allowedTypes: "   ",
-			wantImported: 1,
-			wantFailed:   0,
+			wantImported: 0,
+			wantFailed:   1,
 		},
 		{
 			name:         "disallowed mime type rejected",

@@ -504,9 +504,6 @@ func isSupportedImageFile(path string) bool {
 }
 
 func isAllowedImageMimeType(allowedTypes, mimeType string) bool {
-	if strings.TrimSpace(allowedTypes) == "" {
-		return true
-	}
 	target := strings.ToLower(strings.TrimSpace(mimeType))
 	if target == "" {
 		return false
