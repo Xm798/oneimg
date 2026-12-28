@@ -11,6 +11,8 @@ import (
 
 	"oneimg/backend/config"
 	"oneimg/backend/models"
+
+	"gorm.io/gorm"
 )
 
 func TestEndpointUpdateCannotChangeCrossBucketReferencesDuringDeletion(t *testing.T) {
@@ -162,5 +164,35 @@ func TestCustomLocalPathDeletionUsesActualObject(t *testing.T) {
 	data, err := os.ReadFile("uploads/custom/photo.png")
 	if err != nil || string(data) != "unrelated object" {
 		t.Fatal("a different object was deleted", err)
+	}
+}
+
+func TestDeleteRemovesLocalFileRegisteredInRemoteBucket(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("remote storage received %s %s", r.Method, r.URL.Path)
+	}))
+	defer remote.Close()
+	for name, remove := range map[string]func(*gorm.DB, int) error{
+		"image": func(db *gorm.DB, id int) error { return NewImageService(db).Delete(context.Background(), id) },
+		"purge": func(db *gorm.DB, _ int) error { return NewStorageService(db).Delete(context.Background(), 2, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			db := newServiceTestDB(t)
+			if err := db.Create(&models.Buckets{Id: 2, Name: "dav", Type: "webdav", Config: map[string]any{"webdav_url": remote.URL}}).Error; err != nil {
+				t.Fatal(err)
+			}
+			writeAccountingFile(t, "uploads/imported.png", []byte("local"))
+			record := models.Image{Url: "/uploads/imported.png", Storage: "default", BucketId: 2, FileSize: 5}
+			if err := db.Create(&record).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := remove(db, record.Id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat("uploads/imported.png"); !os.IsNotExist(err) {
+				t.Fatalf("local file was kept: %v", err)
+			}
+		})
 	}
 }

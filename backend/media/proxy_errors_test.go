@@ -185,3 +185,28 @@ func TestWebDAVUpstreamErrorBodyNotStreamed(t *testing.T) {
 		t.Fatalf("%d %v %q", w.Code, w.Header(), w.Body.String())
 	}
 }
+
+func TestProxyServesLocalFileRegisteredInRemoteBucket(t *testing.T) {
+	db := mediaDB(t)
+	remote := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("remote storage received %s %s", r.Method, r.URL.Path)
+	}))
+	defer remote.Close()
+	if err := os.MkdirAll("uploads", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("uploads/imported.png", []byte("local"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&models.Buckets{Id: 2, Name: "dav", Type: "webdav", Config: map[string]any{"webdav_url": remote.URL}},
+		&models.Image{Url: "/uploads/imported.png", FileName: "imported.png", MimeType: "image/png", Storage: "default", BucketId: 2},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := serveProxy(t, "/uploads/imported.png", nil); w.Code != http.StatusOK || w.Body.String() != "local" {
+		t.Fatalf("got %d %q, want the local file", w.Code, w.Body.String())
+	}
+}
