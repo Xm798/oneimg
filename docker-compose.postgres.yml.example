@@ -7,7 +7,7 @@ services:
     # build: .
     container_name: oneimg
     restart: unless-stopped
-    # 应用停止时最多等待 30 秒让进行中的请求完成，Docker 默认 10 秒后就会强制结束
+    # 应用停止时最多等待 37 秒让进行中的请求结束，Docker 默认 10 秒后就会强制结束
     stop_grace_period: 40s
     depends_on:
       postgres:
