@@ -162,6 +162,16 @@ func TestAssetsDirectoryListingDisabled(t *testing.T) {
 	if fileRec.Code != http.StatusOK || fileRec.Body.String() != "void 0" {
 		t.Fatalf("GET /assets/app.js = %d %q, want 200 %q", fileRec.Code, fileRec.Body.String(), "void 0")
 	}
+	if got := fileRec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("GET /assets/app.js Cache-Control = %q", got)
+	}
+	for _, path := range []string{"/assets/", "/assets/old-12345678.js"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "" {
+			t.Fatalf("GET %s = %d with Cache-Control %q, want an uncached 404", path, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
 }
 
 func TestFaviconFromEmbeddedDistFS(t *testing.T) {
@@ -203,6 +213,12 @@ func TestFaviconFromEmbeddedDistFS(t *testing.T) {
 		}
 		if !bytes.Equal(rec.Body.Bytes(), iconBytes) {
 			t.Fatalf("favicon body = %x, want %x", rec.Body.Bytes(), iconBytes)
+		}
+
+		head := httptest.NewRecorder()
+		router.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/favicon.ico", nil))
+		if head.Code != http.StatusOK || head.Header().Get("Content-Type") != "image/x-icon" || head.Header().Get("Content-Length") != "6" || head.Body.Len() != 0 {
+			t.Fatalf("HEAD /favicon.ico = %d %v, %d body bytes", head.Code, head.Header(), head.Body.Len())
 		}
 	})
 

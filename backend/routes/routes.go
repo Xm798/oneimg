@@ -1,13 +1,13 @@
 package routes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +68,10 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	assetsFS, _ := fs.Sub(distFS, "assets")
 	assetsFileServer := http.StripPrefix("/assets", http.FileServer(noDirFS{fs: http.FS(assetsFS)}))
 	assetsHandler := func(c *gin.Context) {
+		// Vite puts a content hash in every name here, so a name never changes its content.
+		if info, err := fs.Stat(assetsFS, strings.TrimPrefix(c.Param("filepath"), "/")); err == nil && !info.IsDir() {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		assetsFileServer.ServeHTTP(c.Writer, c.Request)
 	}
 	r.GET("/assets/*filepath", assetsHandler)
@@ -80,13 +84,8 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if c.Request.Method == http.MethodHead {
-			c.Header("Content-Type", "image/x-icon")
-			c.Header("Content-Length", strconv.Itoa(len(content)))
-			c.Status(http.StatusOK)
-			return
-		}
-		c.Data(http.StatusOK, "image/x-icon", content)
+		c.Header("Content-Type", "image/x-icon")
+		http.ServeContent(c.Writer, c.Request, "favicon.ico", time.Time{}, bytes.NewReader(content))
 	}
 	r.GET("/favicon.ico", faviconHandler)
 	r.HEAD("/favicon.ico", faviconHandler)
@@ -101,7 +100,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 			}
 			c.JSON(status, gin.H{"status": state})
 		}
-		if system == nil || system.Database == nil || system.Database.DB == nil {
+		if system.Database == nil || system.Database.DB == nil {
 			writeHealth(http.StatusServiceUnavailable, "unavailable")
 			return
 		}
