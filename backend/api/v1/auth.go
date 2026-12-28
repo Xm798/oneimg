@@ -83,8 +83,16 @@ func (s *Server) login(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "用户名和密码不能为空")
 		return
 	}
+	// The parsed body can be 1 MiB; release it before the request may be parked.
+	c.Request.Body = http.NoBody
+	account := loginDelayKey(input.Username)
+	if err := s.loginDelay.wait(c.Request.Context(), account); err != nil {
+		writeInternalProblem(c, "login_wait_failed", "登录请求已中断", err)
+		return
+	}
 	user, err := s.svc(c).Accounts.Authenticate(input.Username, input.Password)
 	if errors.Is(err, services.ErrInvalidCredentials) {
+		s.loginDelay.recordFailure(account)
 		writeProblem(c, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误")
 		return
 	}

@@ -43,14 +43,16 @@ var defaultRatePolicies = []ratePolicy{
 	{name: "upload", limit: 30, duration: time.Minute, max: 50000, overflowLimit: 60},
 	{name: "avatar", limit: 10, duration: time.Minute, max: 50000, overflowLimit: 20},
 	{name: "password-verify", limit: 5, duration: 5 * time.Minute, max: 50000, overflowLimit: 10},
+	{name: loginUserPolicy, limit: 30, duration: 15 * time.Minute, max: 20000, overflowLimit: 100},
 }
 
 type rateLimiter struct {
 	policies map[string]*ratePolicy
+	now      func() time.Time
 }
 
 func newRateLimiter(definitions []ratePolicy) *rateLimiter {
-	l := &rateLimiter{policies: make(map[string]*ratePolicy, len(definitions))}
+	l := &rateLimiter{policies: make(map[string]*ratePolicy, len(definitions)), now: time.Now}
 	tables := make([]*rateTable, 0, len(definitions))
 	for _, definition := range definitions {
 		policy := definition
@@ -103,35 +105,64 @@ func (l *rateLimiter) mustPolicy(name string) *ratePolicy {
 
 func (l *rateLimiter) allow(name, identity string) (bool, time.Duration) {
 	policy := l.mustPolicy(name)
+	now := l.now()
+	policy.table.mu.Lock()
+	defer policy.table.mu.Unlock()
+	window, limit, overflow := policy.lookup(identity, now)
+	allowed := window.Count < limit
+	if allowed {
+		window.Count++
+	}
+	policy.store(identity, overflow, window)
+	return allowed, window.Reset.Sub(now)
+}
+
+// record counts an event that is never refused, so the count may pass the limit.
+func (l *rateLimiter) record(name, identity string) {
+	policy := l.mustPolicy(name)
+	policy.table.mu.Lock()
+	defer policy.table.mu.Unlock()
+	window, _, overflow := policy.lookup(identity, l.now())
+	window.Count++
+	policy.store(identity, overflow, window)
+}
+
+// remaining is the unspent budget: zero once it is spent, negative past that.
+func (l *rateLimiter) remaining(name, identity string) int {
+	policy := l.mustPolicy(name)
+	policy.table.mu.Lock()
+	defer policy.table.mu.Unlock()
+	window, limit, _ := policy.lookup(identity, l.now())
+	return limit - window.Count
+}
+
+// lookup returns the identity's live window, or the overflow window when a full
+// table has no room for it. Requires table.mu.
+func (policy *ratePolicy) lookup(identity string, now time.Time) (window rateWindow, limit int, overflow bool) {
 	table := policy.table
-	now := time.Now()
-	table.mu.Lock()
-	defer table.mu.Unlock()
 	// A full table is rescanned at most once a second: under a flood every request
 	// lands here, and a full scan per request would serialise them on the lock.
 	sinceCleanup := now.Sub(table.lastCleanup)
 	if sinceCleanup >= time.Minute || (len(table.windows) >= policy.max && sinceCleanup >= time.Second) {
 		table.cleanup(now)
 	}
-	if window, exists := table.windows[identity]; exists || len(table.windows) < policy.max {
-		allowed, updated, retry := charge(window, policy.limit, policy.duration, now)
-		table.windows[identity] = updated
-		return allowed, retry
+	window, exists := table.windows[identity]
+	limit = policy.limit
+	if !exists && len(table.windows) >= policy.max {
+		window, limit, overflow = table.overflow, policy.overflowLimit, true
 	}
-	allowed, updated, retry := charge(table.overflow, policy.overflowLimit, policy.duration, now)
-	table.overflow = updated
-	return allowed, retry
+	if !window.Reset.After(now) {
+		window = rateWindow{Reset: now.Add(policy.duration)}
+	}
+	return window, limit, overflow
 }
 
-func charge(window rateWindow, limit int, duration time.Duration, now time.Time) (bool, rateWindow, time.Duration) {
-	if !window.Reset.After(now) {
-		window = rateWindow{Reset: now.Add(duration)}
+func (policy *ratePolicy) store(identity string, overflow bool, window rateWindow) {
+	if overflow {
+		policy.table.overflow = window
+		return
 	}
-	if window.Count >= limit {
-		return false, window, window.Reset.Sub(now)
-	}
-	window.Count++
-	return true, window, window.Reset.Sub(now)
+	policy.table.windows[identity] = window
 }
 
 // rateIPKey groups IPv6 clients by /56, a common per-customer delegation, so one

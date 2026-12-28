@@ -7,12 +7,14 @@ import (
 )
 
 type Server struct {
-	services *services.Services
-	limiter  *rateLimiter
+	services   *services.Services
+	limiter    *rateLimiter
+	loginDelay *loginDelay
 }
 
 func NewServer(services *services.Services) *Server {
-	return &Server{services: services, limiter: newRateLimiter(defaultRatePolicies)}
+	limiter := newRateLimiter(defaultRatePolicies)
+	return &Server{services: services, limiter: limiter, loginDelay: newLoginDelay(limiter)}
 }
 
 // svc binds database access to the request's context.
