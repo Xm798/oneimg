@@ -1,9 +1,13 @@
 package media
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
 
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 
 	"github.com/gin-gonic/gin"
 )
@@ -11,12 +15,14 @@ import (
 // RequestID is installed by routes so media does not import api/v1.
 var RequestID = func(*gin.Context) string { return "" }
 
-// mediaFailure classifies a server-side failure for the log. It carries no
-// error text: storage client errors embed bucket names and endpoints.
+// mediaFailure classifies a server-side failure for the log. Only
+// storage.FailureCause may turn err into text: storage client errors embed
+// bucket names and endpoints.
 type mediaFailure struct {
 	code     string
 	backend  string
 	bucketID int
+	err      error
 }
 
 func bucketFailure(code string, bucket models.Buckets) *mediaFailure {
@@ -46,6 +52,19 @@ func resetErrorHeaders(c *gin.Context, failure *mediaFailure) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if failure != nil {
-		log.Printf("media_error code=%s backend=%s bucket_id=%d request_id=%s", failure.code, failure.backend, failure.bucketID, RequestID(c))
+		logFailure(c, failure)
 	}
+}
+
+// logFailure stays silent once the client has disconnected: the cancellation
+// aborts storage calls, and their errors then say nothing about the storage.
+func logFailure(c *gin.Context, failure *mediaFailure) {
+	if errors.Is(c.Request.Context().Err(), context.Canceled) {
+		return
+	}
+	cause := ""
+	if failure.err != nil {
+		cause = fmt.Sprintf(" cause=%q", storage.FailureCause(failure.err))
+	}
+	log.Printf("media_error code=%s backend=%s bucket_id=%d request_id=%s%s", failure.code, failure.backend, failure.bucketID, RequestID(c), cause)
 }

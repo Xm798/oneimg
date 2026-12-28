@@ -20,6 +20,7 @@ func AllowReadMethod(c *gin.Context) bool {
 		return true
 	}
 	c.Header("Allow", "GET, HEAD")
+	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatus(http.StatusMethodNotAllowed)
 	return false
 }
@@ -94,10 +95,24 @@ func serveMediaStore(c *gin.Context, store storage.Store, bucketID int, key, mim
 		return
 	}
 	if err != nil {
-		writeStatus(c, http.StatusBadGateway, &mediaFailure{code: "media_read", backend: store.Type(), bucketID: bucketID})
+		writeStatus(c, http.StatusBadGateway, &mediaFailure{code: "media_read", backend: store.Type(), bucketID: bucketID, err: err})
 		return
 	}
 	writeMediaResult(c, store.Type(), bucketID, res, mime)
+}
+
+// trackedReader separates storage read errors from errors writing to the client.
+type trackedReader struct {
+	io.Reader
+	err error
+}
+
+func (r *trackedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
 }
 
 func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *storage.MediaResult, mime string) {
@@ -107,7 +122,18 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 		if requestedRange(c) == "" {
 			c.Request.Header.Del("Range")
 		}
-		http.ServeContent(c.Writer, c.Request, res.FileInfo.Name(), res.FileInfo.ModTime(), res.File)
+		src := &trackedReader{Reader: res.File}
+		http.ServeContent(c.Writer, c.Request, res.FileInfo.Name(), res.FileInfo.ModTime(), struct {
+			io.Reader
+			io.Seeker
+		}{src, res.File})
+		if status := c.Writer.Status(); status >= http.StatusBadRequest && !c.Writer.Written() {
+			// A failed If-Match or If-Unmodified-Since leaves the long-lived media headers in place.
+			writeStatus(c, status, nil)
+		}
+		if src.err != nil {
+			logFailure(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+		}
 		return
 	}
 	if res.Body != nil {
@@ -135,7 +161,14 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 	}
 	c.Status(res.StatusCode)
 	if c.Request.Method != http.MethodHead && res.StatusCode != http.StatusNotModified && res.Body != nil {
-		_, _ = io.Copy(c.Writer, res.Body)
+		src := &trackedReader{Reader: res.Body}
+		n, err := io.Copy(c.Writer, src)
+		if err == nil && n < res.ContentLength {
+			src.err = io.ErrUnexpectedEOF
+		}
+		if src.err != nil {
+			logFailure(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+		}
 	}
 }
 
@@ -144,8 +177,8 @@ func writeMediaFailure(c *gin.Context, storageType string, bucketID int, res *st
 		c.Header("Content-Range", res.ContentRange)
 	}
 	var failure *mediaFailure
-	if res.StatusCode >= http.StatusInternalServerError {
-		failure = &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID}
+	if res.Err != nil {
+		failure = &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: res.Err}
 	}
 	if res.Detail != "" {
 		writeError(c, res.StatusCode, res.Detail, failure)
