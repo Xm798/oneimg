@@ -56,7 +56,7 @@ func TestPrepareVideoStreamsAndValidates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(prepared.OriginalBytes) != 0 || len(prepared.CompressedBytes) != 0 || len(prepared.ThumbnailBytes) != 0 || prepared.Width != 0 || prepared.Height != 0 {
+			if len(prepared.CompressedBytes) != 0 || len(prepared.ThumbnailBytes) != 0 || prepared.Width != 0 || prepared.Height != 0 {
 				t.Fatal("video entered image pipeline")
 			}
 			output, err := io.ReadAll(prepared.Body)

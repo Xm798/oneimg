@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"oneimg/backend/database"
@@ -191,7 +193,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 	store := stubStore{
 		create: func(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
 			if strings.Contains(key, "thumbnails/") {
-				return errors.New("disk full https://user:secretpass@dav.example.com/thumb")
+				return fmt.Errorf("write https://user:secretpass@dav.example.com/thumb: %w", syscall.ENOSPC)
 			}
 			return nil
 		},
@@ -207,7 +209,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 	}
 
 	logged := logBuf.String()
-	for _, want := range []string{"缩略图写入失败", "bucket=7", "/thumbnails/2026/08/photo.webp", "disk full"} {
+	for _, want := range []string{"缩略图写入失败", "bucket=7", "/thumbnails/2026/08/photo.webp", syscall.ENOSPC.Error()} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("thumbnail failure log %q missing %q", logged, want)
 		}

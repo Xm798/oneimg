@@ -4,14 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
@@ -23,12 +21,12 @@ type preparedUpload struct {
 	Body         io.ReadSeeker
 	FileSize     int64
 	OriginalSize int64
-	close        func() error
+	close        func()
 }
 
 func (p *preparedUpload) Close() {
 	if p.close != nil {
-		_ = p.close()
+		p.close()
 	}
 }
 
@@ -95,7 +93,7 @@ func prepareUpload(ctx context.Context, header *multipart.FileHeader, setting *m
 		}
 		processed := &images.ProcessedImage{MimeType: expected, OutputExt: ext, Format: strings.TrimPrefix(ext, "."), UniqueFileName: images.ImageSvc.BuildOutputFileName(header.Filename, ext, *setting, role), ContentHash: hex.EncodeToString(hash.Sum(nil))}
 		keepInputFile = true
-		return &preparedUpload{ProcessedImage: processed, Body: body, FileSize: size, OriginalSize: size, close: file.Close}, nil
+		return &preparedUpload{ProcessedImage: processed, Body: body, FileSize: size, OriginalSize: size, close: func() { _ = file.Close() }}, nil
 	}
 	if err := images.ValidateImageFile(header, setting); err != nil {
 		return nil, err
@@ -116,29 +114,17 @@ func prepareUpload(ctx context.Context, header *multipart.FileHeader, setting *m
 		release()
 		return nil, err
 	}
-	processed.OriginalBytes = nil
 	processed.CompressedBytes = nil
 	release()
 
-	spoolPath := spool.Name()
-	var closeOnce sync.Once
 	return &preparedUpload{
 		ProcessedImage: processed,
 		Body:           contextFile{ReadSeeker: spool, ctx: ctx},
 		FileSize:       fileSize,
 		OriginalSize:   originalSize,
-		close: func() error {
-			var closeErr error
-			closeOnce.Do(func() {
-				err1 := spool.Close()
-				err2 := os.Remove(spoolPath)
-				if err1 != nil {
-					closeErr = err1
-				} else if err2 != nil && !errors.Is(err2, os.ErrNotExist) {
-					closeErr = err2
-				}
-			})
-			return closeErr
+		close: func() {
+			_ = spool.Close()
+			_ = os.Remove(spool.Name())
 		},
 	}, nil
 }

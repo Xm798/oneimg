@@ -1,7 +1,6 @@
 package uploads
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -55,7 +54,7 @@ func IsPosterFileName(name string) bool {
 }
 
 func findDuplicateUploadResult(c *gin.Context, bucket *models.Buckets, contentHash string) (*interfaces.ImageUploadResult, error) {
-	if strings.TrimSpace(contentHash) == "" || bucket == nil {
+	if strings.TrimSpace(contentHash) == "" {
 		return nil, nil
 	}
 	db := database.GetDB()
@@ -64,18 +63,9 @@ func findDuplicateUploadResult(c *gin.Context, bucket *models.Buckets, contentHa
 		return nil, errors.New("database unavailable for duplicate lookup")
 	}
 
-	ctx := context.Background()
-	userID := 0
-	if c != nil {
-		userID = c.GetInt("user_id")
-		if c.Request != nil {
-			ctx = c.Request.Context()
-		}
-	}
-
 	var imageModel models.Image
-	result := db.DB.WithContext(ctx).
-		Where("content_hash = ? AND storage = ? AND bucket_id = ? AND user_id = ?", contentHash, bucket.Type, bucket.Id, userID).
+	result := db.DB.WithContext(c.Request.Context()).
+		Where("content_hash = ? AND storage = ? AND bucket_id = ? AND user_id = ?", contentHash, bucket.Type, bucket.Id, c.GetInt("user_id")).
 		Order("id ASC").
 		Limit(1).
 		Find(&imageModel)

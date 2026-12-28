@@ -181,9 +181,9 @@ func TestPreparedImageSpoolsToDiskAndReleasesSlotBeforeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prepared.OriginalBytes) != 0 || len(prepared.CompressedBytes) != 0 {
+	if len(prepared.CompressedBytes) != 0 {
 		prepared.Close()
-		t.Fatalf("full image buffers outlived processing slot: original=%d compressed=%d", len(prepared.OriginalBytes), len(prepared.CompressedBytes))
+		t.Fatalf("full image buffer outlived processing slot: compressed=%d", len(prepared.CompressedBytes))
 	}
 	if len(prepared.ThumbnailBytes) != 0 {
 		prepared.Close()

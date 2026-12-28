@@ -7,8 +7,6 @@ import (
 	"io"
 	"log"
 	"mime/multipart"
-	"regexp"
-	"strings"
 	"time"
 
 	"oneimg/backend/interfaces"
@@ -47,7 +45,8 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 	}
 	subdir = objectDir(images.ImageSvc.ReplaceMagicVariables(subdir, header.Filename, c.GetInt("user_role")), bucket.Type)
 	name := processed.UniqueFileName
-	for attempt := 0; attempt < 3; attempt++ {
+attempts:
+	for attempt := range 3 {
 		if attempt > 0 {
 			name = images.ImageSvc.BuildOutputFileName(header.Filename, processed.OutputExt, *setting, c.GetInt("user_role"))
 		}
@@ -62,51 +61,47 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 			continue
 		}
 		if err != nil {
-			logUncertainObject(err, bucket.Id, key)
+			if errors.Is(err, storageobject.ErrOutcomeUncertain) {
+				logUncertainObject(err, bucket.Id, key)
+			}
 			return nil, err
 		}
-		created := []interfaces.CreatedObject{{Key: key}}
-		thumbnailURL := ""
-		var thumbnailSize int64
-		if setting.Thumbnail && len(processed.ThumbnailBytes) > 0 {
-			err := createDerived(c.Request.Context(), store, thumb, processed.ThumbnailBytes)
-			if errors.Is(err, storageobject.ErrConflict) {
-				RemoveCreatedObjects(store, bucket.Id, created)
-				continue
-			}
-			if err == nil {
-				thumbnailURL, thumbnailSize = thumb, int64(len(processed.ThumbnailBytes))
-				created = append(created, interfaces.CreatedObject{Key: thumb})
-			} else if errors.Is(err, storageobject.ErrOutcomeUncertain) {
-				logUncertainObject(err, bucket.Id, thumb)
-			} else {
-				log.Printf("缩略图写入失败 bucket=%d key=%q: %s", bucket.Id, thumb, sanitizeUploadError(err))
-			}
-		}
-		posterURL := ""
-		var posterSize int64
-		if setting.AnimatedPoster && len(processed.PosterBytes) > 0 {
-			err := createDerived(c.Request.Context(), store, poster, processed.PosterBytes)
-			if errors.Is(err, storageobject.ErrConflict) {
-				RemoveCreatedObjects(store, bucket.Id, created)
-				continue
-			}
-			if err == nil {
-				posterURL, posterSize = poster, int64(len(processed.PosterBytes))
-				created = append(created, interfaces.CreatedObject{Key: poster})
-			} else if errors.Is(err, storageobject.ErrOutcomeUncertain) {
-				logUncertainObject(err, bucket.Id, poster)
-			} else {
-				log.Printf("动图首帧写入失败 bucket=%d key=%q: %s", bucket.Id, poster, sanitizeUploadError(err))
-			}
-		}
-		return &interfaces.ImageUploadResult{
+		result := &interfaces.ImageUploadResult{
 			Success: true, Message: "上传成功", FileName: name, OriginalFileName: header.Filename,
-			OriginalFileSize: processed.OriginalSize, FileSize: processed.FileSize, ThumbnailSize: thumbnailSize, PosterSize: posterSize,
-			MimeType: processed.MimeType, URL: key, ThumbnailURL: thumbnailURL, PosterURL: posterURL, IsAnimated: processed.IsAnimated, Storage: bucket.Type,
+			OriginalFileSize: processed.OriginalSize, FileSize: processed.FileSize,
+			MimeType: processed.MimeType, URL: key, IsAnimated: processed.IsAnimated, Storage: bucket.Type,
 			Width: processed.Width, Height: processed.Height, ContentHash: processed.ContentHash,
-			CreatedAt: time.Now().Format("2006-01-02 15:04:05"), CreatedObjects: created,
-		}, nil
+			CreatedAt: time.Now().Format("2006-01-02 15:04:05"), CreatedObjects: []interfaces.CreatedObject{{Key: key}},
+		}
+		for _, derived := range []struct {
+			enabled bool
+			label   string
+			key     string
+			data    []byte
+			url     *string
+			size    *int64
+		}{
+			{setting.Thumbnail, "缩略图", thumb, processed.ThumbnailBytes, &result.ThumbnailURL, &result.ThumbnailSize},
+			{setting.AnimatedPoster, "动图首帧", poster, processed.PosterBytes, &result.PosterURL, &result.PosterSize},
+		} {
+			if !derived.enabled || len(derived.data) == 0 {
+				continue
+			}
+			err := createDerived(c.Request.Context(), store, derived.key, derived.data)
+			switch {
+			case err == nil:
+				*derived.url, *derived.size = derived.key, int64(len(derived.data))
+				result.CreatedObjects = append(result.CreatedObjects, interfaces.CreatedObject{Key: derived.key})
+			case errors.Is(err, storageobject.ErrConflict):
+				RemoveCreatedObjects(store, bucket.Id, result.CreatedObjects)
+				continue attempts
+			case errors.Is(err, storageobject.ErrOutcomeUncertain):
+				logUncertainObject(err, bucket.Id, derived.key)
+			default:
+				log.Printf("%s写入失败 bucket=%d key=%q cause=%q", derived.label, bucket.Id, derived.key, storage.FailureCause(err))
+			}
+		}
+		return result, nil
 	}
 	return nil, storageobject.ErrConflict
 }
@@ -125,33 +120,11 @@ func RemoveCreatedObjects(store storage.Store, bucketID int, objects []interface
 	defer cancel()
 	for _, object := range objects {
 		if err := storage.DeleteIdempotent(ctx, store, object.Key); err != nil {
-			log.Printf("对象清理失败，需核查孤儿对象 bucket=%d key=%q", bucketID, object.Key)
+			log.Printf("对象清理失败，需核查孤儿对象 bucket=%d key=%q cause=%q", bucketID, object.Key, storage.FailureCause(err))
 		}
 	}
 }
 
 func logUncertainObject(err error, bucket int, key string) {
-	if errors.Is(err, storageobject.ErrOutcomeUncertain) {
-		log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q", bucket, key)
-	}
-}
-
-var (
-	uploadURLCredsPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s@'"\)]+:[^\s@'"\)]+@[^\s'"\)]+`)
-	uploadSecretPattern   = regexp.MustCompile(`(?i)(?:enc:v1:[A-Za-z0-9+/=_-]+|oneimg_pat_[A-Za-z0-9_-]+|\bbearer\s+[A-Za-z0-9._~+/=-]+)`)
-)
-
-func sanitizeUploadError(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' || r == '\t' {
-			return ' '
-		}
-		return r
-	}, err.Error())
-	msg = uploadURLCredsPattern.ReplaceAllString(msg, "[REDACTED_URL]")
-	msg = uploadSecretPattern.ReplaceAllString(msg, "[REDACTED]")
-	return msg
+	log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q cause=%q", bucket, key, storage.FailureCause(err))
 }

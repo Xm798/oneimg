@@ -101,9 +101,7 @@ func (s *UploadService) resolveTarget(user models.User, bucketID int, tagIDs []i
 }
 
 func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*multipart.FileHeader, bucketID int, tagIDs []int) ([]UploadFileResult, error) {
-	if c != nil && c.Request != nil {
-		s = s.WithContext(c.Request.Context())
-	}
+	s = s.WithContext(c.Request.Context())
 	var setting models.Settings
 	if err := s.db.First(&setting).Error; err != nil {
 		return nil, err
