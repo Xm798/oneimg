@@ -5,11 +5,22 @@ export const isPasskeyCancellation = (error: unknown) => {
   return name === 'NotAllowedError' || name === 'AbortError' || value?.code === 'ERROR_CEREMONY_ABORTED'
 }
 
-/** 登录后返回的站内地址；只接受以单个 / 开头的路径，避免跳到其他网站 */
+/**
+ * Same-origin address to open after login. Browsers drop tabs and newlines and
+ * read "\" as "/", so only the URL parser can tell where a value leads. The
+ * result is absolute because a normalized path may itself start with "//".
+ */
 export const safeRedirect = (value: unknown) => {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
-  if (value.startsWith('/login') || value.startsWith('/register')) return '/'
-  return value
+  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
+  let url: URL
+  try {
+    url = new URL(value, window.location.origin)
+  } catch {
+    return '/'
+  }
+  if (url.origin !== window.location.origin) return '/'
+  if (url.pathname.startsWith('/login') || url.pathname.startsWith('/register')) return '/'
+  return url.href
 }
 
 /** 与后端一致：用户名 3–50 个字符，密码 6–100 个字符 */
