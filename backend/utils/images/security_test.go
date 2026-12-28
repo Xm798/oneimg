@@ -29,7 +29,7 @@ func TestBudgetPrecedesFullDecodeAndReleasesSlot(t *testing.T) {
 		binary.BigEndian.PutUint32(header[16:20], dims[0])
 		binary.BigEndian.PutUint32(header[20:24], dims[1])
 		binary.BigEndian.PutUint32(header[29:33], crc32.ChecksumIEEE(header[12:29]))
-		_, err := svc.ProcessImage(bytes.NewReader(header), testHeader("a.png", "image/png", len(header)), models.Settings{OriginalImage: true}, 1)
+		_, err := svc.ProcessImage(bytes.NewReader(header), testHeader("a.png", "image/png", len(header)), models.Settings{AllowedTypes: allImageTypes, OriginalImage: true}, 1)
 		if err == nil {
 			t.Fatal("oversized header accepted")
 		}
@@ -44,19 +44,19 @@ func TestBudgetPrecedesFullDecodeAndReleasesSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ProcessImage(bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{}, 1); !errors.Is(err, ErrProcessingBusy) {
+	if _, err := svc.ProcessImage(bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{AllowedTypes: allImageTypes}, 1); !errors.Is(err, ErrProcessingBusy) {
 		t.Fatal(err)
 	}
-	if _, err := (&ImageService{}).ProcessImageContext(ctx, bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{}, 1); err != nil {
+	if _, err := (&ImageService{}).ProcessImageContext(ctx, bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{AllowedTypes: allImageTypes}, 1); err != nil {
 		t.Fatal(err)
 	}
 	release()
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := (&ImageService{}).ProcessImageContext(cancelCtx, bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{}, 1); !errors.Is(err, context.Canceled) {
+	if _, err := (&ImageService{}).ProcessImageContext(cancelCtx, bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{AllowedTypes: allImageTypes}, 1); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{MaxFileSize: 1}, 1); !errors.Is(err, ErrFileTooLarge) {
+	if _, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{AllowedTypes: allImageTypes, MaxFileSize: 1}, 1); !errors.Is(err, ErrFileTooLarge) {
 		t.Fatal(err)
 	}
 	if _, release, err := AcquireProcessing(context.Background()); err != nil {

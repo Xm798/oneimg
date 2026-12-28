@@ -21,6 +21,8 @@ import (
 	"oneimg/backend/models"
 )
 
+const allImageTypes = "image/jpeg,image/png,image/gif,image/webp"
+
 type readSeekCloser struct {
 	*bytes.Reader
 }
@@ -296,6 +298,7 @@ func TestProcessImageAppliesJPEGOrientationBeforeWebPEncoding(t *testing.T) {
 	header := testHeader("oriented.jpg", "image/jpeg", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:     allImageTypes,
 		SaveWebp:         true,
 		Thumbnail:        true,
 		MainImageQuality: 10,
@@ -335,6 +338,7 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 	header := testHeader("oriented.jpg", "image/jpeg", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:  allImageTypes,
 		OriginalImage: true,
 		StripMetadata: true,
 		SaveWebp:      true,
@@ -374,7 +378,7 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 	cleanProcessed, err := svc.ProcessImage(
 		readSeekCloser{bytes.NewReader(cleanOrient1)},
 		testHeader("clean.jpg", "image/jpeg", len(cleanOrient1)),
-		models.Settings{OriginalImage: true, StripMetadata: true},
+		models.Settings{AllowedTypes: allImageTypes, OriginalImage: true, StripMetadata: true},
 		1,
 	)
 	if err != nil {
@@ -511,7 +515,7 @@ func TestProcessMainImageDisabledWebPKeepsOriginal(t *testing.T) {
 		img,
 		"png",
 		"image/png",
-		models.Settings{SaveWebp: false, MainImageQuality: 85},
+		models.Settings{AllowedTypes: allImageTypes, SaveWebp: false, MainImageQuality: 85},
 	)
 	if err != nil {
 		t.Fatalf("processMainImage() error = %v", err)
@@ -583,6 +587,7 @@ func TestProcessImageSaveOriginalNameUsesFinalExtension(t *testing.T) {
 	header := testHeader("sample.png", "image/png", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:     allImageTypes,
 		SaveOriginalName: true,
 		SaveWebp:         true,
 		MainImageQuality: 10,
@@ -607,6 +612,7 @@ func TestProcessImageKeepsOriginalMetadataWhenWebPSavingsAreTooSmall(t *testing.
 	header := testHeader("sample.png", "image/png", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:     allImageTypes,
 		SaveOriginalName: true,
 		SaveWebp:         true,
 		MainImageQuality: 85,
@@ -631,6 +637,7 @@ func TestProcessImagePNGGeneratesWebPThumbnail(t *testing.T) {
 	header := testHeader("sample.png", "image/png", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:     allImageTypes,
 		SaveWebp:         true,
 		Thumbnail:        true,
 		MainImageQuality: 85,
@@ -651,7 +658,7 @@ func TestProcessImageGIFGeneratesWebPThumbnail(t *testing.T) {
 	fileBytes := testGIFBytes(t)
 	header := testHeader("sample.gif", "image/gif", len(fileBytes))
 
-	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{Thumbnail: true}, 1)
+	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{AllowedTypes: allImageTypes, Thumbnail: true}, 1)
 	if err != nil {
 		t.Fatalf("ProcessImage() error = %v", err)
 	}
@@ -669,6 +676,7 @@ func TestProcessImageSkipsThumbnailWhenDisabled(t *testing.T) {
 	header := testHeader("sample.png", "image/png", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		AllowedTypes:     allImageTypes,
 		SaveWebp:         true,
 		Thumbnail:        false,
 		MainImageQuality: 10,
@@ -684,11 +692,20 @@ func TestProcessImageSkipsThumbnailWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestProcessImageRejectsEverythingWithoutAllowedTypes(t *testing.T) {
+	data, _ := testPNGBytes(t)
+	for _, allowed := range []string{"", " "} {
+		if _, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.png", "image/png", len(data)), models.Settings{AllowedTypes: allowed}, 1); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Fatalf("allowed types %q: err = %v, want ErrUnsupportedFormat", allowed, err)
+		}
+	}
+}
+
 func TestProcessImageRejectsSVGAndInvalidWebP(t *testing.T) {
 	svc := &ImageService{}
 	for _, data := range [][]byte{[]byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), testWebPVP8XBytes(640, 360), []byte("not a decodable webp")} {
 		for _, name := range []string{"fake.png", "fake.webp", "fake.svg"} {
-			if _, err := svc.ProcessImage(bytes.NewReader(data), testHeader(name, "image/png", len(data)), models.Settings{OriginalImage: true, SkipCompressFormat: "image/webp"}, 1); !errors.Is(err, ErrUnsupportedFormat) {
+			if _, err := svc.ProcessImage(bytes.NewReader(data), testHeader(name, "image/png", len(data)), models.Settings{AllowedTypes: allImageTypes, OriginalImage: true, SkipCompressFormat: "image/webp"}, 1); !errors.Is(err, ErrUnsupportedFormat) {
 				t.Fatalf("accepted invalid input %s: %v", name, err)
 			}
 		}
@@ -701,7 +718,7 @@ func TestProcessImagePreservesValidAnimatedWebP(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &ImageService{}
-	processed, err := svc.ProcessImage(bytes.NewReader(data), testHeader("animated.webp", "image/webp", len(data)), models.Settings{}, 1)
+	processed, err := svc.ProcessImage(bytes.NewReader(data), testHeader("animated.webp", "image/webp", len(data)), models.Settings{AllowedTypes: allImageTypes}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +726,7 @@ func TestProcessImagePreservesValidAnimatedWebP(t *testing.T) {
 		t.Fatal("animation changed")
 	}
 	for _, bad := range [][]byte{data[:len(data)-1], data[:32]} {
-		if _, err := svc.ProcessImage(bytes.NewReader(bad), testHeader("a.webp", "image/webp", len(bad)), models.Settings{}, 1); err == nil {
+		if _, err := svc.ProcessImage(bytes.NewReader(bad), testHeader("a.webp", "image/webp", len(bad)), models.Settings{AllowedTypes: allImageTypes}, 1); err == nil {
 			t.Fatal("truncated animation accepted")
 		}
 	}

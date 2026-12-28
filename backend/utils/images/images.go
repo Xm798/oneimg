@@ -135,7 +135,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 	}
 	mime := normalizeMimeType(format, "")
 	// The confirmed format, not the declared MIME or filename, controls admission.
-	if setting.AllowedTypes != "" && !slices.Contains(strings.Split(setting.AllowedTypes, ","), mime) {
+	if !slices.Contains(strings.Split(setting.AllowedTypes, ","), mime) {
 		return nil, ErrUnsupportedFormat
 	}
 	processed := &ProcessedImage{OriginalSize: int64(len(data)), Width: cfg.Width, Height: cfg.Height, Format: format, MimeType: mime, IsAnimated: animated}

@@ -151,6 +151,7 @@ func TestProcessImageStripsRealMetadataLosslessly(t *testing.T) {
 				"webp too large": {SaveWebp: true, MainImageQuality: 100, SkipCompressFormat: "none"},
 			} {
 				t.Run(name, func(t *testing.T) {
+					setting.AllowedTypes = allImageTypes
 					setting.StripMetadata, setting.Thumbnail, setting.AnimatedPoster = true, true, true
 					got, err := svc.ProcessImage(bytes.NewReader(data), testHeader(tt.file, "image/"+tt.format, len(data)), setting, 1)
 					if err != nil {
@@ -214,7 +215,7 @@ func TestReencodingAppliesPNGAndWebPOrientation(t *testing.T) {
 
 func TestAnimatedWebPOrientationIsKeptAndAppliedToPoster(t *testing.T) {
 	data := injectWebPMetadata(t, buildOffsetAnimatedWebP(t, 20, 14, 4, 2, 8, 6), buildRichEXIFPayload(binary.BigEndian, 6, "SECRET-MAKE", "SECRET-MODEL", true), nil, nil)
-	got, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.webp", "image/webp", len(data)), models.Settings{StripMetadata: true, AnimatedPoster: true, Thumbnail: true}, 1)
+	got, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.webp", "image/webp", len(data)), models.Settings{AllowedTypes: allImageTypes, StripMetadata: true, AnimatedPoster: true, Thumbnail: true}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +245,7 @@ func TestTolerantContainersAreAcceptedAndNormalized(t *testing.T) {
 		for _, saveWebp := range []bool{false, true} {
 			for _, strip := range []bool{false, true} {
 				got, err := (&ImageService{}).ProcessImage(bytes.NewReader(tt.data), testHeader("a", "image/"+tt.format, len(tt.data)),
-					models.Settings{StripMetadata: strip, SaveWebp: saveWebp, SkipCompressFormat: "none", AnimatedPoster: true, Thumbnail: true, MainImageQuality: 85}, 1)
+					models.Settings{AllowedTypes: allImageTypes, StripMetadata: strip, SaveWebp: saveWebp, SkipCompressFormat: "none", AnimatedPoster: true, Thumbnail: true, MainImageQuality: 85}, 1)
 				if err != nil {
 					t.Fatalf("%s (webp=%v strip=%v): %v", tt.name, saveWebp, strip, err)
 				}
@@ -301,7 +302,7 @@ func TestUnstrippableImageIsReencodedOrRejected(t *testing.T) {
 	svc := &ImageService{}
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	broken := []byte("\xff\xd8\xff\xe1\xff\xffSECRET-MAKE")
-	setting := models.Settings{StripMetadata: true, SaveWebp: true, SkipCompressFormat: "gif"}
+	setting := models.Settings{AllowedTypes: allImageTypes, StripMetadata: true, SaveWebp: true, SkipCompressFormat: "gif"}
 	got, format, _, err := svc.processMainImage(broken, image.Config{}, img, "jpeg", "image/jpeg", setting)
 	if err != nil || format != "webp" {
 		t.Fatalf("fallback = %q, %v, want webp", format, err)

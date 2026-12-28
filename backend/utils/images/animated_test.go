@@ -113,7 +113,7 @@ func TestProcessImageAnimatedWebPGeneratesPosterAndThumbnail(t *testing.T) {
 	processed, err := svc.ProcessImage(
 		bytes.NewReader(data),
 		testHeader("animated.webp", "image/webp", len(data)),
-		models.Settings{Thumbnail: true, AnimatedPoster: true, MainImageQuality: 85},
+		models.Settings{AllowedTypes: allImageTypes, Thumbnail: true, AnimatedPoster: true, MainImageQuality: 85},
 		1,
 	)
 	if err != nil {
@@ -143,7 +143,7 @@ func TestProcessImageAnimatedWebPGeneratesPosterAndThumbnail(t *testing.T) {
 	thumbOnly, err := svc.ProcessImage(
 		bytes.NewReader(data),
 		testHeader("animated.webp", "image/webp", len(data)),
-		models.Settings{Thumbnail: true, AnimatedPoster: false},
+		models.Settings{AllowedTypes: allImageTypes, Thumbnail: true, AnimatedPoster: false},
 		1,
 	)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestProcessImageOffsetAnimatedWebPCompositesCanvas(t *testing.T) {
 	processed, err := svc.ProcessImage(
 		bytes.NewReader(data),
 		testHeader("offset.webp", "image/webp", len(data)),
-		models.Settings{AnimatedPoster: true, MainImageQuality: 90},
+		models.Settings{AllowedTypes: allImageTypes, AnimatedPoster: true, MainImageQuality: 90},
 		1,
 	)
 	if err != nil {
@@ -185,7 +185,7 @@ func TestProcessImageAnimatedVsStaticGIF(t *testing.T) {
 	staticRes, err := svc.ProcessImage(
 		bytes.NewReader(staticGIF),
 		testHeader("static.gif", "image/gif", len(staticGIF)),
-		models.Settings{Thumbnail: true, AnimatedPoster: true, SkipCompressFormat: "image/gif"},
+		models.Settings{AllowedTypes: allImageTypes, Thumbnail: true, AnimatedPoster: true, SkipCompressFormat: "image/gif"},
 		1,
 	)
 	if err != nil {
@@ -202,7 +202,7 @@ func TestProcessImageAnimatedVsStaticGIF(t *testing.T) {
 	animRes, err := svc.ProcessImage(
 		bytes.NewReader(animGIF),
 		testHeader("anim.gif", "image/gif", len(animGIF)),
-		models.Settings{SaveWebp: true, SkipCompressFormat: "image/png", Thumbnail: true, AnimatedPoster: true},
+		models.Settings{AllowedTypes: allImageTypes, SaveWebp: true, SkipCompressFormat: "image/png", Thumbnail: true, AnimatedPoster: true},
 		1,
 	)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestAnimatedWebPFirstFrameIgnoresBackgroundColor(t *testing.T) {
 		t.Fatalf("frame pixel = %v", got)
 	}
 
-	got, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.webp", "image/webp", len(data)), models.Settings{AnimatedPoster: true, Thumbnail: true}, 1)
+	got, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.webp", "image/webp", len(data)), models.Settings{AllowedTypes: allImageTypes, AnimatedPoster: true, Thumbnail: true}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
