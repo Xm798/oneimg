@@ -53,6 +53,7 @@ mkdir -p data uploads
 docker run -d \
   --name oneimg \
   --restart unless-stopped \
+  --stop-timeout 40 \
   -p 8080:8080 \
   -e PUID=1000 \
   -e PGID=1000 \
@@ -64,6 +65,12 @@ docker run -d \
 ```
 
 连接 PostgreSQL 时增加 `-e DB_TYPE=postgres` 和 `-e DATABASE_URL=...`，要求见[连接已有 PostgreSQL](#连接已有-postgresql)。连接地址含密码，不要写进 shell 历史或公开脚本，可改用 `--env-file` 指向权限为 `0600` 的文件。初始密码用 `docker exec oneimg cat /app/data/.initial_admin_password` 读取。
+
+## 健康检查与停止
+
+镜像自带健康检查，在容器内执行 `./main healthcheck` 访问 `/healthz`，端口按应用的规则读取，因此无论 `SERVER_PORT` 写在容器环境变量还是 `data/.env` 中都会跟随。用 `docker inspect --format '{{.State.Health.Status}}' oneimg` 查看结果。从外部监控时可直接请求免认证的 `/healthz`：数据库可用返回 `200`，不可用返回 `503`。
+
+收到停止信号后，应用不再接受新连接，最多等待 30 秒让进行中的上传等请求完成，再关闭数据库。Docker 默认 10 秒后强制结束容器，因此 Compose 模板设置了 `stop_grace_period: 40s`，`docker run` 对应 `--stop-timeout 40`。自行编写的部署配置应保留同样的时间。
 
 ## 持久化与文件权限
 
@@ -109,7 +116,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 
 | 常用应用配置 | 默认值 / 用途 |
 | --- | --- |
-| `SERVER_PORT` | `8080`，应用监听端口；更改时同步容器端口映射 |
+| `SERVER_PORT` | `8080`，应用监听端口；更改时同步容器端口映射，镜像的健康检查自动跟随 |
 | `APP_URL` | 标准部署为 `http://localhost:8080`；公网填写浏览器实际访问的地址 |
 | `SQLITE_PATH` | `./data/data.db`，相对于应用工作目录 |
 | `DB_TYPE` | `sqlite`；可选 `postgres`，未知值停止启动 |
@@ -117,7 +124,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 | `STATE_DIR` | SQLite 默认数据库目录，PostgreSQL 默认 `./data` |
 | `DEFAULT_USER` / `DEFAULT_PASS` | 新库初始化使用；默认 `admin` / 空，不用于重置已有账号 |
 | `SESSION_SECRET` | 首次生成并持久化，保持稳定 |
-| `CONFIG_SECRET` | 首次生成并持久化，用于敏感配置和 Passkey 凭据加密，必须保留 |
+| `CONFIG_SECRET` | 首次生成并持久化，用于敏感配置和 Passkey 凭据加密，必须保留；为空时启动日志给出警告，个人 Token、Passkey 和加密的存储凭据不可用 |
 | `TRUSTED_PROXIES` | 空，不信任转发身份；仅填写真实代理的 IP / CIDR |
 | `IMAGE_MAX_PIXELS` | `40000000`，图像像素预算，只能降低 |
 | `IMAGE_MAX_DIMENSION` | `16384`，单边尺寸上限，只能降低 |
