@@ -72,9 +72,16 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录请求已过期")
 		return
 	}
+	var lookupErr error
 	user, credential, err := client.FinishPasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
-		return s.svc(c).Passkeys.LoginUser(rawID, userHandle)
+		found, err := s.svc(c).Passkeys.LoginUser(rawID, userHandle)
+		lookupErr = err
+		return found, err
 	}, ceremony.Session, c.Request)
+	if lookupErr != nil && !services.IsPasskeyRejection(lookupErr) {
+		writeInternalProblem(c, "account_read_failed", "无法读取账户", lookupErr)
+		return
+	}
 	if err != nil || credential == nil {
 		log.Print("Passkey 登录校验失败")
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录失败")
@@ -86,6 +93,10 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 		return
 	}
 	if err := s.svc(c).Passkeys.UpdateLoginCredential(passkeyUser.Account.ID, credential); err != nil {
+		if !services.IsPasskeyRejection(err) {
+			writeInternalProblem(c, "passkey_update_failed", "无法保存 Passkey 登录状态", err)
+			return
+		}
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录失败")
 		return
 	}

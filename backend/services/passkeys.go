@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -53,12 +54,18 @@ func (s *PasskeyService) List(userID int) ([]models.PasskeyCredential, error) {
 func (s *PasskeyService) LoginUser(rawID, userHandle []byte) (*passkeyutil.User, error) {
 	var stored models.PasskeyCredential
 	if err := s.db.Where("credential_id = ?", passkeyutil.CredentialKey(rawID)).First(&stored).Error; err != nil {
-		return nil, ErrPasskeyCredential
+		return nil, err
 	}
 	if !bytes.Equal(userHandle, passkeyutil.UserHandle(stored.UserID)) {
 		return nil, ErrPasskeyCredential
 	}
 	return s.BuildUser(stored.UserID)
+}
+
+// IsPasskeyRejection reports whether a login error rejects the passkey, as
+// opposed to a failure to check it.
+func IsPasskeyRejection(err error) bool {
+	return errors.Is(err, ErrPasskeyCredential) || errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrAccountDisabled)
 }
 
 func (s *PasskeyService) BuildUser(userID int) (*passkeyutil.User, error) {
@@ -70,7 +77,11 @@ func (s *PasskeyService) BuildUser(userID int) (*passkeyutil.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return passkeyutil.BuildUser(account, stored)
+	user, err := passkeyutil.BuildUser(account, stored)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPasskeyCredential, err)
+	}
+	return user, nil
 }
 
 func (s *PasskeyService) PrepareRegistration(userID int, name, currentPassword string) (*passkeyutil.User, string, error) {

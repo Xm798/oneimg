@@ -20,11 +20,13 @@ import (
 	"oneimg/backend/config"
 	"oneimg/backend/models"
 	"oneimg/backend/utils/passkeys"
+	"oneimg/internal/testdb"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gorilla/securecookie"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 const testSessionSecret = "test-session-secret"
@@ -133,8 +135,10 @@ func passkeyAssertion(t *testing.T, key *ecdsa.PrivateKey, credentialID, userHan
 	return string(body)
 }
 
-func TestPasskeyLoginRegeneratesSessionID(t *testing.T) {
-	router, system := passkeyRouter(t)
+// startPasskeyLogin registers a passkey for the test user and answers a login
+// challenge with it.
+func startPasskeyLogin(t *testing.T, router *gin.Engine, system *app.System) (ceremony *http.Cookie, assertion string) {
+	t.Helper()
 	var user models.User
 	if err := system.Database.DB.Where("username = ?", "tester").First(&user).Error; err != nil {
 		t.Fatal(err)
@@ -156,7 +160,7 @@ func TestPasskeyLoginRegeneratesSessionID(t *testing.T) {
 	}
 
 	options := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/options", "")
-	ceremony := sessionCookies(options)
+	cookies := sessionCookies(options)
 	var payload struct {
 		Data struct {
 			Options struct {
@@ -164,19 +168,61 @@ func TestPasskeyLoginRegeneratesSessionID(t *testing.T) {
 			} `json:"options"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(options.Body.Bytes(), &payload); err != nil || len(ceremony) != 1 {
+	if err := json.Unmarshal(options.Body.Bytes(), &payload); err != nil || len(cookies) != 1 {
 		t.Fatal(err, options.Code, options.Body.String())
 	}
-	assertion := passkeyAssertion(t, key, credentialID, passkeys.UserHandle(user.ID), payload.Data.Options.Challenge)
-	login := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/verify", assertion, ceremony[0])
+	return cookies[0], passkeyAssertion(t, key, credentialID, passkeys.UserHandle(user.ID), payload.Data.Options.Challenge)
+}
+
+func TestPasskeyLoginSeparatesRejectionFromDatabaseFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		inject func(t *testing.T, db *gorm.DB) error
+		status int
+	}{
+		{"credential removed", func(_ *testing.T, db *gorm.DB) error {
+			return db.Where("1 = 1").Delete(&models.PasskeyCredential{}).Error
+		}, http.StatusUnauthorized},
+		{"credential cannot be decrypted", func(_ *testing.T, db *gorm.DB) error {
+			return db.Model(&models.PasskeyCredential{}).Where("1 = 1").Update("credential_data", "corrupted").Error
+		}, http.StatusUnauthorized},
+		{"credential lookup fails", func(_ *testing.T, db *gorm.DB) error {
+			return db.Migrator().DropTable(&models.PasskeyCredential{})
+		}, http.StatusInternalServerError},
+		{"account lookup fails", func(_ *testing.T, db *gorm.DB) error {
+			return db.Migrator().RenameColumn(&models.User{}, "id", "renamed_id")
+		}, http.StatusInternalServerError},
+		{"credential update fails", func(t *testing.T, db *gorm.DB) error {
+			testdb.RejectWrites(t, db, "passkey_credentials", "UPDATE")
+			return nil
+		}, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, system := passkeyRouter(t)
+			ceremony, assertion := startPasskeyLogin(t, router, system)
+			if err := tc.inject(t, system.Database.DB); err != nil {
+				t.Fatal(err)
+			}
+			login := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/verify", assertion, ceremony)
+			if login.Code != tc.status || len(sessionCookies(login)) != 0 {
+				t.Fatalf("login %d, %d session cookies: %s", login.Code, len(sessionCookies(login)), login.Body.String())
+			}
+		})
+	}
+}
+
+func TestPasskeyLoginRegeneratesSessionID(t *testing.T) {
+	router, system := passkeyRouter(t)
+	ceremony, assertion := startPasskeyLogin(t, router, system)
+	login := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/verify", assertion, ceremony)
 	issued := sessionCookies(login)
 	if login.Code != http.StatusOK || len(issued) != 1 {
 		t.Fatalf("login %d, %d session cookies: %s", login.Code, len(issued), login.Body.String())
 	}
-	if sessionID(t, issued[0]) == sessionID(t, ceremony[0]) {
+	if sessionID(t, issued[0]) == sessionID(t, ceremony) {
 		t.Fatal("session ID survived passkey login")
 	}
-	if w := send(router, http.MethodGet, "/api/v1/me", "", ceremony[0]); w.Code != http.StatusUnauthorized {
+	if w := send(router, http.MethodGet, "/api/v1/me", "", ceremony); w.Code != http.StatusUnauthorized {
 		t.Fatal("pre-login ID authenticated", w.Code)
 	}
 	if w := send(router, http.MethodGet, "/api/v1/me", "", issued[0]); w.Code != http.StatusOK {
