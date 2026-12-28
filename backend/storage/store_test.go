@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -21,135 +22,172 @@ import (
 	"oneimg/backend/utils/storageobject"
 )
 
-func runStoreContractSuite(t *testing.T, store Store, key string) {
+const (
+	contractKey     = "/uploads/2026/contract.png"
+	contractPayload = "0123456789abcdefghij"
+)
+
+type readFailure struct {
+	name   string
+	inject func(t *testing.T, key string)
+	status int
+	cause  string
+}
+
+// contractBackend describes one storage type and the behavior in which it
+// legitimately differs from the others.
+type contractBackend struct {
+	bucket            models.Buckets
+	missingStatus     int
+	deleteMissing     error
+	notModifiedStatus int
+	// loseWriteResponse makes the next write take effect without an answer.
+	loseWriteResponse func()
+	readFailures      []readFailure
+}
+
+// fetchMedia returns what a client would receive; local files go through
+// http.ServeContent exactly as the media proxy serves them.
+func fetchMedia(t *testing.T, store Store, req MediaRequest) (*MediaResult, string) {
+	t.Helper()
+	if req.Method == "" {
+		req.Method = http.MethodGet
+	}
+	res, err := store.OpenMedia(context.Background(), req)
+	if err != nil {
+		t.Fatalf("OpenMedia(%+v): %v", req, err)
+	}
+	if res.File != nil {
+		defer res.File.Close()
+		r := httptest.NewRequest(req.Method, "/media", nil)
+		for name, value := range map[string]string{"Range": req.ByteRange, "If-Range": req.IfRange, "If-None-Match": req.IfNoneMatch} {
+			if value != "" {
+				r.Header.Set(name, value)
+			}
+		}
+		w := httptest.NewRecorder()
+		http.ServeContent(w, r, "media.png", res.FileInfo.ModTime(), res.File)
+		length, _ := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
+		return &MediaResult{StatusCode: w.Code, ContentLength: length, ContentRange: w.Header().Get("Content-Range"), LastModified: w.Header().Get("Last-Modified")}, w.Body.String()
+	}
+	if res.Body == nil {
+		return res, ""
+	}
+	body, err := io.ReadAll(res.Body)
+	if closeErr := res.Body.Close(); err != nil || closeErr != nil {
+		t.Fatalf("read body: %v, close: %v", err, closeErr)
+	}
+	return res, string(body)
+}
+
+func runStoreContractSuite(t *testing.T, backend contractBackend) {
 	t.Helper()
 	ctx := context.Background()
-	payload := []byte("0123456789abcdefghij")
+	store, err := DefaultFactory.Open(backend.bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	key, size := contractKey, int64(len(contractPayload))
 
 	if msg, err := store.TestConnection(ctx); err != nil || msg == "" {
 		t.Fatalf("TestConnection() = (%q, %v), want non-empty message and nil error", msg, err)
 	}
-
-	if err := store.Create(ctx, key, bytes.NewReader(payload), "image/png"); err != nil {
-		t.Fatalf("Create(%q) failed: %v", key, err)
+	if err := store.Create(ctx, key, strings.NewReader(contractPayload), "image/png"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := store.Create(ctx, key, strings.NewReader("overwrite-attempt"), "image/png"); !errors.Is(err, storageobject.ErrConflict) || errors.Is(err, storageobject.ErrOutcomeUncertain) {
+		t.Fatalf("duplicate Create = %v, want only ErrConflict", err)
 	}
 
-	if err := store.Create(ctx, key, bytes.NewReader([]byte("overwrite-attempt")), "image/png"); !errors.Is(err, storageobject.ErrConflict) {
-		t.Fatalf("duplicate Create(%q) = %v, want ErrConflict", key, err)
+	full, body := fetchMedia(t, store, MediaRequest{Key: key})
+	if full.StatusCode != http.StatusOK || body != contractPayload || full.ContentLength != size || full.Err != nil {
+		t.Fatalf("GET = %+v body %q", full, body)
 	}
-
-	// OpenMedia GET
-	res, err := store.OpenMedia(ctx, MediaRequest{Key: key, Method: http.MethodGet})
-	if err != nil {
-		t.Fatalf("OpenMedia GET failed: %v", err)
+	validator := full.ETag
+	if validator == "" {
+		validator = full.LastModified
 	}
-	var gotBody []byte
-	if res.File != nil {
-		gotBody, err = io.ReadAll(res.File)
-		_ = res.File.Close()
-		if err != nil {
-			t.Fatalf("read local file: %v", err)
-		}
-	} else {
-		if res.StatusCode != http.StatusOK {
-			if res.Body != nil {
-				_ = res.Body.Close()
+	matchedStatus, matchedBody := http.StatusPartialContent, "34567"
+	if validator == "" {
+		validator = `"unverifiable"`
+		matchedStatus, matchedBody = http.StatusOK, contractPayload
+	}
+	const stale = `"stale"`
+	for _, tc := range []struct {
+		name         string
+		req          MediaRequest
+		status       int
+		body         string
+		contentRange string
+		length       int64
+	}{
+		{"head", MediaRequest{Method: http.MethodHead}, 200, "", "", size},
+		{"range", MediaRequest{ByteRange: "bytes=3-7"}, 206, "34567", "bytes 3-7/20", 5},
+		{"suffix range", MediaRequest{ByteRange: "bytes=-4"}, 206, "ghij", "bytes 16-19/20", 4},
+		{"unsatisfiable range", MediaRequest{ByteRange: "bytes=999-"}, 416, "", "bytes */20", -1},
+		{"If-Range matches", MediaRequest{ByteRange: "bytes=3-7", IfRange: validator}, matchedStatus, matchedBody, "", int64(len(matchedBody))},
+		{"If-Range is stale", MediaRequest{ByteRange: "bytes=3-7", IfRange: stale}, 200, contractPayload, "", size},
+		{"If-Range is stale and range unsatisfiable", MediaRequest{ByteRange: "bytes=999-", IfRange: stale}, 200, contractPayload, "", size},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.Key = key
+			res, body := fetchMedia(t, store, tc.req)
+			if res.StatusCode != tc.status || body != tc.body || res.ContentLength != tc.length || res.Err != nil {
+				t.Fatalf("got %+v body %q", res, body)
 			}
-			t.Fatalf("OpenMedia GET status = %d, want 200", res.StatusCode)
-		}
-		gotBody, err = io.ReadAll(res.Body)
-		_ = res.Body.Close()
-		if err != nil {
-			t.Fatalf("read remote body: %v", err)
-		}
+			if tc.contentRange != "" && res.ContentRange != tc.contentRange {
+				t.Fatalf("Content-Range = %q, want %q", res.ContentRange, tc.contentRange)
+			}
+			if tc.status == http.StatusOK && res.ContentRange != "" {
+				t.Fatalf("full response has Content-Range %q", res.ContentRange)
+			}
+		})
 	}
-	if !bytes.Equal(gotBody, payload) {
-		t.Fatalf("OpenMedia GET body = %q, want %q", string(gotBody), string(payload))
-	}
+	t.Run("If-None-Match", func(t *testing.T) {
+		res, body := fetchMedia(t, store, MediaRequest{Key: key, IfNoneMatch: validator})
+		wantBody := contractPayload
+		if backend.notModifiedStatus == http.StatusNotModified {
+			wantBody = ""
+		}
+		if res.StatusCode != backend.notModifiedStatus || body != wantBody || res.Err != nil {
+			t.Fatalf("got %+v body %q", res, body)
+		}
+	})
 
-	// OpenMedia HEAD
-	headRes, err := store.OpenMedia(ctx, MediaRequest{Key: key, Method: http.MethodHead})
-	if err != nil {
-		t.Fatalf("OpenMedia HEAD failed: %v", err)
-	}
-	if headRes.File != nil {
-		if headRes.FileInfo.Size() != int64(len(payload)) {
-			_ = headRes.File.Close()
-			t.Fatalf("HEAD FileInfo.Size = %d, want %d", headRes.FileInfo.Size(), len(payload))
-		}
-		_ = headRes.File.Close()
-	} else {
-		if headRes.Body != nil {
-			_ = headRes.Body.Close()
-		}
-		if headRes.StatusCode != http.StatusOK || headRes.ContentLength != int64(len(payload)) {
-			t.Fatalf("OpenMedia HEAD = (status=%d, len=%d), want (200, %d)", headRes.StatusCode, headRes.ContentLength, len(payload))
-		}
-	}
-
-	// OpenMedia Range (remote backends return 206 directly; local returns File for ServeContent)
-	rangeRes, err := store.OpenMedia(ctx, MediaRequest{Key: key, Method: http.MethodGet, ByteRange: "bytes=3-7"})
-	if err != nil {
-		t.Fatalf("OpenMedia Range failed: %v", err)
-	}
-	if rangeRes.File != nil {
-		_ = rangeRes.File.Close()
-	} else {
-		body, readErr := io.ReadAll(rangeRes.Body)
-		_ = rangeRes.Body.Close()
-		if readErr != nil {
-			t.Fatalf("read range body: %v", readErr)
-		}
-		if rangeRes.StatusCode != http.StatusPartialContent || string(body) != "34567" {
-			t.Fatalf("Range = (status=%d, body=%q), want (206, %q)", rangeRes.StatusCode, string(body), "34567")
-		}
-	}
-
-	// OpenMedia invalid range -> 416
-	badRangeRes, err := store.OpenMedia(ctx, MediaRequest{Key: key, Method: http.MethodGet, ByteRange: "bytes=999-"})
-	if err != nil {
-		t.Fatalf("OpenMedia invalid Range returned error: %v", err)
-	}
-	if badRangeRes.File != nil {
-		_ = badRangeRes.File.Close()
-		t.Fatal("expected 416 without file handle")
-	}
-	if badRangeRes.Body != nil {
-		_ = badRangeRes.Body.Close()
-	}
-	if badRangeRes.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		t.Fatalf("invalid range status = %d, want 416", badRangeRes.StatusCode)
-	}
-
-	// PhysicalIdentity succeeds for valid key
 	if id, err := store.PhysicalIdentity(key); err != nil || id == "" {
-		t.Fatalf("PhysicalIdentity(%q) = (%q, %v), want non-empty", key, id, err)
+		t.Fatalf("PhysicalIdentity = (%q, %v), want non-empty", id, err)
 	}
 
-	// Delete existing -> nil
 	if err := store.Delete(ctx, key); err != nil {
-		t.Fatalf("Delete(%q) failed: %v", key, err)
+		t.Fatalf("Delete: %v", err)
 	}
-	// Delete missing -> ErrNotFound
-	if err := store.Delete(ctx, key); !errors.Is(err, storageobject.ErrNotFound) {
-		t.Fatalf("second Delete(%q) = %v, want ErrNotFound", key, err)
+	if err := store.Delete(ctx, key); !errors.Is(err, backend.deleteMissing) {
+		t.Fatalf("Delete of a missing object = %v, want %v", err, backend.deleteMissing)
 	}
-	// DeleteIdempotent missing -> nil
 	if err := DeleteIdempotent(ctx, store, key); err != nil {
-		t.Fatalf("DeleteIdempotent(%q) on missing = %v, want nil", key, err)
+		t.Fatalf("DeleteIdempotent of a missing object = %v, want nil", err)
+	}
+	if res, _ := fetchMedia(t, store, MediaRequest{Key: key}); res.StatusCode != backend.missingStatus {
+		t.Fatalf("GET of a missing object = %+v, want %d", res, backend.missingStatus)
 	}
 
-	// Path traversal rejection on all operations
-	badKeys := []string{
-		"",
-		"/",
-		"../etc/passwd",
-		"uploads/../../etc/passwd",
-		`a\..\b`,
-		"uploads/a\x00.png",
+	if backend.loseWriteResponse != nil {
+		t.Run("uncertain write", func(t *testing.T) {
+			lost := "/uploads/2026/lost.png"
+			backend.loseWriteResponse()
+			err := store.Create(ctx, lost, strings.NewReader(contractPayload), "image/png")
+			if !errors.Is(err, storageobject.ErrOutcomeUncertain) || errors.Is(err, storageobject.ErrConflict) {
+				t.Fatalf("Create without an answer = %v, want only ErrOutcomeUncertain", err)
+			}
+			if res, body := fetchMedia(t, store, MediaRequest{Key: lost}); res.StatusCode != http.StatusOK || body != contractPayload {
+				t.Fatalf("object of an uncertain write = %+v body %q, want it kept", res, body)
+			}
+		})
 	}
-	for _, bad := range badKeys {
-		if err := store.Create(ctx, bad, bytes.NewReader([]byte("x")), "image/png"); !errors.Is(err, storageobject.ErrInvalidPath) {
+
+	for _, bad := range []string{"", "/", "../etc/passwd", "uploads/../../etc/passwd", `a\..\b`, "uploads/a\x00.png"} {
+		if err := store.Create(ctx, bad, strings.NewReader("x"), "image/png"); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("Create(%q) = %v, want ErrInvalidPath", bad, err)
 		}
 		if err := store.Delete(ctx, bad); !errors.Is(err, storageobject.ErrInvalidPath) {
@@ -162,183 +200,205 @@ func runStoreContractSuite(t *testing.T, store Store, key string) {
 			t.Fatalf("PhysicalIdentity(%q) = %v, want ErrInvalidPath", bad, err)
 		}
 	}
+
+	for _, failure := range backend.readFailures {
+		t.Run("read failure "+failure.name, func(t *testing.T) {
+			broken := "/uploads/2026/broken.png"
+			failure.inject(t, broken)
+			res, _ := fetchMedia(t, store, MediaRequest{Key: broken})
+			if res.StatusCode != failure.status || res.Err == nil {
+				t.Fatalf("got %+v, want status %d with Err", res, failure.status)
+			}
+			if cause := FailureCause(res.Err); !strings.Contains(cause, failure.cause) {
+				t.Fatalf("cause = %q, want it to contain %q", cause, failure.cause)
+			}
+		})
+	}
 }
 
 func TestLocalStoreContract(t *testing.T) {
 	t.Chdir(t.TempDir())
-	store, err := DefaultFactory.Open(models.Buckets{Id: 1, Type: "default"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	runStoreContractSuite(t, store, "/uploads/2026/contract.png")
+	runStoreContractSuite(t, contractBackend{
+		bucket:            models.Buckets{Id: 1, Type: "default"},
+		missingStatus:     http.StatusNotFound,
+		deleteMissing:     storageobject.ErrNotFound,
+		notModifiedStatus: http.StatusOK,
+		readFailures: []readFailure{{"directory", func(t *testing.T, key string) {
+			if err := os.MkdirAll(strings.TrimPrefix(key, "/"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, http.StatusForbidden, "is a directory"}},
+	})
 }
 
-func TestS3StoreContractAndPutErrorClassification(t *testing.T) {
-	var mu sync.Mutex
-	objects := map[string][]byte{}
+func TestLocalCreateLeavesNothingWhenInterrupted(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	store := NewLocalStore()
+	if err := store.Create(ctx, contractKey, strings.NewReader(contractPayload), "image/png"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create = %v, want context.Canceled", err)
+	}
+	if res, _ := fetchMedia(t, store, MediaRequest{Key: contractKey}); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("interrupted object = %+v, want 404", res)
+	}
+}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := strings.TrimPrefix(r.URL.Path, "/test-bucket/")
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.Method {
-		case http.MethodPut:
-			if key == "err/forbidden" {
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`<Error><Code>AccessDenied</Code></Error>`))
-				return
-			}
-			if key == "err/nobucket" {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`<Error><Code>NoSuchBucket</Code></Error>`))
-				return
-			}
-			if key == "err/server" {
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`<Error><Code>InternalError</Code></Error>`))
-				return
-			}
-			if r.Header.Get("If-None-Match") == "*" {
-				if _, exists := objects[key]; exists {
-					w.WriteHeader(http.StatusPreconditionFailed)
-					_, _ = w.Write([]byte(`<Error><Code>PreconditionFailed</Code></Error>`))
-					return
-				}
-			}
-			data, _ := io.ReadAll(r.Body)
-			objects[key] = data
-			w.WriteHeader(http.StatusOK)
-		case http.MethodHead, http.MethodGet:
-			data, exists := objects[key]
-			if !exists {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`<Error><Code>NoSuchKey</Code></Error>`))
-				return
-			}
-			w.Header().Set("ETag", `"etag-1"`)
-			w.Header().Set("Content-Type", "image/png")
-			http.ServeContent(w, r, path.Base(key), time.Unix(1700000000, 0), bytes.NewReader(data))
-		case http.MethodDelete:
-			if _, exists := objects[key]; !exists {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`<Error><Code>NoSuchKey</Code></Error>`))
-				return
-			}
-			delete(objects, key)
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+// contractHTTPServer is an object server for the S3 and WebDAV suites.
+type contractHTTPServer struct {
+	mu         sync.Mutex
+	prefix     string
+	objects    map[string][]byte
+	dirs       map[string]bool
+	loseWrite  bool
+	readStatus int
+	// deleteMissing is the status for deleting an absent key: S3 reports success.
+	deleteMissing int
+}
+
+func (s *contractHTTPServer) loseWriteResponse() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loseWrite = true
+}
+
+func (s *contractHTTPServer) failReads(status int) func(*testing.T, string) {
+	return func(*testing.T, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.readStatus = status
+	}
+}
+
+func (s *contractHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimPrefix(r.URL.Path, s.prefix)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, exists := s.objects[key]
+	switch r.Method {
+	case "PROPFIND":
+		if exists || s.dirs[key] {
+			w.WriteHeader(http.StatusMultiStatus)
+		} else {
+			w.WriteHeader(http.StatusNotFound)
 		}
+	case "MKCOL":
+		s.dirs[key] = true
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodPut:
+		if exists && r.Header.Get("If-None-Match") == "*" {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = io.WriteString(w, `<Error><Code>PreconditionFailed</Code></Error>`)
+			return
+		}
+		s.objects[key], _ = io.ReadAll(r.Body)
+		if s.loseWrite {
+			s.loseWrite = false
+			panic(http.ErrAbortHandler)
+		}
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodHead, http.MethodGet:
+		if s.readStatus != 0 {
+			w.WriteHeader(s.readStatus)
+			return
+		}
+		if !exists {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("ETag", `"etag-1"`)
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeContent(w, r, path.Base(key), time.Unix(1700000000, 0), bytes.NewReader(data))
+	case http.MethodDelete:
+		if !exists {
+			w.WriteHeader(s.deleteMissing)
+			return
+		}
+		delete(s.objects, key)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func startContractHTTPServer(t *testing.T, prefix string, deleteMissing int) (*contractHTTPServer, string) {
+	t.Helper()
+	server := &contractHTTPServer{prefix: prefix, objects: map[string][]byte{}, dirs: map[string]bool{"": true}, deleteMissing: deleteMissing}
+	listener := httptest.NewServer(server)
+	t.Cleanup(listener.Close)
+	return server, listener.URL
+}
+
+func s3TestBucket(endpoint string) models.Buckets {
+	return models.Buckets{Type: "s3", Config: map[string]any{
+		"s3_endpoint": endpoint, "s3_bucket": "test-bucket", "s3_access_key": "ak", "s3_secret_key": "sk",
+	}}
+}
+
+func TestS3StoreContract(t *testing.T) {
+	server, endpoint := startContractHTTPServer(t, "/test-bucket/", http.StatusNoContent)
+	runStoreContractSuite(t, contractBackend{
+		bucket:            s3TestBucket(endpoint),
+		missingStatus:     http.StatusNotFound,
+		deleteMissing:     nil,
+		notModifiedStatus: http.StatusOK,
+		loseWriteResponse: server.loseWriteResponse,
+		readFailures: []readFailure{
+			{"denied", server.failReads(http.StatusForbidden), http.StatusForbidden, "HTTP 403"},
+			{"server error", server.failReads(http.StatusInternalServerError), http.StatusBadGateway, "HTTP 500"},
+		},
+	})
+}
+
+func TestS3CreateErrorClassification(t *testing.T) {
+	status := map[string]int{"/test-bucket/forbidden": 403, "/test-bucket/nobucket": 404, "/test-bucket/server": 500}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status[r.URL.Path])
 	}))
 	defer srv.Close()
-
-	bucket := models.Buckets{
-		Id:   0,
-		Type: "s3",
-		Config: map[string]any{
-			"s3_endpoint":   srv.URL,
-			"s3_bucket":     "test-bucket",
-			"s3_access_key": "ak",
-			"s3_secret_key": "sk",
-		},
-	}
-	store, err := DefaultFactory.Open(bucket)
+	store, err := DefaultFactory.Open(s3TestBucket(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
-
-	runStoreContractSuite(t, store, "/uploads/2026/contract.png")
-
-	// Verify 4xx explicit non-write errors are NOT classified as ErrOutcomeUncertain.
-	for _, key := range []string{"/err/forbidden", "/err/nobucket"} {
-		err := store.Create(context.Background(), key, bytes.NewReader([]byte("x")), "image/png")
-		if err == nil {
-			t.Fatalf("Create(%q) succeeded, want error", key)
+	for key, uncertain := range map[string]bool{"/forbidden": false, "/nobucket": false, "/server": true} {
+		err := store.Create(context.Background(), key, strings.NewReader("x"), "image/png")
+		if err == nil || errors.Is(err, storageobject.ErrConflict) || errors.Is(err, storageobject.ErrOutcomeUncertain) != uncertain {
+			t.Fatalf("Create(%q) = %v, want uncertain=%v", key, err, uncertain)
 		}
-		if errors.Is(err, storageobject.ErrOutcomeUncertain) || errors.Is(err, storageobject.ErrConflict) {
-			t.Fatalf("Create(%q) = %v, want regular error (not uncertain/conflict)", key, err)
-		}
-	}
-	// Verify 500 IS classified as ErrOutcomeUncertain.
-	if err := store.Create(context.Background(), "/err/server", bytes.NewReader([]byte("x")), "image/png"); !errors.Is(err, storageobject.ErrOutcomeUncertain) {
-		t.Fatalf("Create(/err/server) = %v, want ErrOutcomeUncertain", err)
 	}
 }
 
 func TestWebDAVStoreContract(t *testing.T) {
-	var mu sync.Mutex
-	objects := map[string][]byte{}
-	dirs := map[string]bool{"": true}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := strings.TrimPrefix(r.URL.Path, "/")
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.Method {
-		case "PROPFIND":
-			if dirs[key] {
-				w.WriteHeader(http.StatusMultiStatus)
-				return
-			}
-			if _, ok := objects[key]; ok {
-				w.WriteHeader(http.StatusMultiStatus)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		case "MKCOL":
-			dirs[key] = true
-			w.WriteHeader(http.StatusCreated)
-		case http.MethodPut:
-			if r.Header.Get("If-None-Match") == "*" {
-				if _, exists := objects[key]; exists {
-					w.WriteHeader(http.StatusPreconditionFailed)
-					return
-				}
-			}
-			data, _ := io.ReadAll(r.Body)
-			objects[key] = data
-			w.WriteHeader(http.StatusCreated)
-		case http.MethodGet, http.MethodHead:
-			data, exists := objects[key]
-			if !exists {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			w.Header().Set("Content-Type", "image/png")
-			http.ServeContent(w, r, path.Base(key), time.Unix(1700000000, 0), bytes.NewReader(data))
-		case http.MethodDelete:
-			if _, exists := objects[key]; !exists {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			delete(objects, key)
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
-		}
-	}))
-	defer srv.Close()
-
-	store, err := DefaultFactory.Open(models.Buckets{
-		Id:   0,
-		Type: "webdav",
-		Config: map[string]any{
-			"webdav_url":  srv.URL,
-			"webdav_user": "alice",
-			"webdav_pass": "secret",
+	server, endpoint := startContractHTTPServer(t, "/", http.StatusNotFound)
+	runStoreContractSuite(t, contractBackend{
+		bucket: models.Buckets{Type: "webdav", Config: map[string]any{
+			"webdav_url": endpoint, "webdav_user": "alice", "webdav_pass": "secret",
+		}},
+		missingStatus:     http.StatusNotFound,
+		deleteMissing:     storageobject.ErrNotFound,
+		notModifiedStatus: http.StatusNotModified,
+		loseWriteResponse: server.loseWriteResponse,
+		readFailures: []readFailure{
+			{"denied", server.failReads(http.StatusForbidden), http.StatusForbidden, "HTTP 403"},
+			{"server error", server.failReads(http.StatusInternalServerError), http.StatusInternalServerError, "HTTP 500"},
+			{"redirect", server.failReads(http.StatusFound), http.StatusBadGateway, "HTTP 302"},
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-
-	runStoreContractSuite(t, store, "/uploads/2026/contract.png")
 }
 
-func startContractFTPServer(t *testing.T) (string, int, func()) {
+// ftpFaults maps an FTP command to the reply that replaces its normal one.
+// An empty reply for STOR stores the file and drops the connection.
+type ftpFaults struct{ sync.Map }
+
+func (f *ftpFaults) reply(command string) (string, bool) {
+	value, ok := f.Load(command)
+	if !ok {
+		return "", false
+	}
+	return value.(string), true
+}
+
+func startContractFTPServer(t *testing.T) (string, int, *ftpFaults) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -346,6 +406,8 @@ func startContractFTPServer(t *testing.T) (string, int, func()) {
 	}
 	var mu sync.Mutex
 	files := map[string][]byte{}
+	faults := &ftpFaults{}
+	t.Cleanup(func() { _ = listener.Close() })
 
 	go func() {
 		for {
@@ -368,6 +430,10 @@ func startContractFTPServer(t *testing.T) (string, int, func()) {
 				scanner := bufio.NewScanner(c)
 				for scanner.Scan() {
 					cmd, arg, _ := strings.Cut(scanner.Text(), " ")
+					if fault, ok := faults.reply(cmd); ok && fault != "" {
+						reply(fault)
+						continue
+					}
 					switch cmd {
 					case "USER":
 						reply("331 password required")
@@ -458,6 +524,9 @@ func startContractFTPServer(t *testing.T) (string, int, func()) {
 						_ = dataConn.Close()
 						_ = passive.Close()
 						passive = nil
+						if _, lost := faults.reply(cmd); lost {
+							return
+						}
 						reply("226 complete")
 					case "QUIT":
 						reply("221 goodbye")
@@ -472,29 +541,45 @@ func startContractFTPServer(t *testing.T) (string, int, func()) {
 
 	host, portStr, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portStr)
-	return host, port, func() { _ = listener.Close() }
+	return host, port, faults
+}
+
+func ftpTestBucket(host string, port int) models.Buckets {
+	return models.Buckets{Type: "ftp", Config: map[string]any{
+		"ftp_host": host, "ftp_port": port, "ftp_user": "test", "ftp_pass": "test-only",
+	}}
 }
 
 func TestFTPStoreContract(t *testing.T) {
-	host, port, stop := startContractFTPServer(t)
-	defer stop()
-
-	store, err := DefaultFactory.Open(models.Buckets{
-		Id:   0,
-		Type: "ftp",
-		Config: map[string]any{
-			"ftp_host": host,
-			"ftp_port": port,
-			"ftp_user": "test",
-			"ftp_pass": "test-only",
+	host, port, faults := startContractFTPServer(t)
+	runStoreContractSuite(t, contractBackend{
+		bucket: ftpTestBucket(host, port),
+		// A 550 reply covers absent and forbidden files alike.
+		missingStatus:     http.StatusBadGateway,
+		deleteMissing:     storageobject.ErrNotFound,
+		notModifiedStatus: http.StatusOK,
+		loseWriteResponse: func() { faults.Store("STOR", "") },
+		readFailures: []readFailure{
+			{"denied", func(*testing.T, string) { faults.Store("SIZE", "550 Permission denied") }, http.StatusBadGateway, "FTP 550"},
 		},
 	})
+}
+
+func TestFTPServesFullBodyWhenRestartFails(t *testing.T) {
+	host, port, faults := startContractFTPServer(t)
+	store, err := DefaultFactory.Open(ftpTestBucket(host, port))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-
-	runStoreContractSuite(t, store, "/uploads/2026/contract.png")
+	if err := store.Create(context.Background(), contractKey, strings.NewReader(contractPayload), ""); err != nil {
+		t.Fatal(err)
+	}
+	faults.Store("REST", "502 REST not implemented")
+	res, body := fetchMedia(t, store, MediaRequest{Key: contractKey, ByteRange: "bytes=3-7"})
+	if res.StatusCode != http.StatusOK || body != contractPayload || res.ContentLength != int64(len(contractPayload)) || res.ContentRange != "" || res.Err != nil {
+		t.Fatalf("got %+v body %q, want the full object", res, body)
+	}
 }
 
 func TestDefaultFactoryRejectsUnsupportedType(t *testing.T) {

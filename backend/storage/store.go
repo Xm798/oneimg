@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -40,6 +41,10 @@ type MediaResult struct {
 	LastModified  string
 	Body          io.ReadCloser
 	Detail        string
+
+	// Err is why storage failed. It stays nil when the object is merely absent or
+	// the range unsatisfiable. Its text can embed endpoints: log FailureCause(Err).
+	Err error
 }
 
 // Store is the unified backend storage interface used across upload, delete,
@@ -86,6 +91,24 @@ func DeleteIdempotent(ctx context.Context, store Store, key string) error {
 		return nil
 	}
 	return err
+}
+
+// failureFor returns err unless status describes the request rather than a storage failure.
+func failureFor(status int, err error) error {
+	switch status {
+	case http.StatusNotFound, http.StatusGone, http.StatusRequestedRangeNotSatisfiable:
+		return nil
+	}
+	return err
+}
+
+// effectiveRange drops the range when If-Range does not match a validator of the
+// object, so that the caller sends the full body instead of mixing versions.
+func effectiveRange(req MediaRequest, etag, lastModified string) string {
+	if req.IfRange != "" && req.IfRange != etag && req.IfRange != lastModified {
+		return ""
+	}
+	return req.ByteRange
 }
 
 // SingleRange parses a single HTTP bytes range. Unsupported units or multi-range

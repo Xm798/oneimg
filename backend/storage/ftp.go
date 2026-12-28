@@ -82,21 +82,17 @@ func (s *ftpStore) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResul
 	s.client.SetContext(ctx)
 	conn, err := s.client.GetClient()
 	if err != nil {
-		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1}, nil
+		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1, Err: err}, nil
 	}
 	stopControl := s.client.WatchControl(ctx)
 	size, err := conn.FileSize(cleanPath)
 	if err != nil {
 		stopControl()
-		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1}, nil
+		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1, Err: err}, nil
 	}
 
-	raw := req.ByteRange
-	// No stable validator is available for FTP; an If-Range condition cannot be established.
-	if req.IfRange != "" {
-		raw = ""
-	}
-	start, length, partial, err := SingleRange(raw, size)
+	// FTP offers no validator, so an If-Range condition never matches.
+	start, length, partial, err := SingleRange(effectiveRange(req, "", ""), size)
 	if err != nil {
 		stopControl()
 		return &MediaResult{
@@ -122,7 +118,7 @@ func (s *ftpStore) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResul
 	}
 	stopControl()
 	if err != nil {
-		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1}, nil
+		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1, Err: err}, nil
 	}
 
 	// SetDeadline interrupts blocked data reads without racing Response.Close's control commands.

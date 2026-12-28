@@ -70,7 +70,7 @@ func (s *webdavStore) OpenMedia(ctx context.Context, req MediaRequest) (*MediaRe
 		if errors.Is(err, storageobject.ErrInvalidPath) {
 			return nil, err
 		}
-		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1}, nil
+		return &MediaResult{StatusCode: http.StatusBadGateway, ContentLength: -1, Err: err}, nil
 	}
 	return WebDAVMediaResult(resp, req.Method), nil
 }
@@ -112,6 +112,7 @@ func WebDAVMediaResult(resp *http.Response, method string) *MediaResult {
 			ContentType:   contentType,
 			ContentLength: -1,
 			ContentRange:  contentRange,
+			Err:           failureFor(status, upstreamStatusError(resp.StatusCode)),
 		}
 	}
 }

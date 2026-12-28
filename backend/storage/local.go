@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"oneimg/backend/utils/storageobject"
 )
@@ -104,22 +105,23 @@ func (localStore) OpenMedia(_ context.Context, req MediaRequest) (*MediaResult, 
 	if os.IsNotExist(err) {
 		return &MediaResult{StatusCode: http.StatusNotFound, ContentLength: -1, Detail: "文件不存在"}, nil
 	} else if os.IsPermission(err) {
-		return &MediaResult{StatusCode: http.StatusForbidden, ContentLength: -1, Detail: "文件不可访问"}, nil
+		return &MediaResult{StatusCode: http.StatusForbidden, ContentLength: -1, Detail: "文件不可访问", Err: err}, nil
 	} else if err != nil {
-		return &MediaResult{StatusCode: http.StatusInternalServerError, ContentLength: -1, Detail: "文件状态验证失败"}, nil
+		return &MediaResult{StatusCode: http.StatusInternalServerError, ContentLength: -1, Detail: "文件状态验证失败", Err: err}, nil
 	}
 
 	fileInfo, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return &MediaResult{StatusCode: http.StatusInternalServerError, ContentLength: -1, Detail: "文件状态验证失败"}, nil
+		return &MediaResult{StatusCode: http.StatusInternalServerError, ContentLength: -1, Detail: "文件状态验证失败", Err: err}, nil
 	}
 	if fileInfo.IsDir() {
 		_ = file.Close()
-		return &MediaResult{StatusCode: http.StatusForbidden, ContentLength: -1, Detail: "文件不可访问"}, nil
+		return &MediaResult{StatusCode: http.StatusForbidden, ContentLength: -1, Detail: "文件不可访问", Err: syscall.EISDIR}, nil
 	}
 
-	if _, _, _, err := SingleRange(req.ByteRange, fileInfo.Size()); err != nil {
+	raw := effectiveRange(req, "", fileInfo.ModTime().UTC().Format(http.TimeFormat))
+	if _, _, _, err := SingleRange(raw, fileInfo.Size()); err != nil {
 		_ = file.Close()
 		return &MediaResult{
 			StatusCode:    http.StatusRequestedRangeNotSatisfiable,

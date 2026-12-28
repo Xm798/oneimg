@@ -15,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/google/uuid"
 )
@@ -87,8 +88,27 @@ func (s *s3Store) Create(ctx context.Context, key string, body io.ReadSeeker, co
 	if contentType != "" {
 		input.ContentType = aws.String(contentType)
 	}
-	_, err = s.client.PutObject(ctx, input)
-	return s3.ClassifyPutError(err)
+	attempts := 0
+	_, err = s.client.PutObject(ctx, input, func(o *awss3.Options) {
+		o.APIOptions = append(o.APIOptions, countAttempts(&attempts))
+	})
+	err = s3.ClassifyPutError(err)
+	// An earlier attempt may have stored this object and lost the response, in
+	// which case the SDK's retry conflicts with our own write.
+	if attempts > 1 && errors.Is(err, storageobject.ErrConflict) {
+		return storageobject.ErrOutcomeUncertain
+	}
+	return err
+}
+
+func countAttempts(attempts *int) func(*middleware.Stack) error {
+	return func(stack *middleware.Stack) error {
+		return stack.Finalize.Insert(middleware.FinalizeMiddlewareFunc("CountAttempts",
+			func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+				*attempts++
+				return next.HandleFinalize(ctx, in)
+			}), "Retry", middleware.After)
+	}
 }
 
 func (s *s3Store) Delete(ctx context.Context, key string) error {
@@ -137,9 +157,6 @@ func s3ErrorStatus(err error) int {
 }
 
 func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult, error) {
-	if s.bucketName == "" {
-		return &MediaResult{StatusCode: http.StatusInternalServerError, ContentLength: -1}, nil
-	}
 	cleanKey, err := validateObjectKey(req.Key)
 	if err != nil {
 		return nil, err
@@ -150,7 +167,8 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		Key:    aws.String(cleanKey),
 	})
 	if err != nil {
-		return &MediaResult{StatusCode: s3ErrorStatus(err), ContentLength: -1}, nil
+		status := s3ErrorStatus(err)
+		return &MediaResult{StatusCode: status, ContentLength: -1, Err: failureFor(status, err)}, nil
 	}
 
 	size := aws.ToInt64(meta.ContentLength)
@@ -161,11 +179,7 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		lastModified = meta.LastModified.UTC().Format(http.TimeFormat)
 	}
 
-	raw := req.ByteRange
-	if req.IfRange != "" && req.IfRange != etag && req.IfRange != lastModified {
-		raw = ""
-	}
-	start, length, partial, err := SingleRange(raw, size)
+	start, length, partial, err := SingleRange(effectiveRange(req, etag, lastModified), size)
 	if err != nil {
 		return &MediaResult{
 			StatusCode:    http.StatusRequestedRangeNotSatisfiable,
@@ -201,14 +215,16 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		if partial {
 			contentRange = fmt.Sprintf("bytes */%d", size)
 		}
+		status := s3ErrorStatus(err)
 		return &MediaResult{
-			StatusCode:    s3ErrorStatus(err),
+			StatusCode:    status,
 			ContentType:   contentType,
 			ContentLength: -1,
 			ContentRange:  contentRange,
 			AcceptRanges:  "bytes",
 			ETag:          etag,
 			LastModified:  lastModified,
+			Err:           failureFor(status, err),
 		}, nil
 	}
 
