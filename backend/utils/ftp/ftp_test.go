@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -160,7 +161,7 @@ func TestCreateReadDeleteUseLoginRelativeKeys(t *testing.T) {
 	}
 }
 
-func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSize func(arg string) string, onList func(arg string) string) (string, int, func()) {
+func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSize func(arg string) string, onList func(arg string) string, onStor func(arg string) string) (string, int, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -211,6 +212,19 @@ func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSi
 						_, _ = conn.Write([]byte(listing))
 						_ = conn.Close()
 						reply("226 complete")
+					case "STOR":
+						if resp := onStor(arg); resp != "" {
+							reply(resp)
+							continue
+						}
+						reply("150 storing")
+						conn, err := data.Accept()
+						if err != nil {
+							return
+						}
+						_, _ = io.Copy(io.Discard, conn)
+						_ = conn.Close()
+						reply("226 complete")
 					case "DELE":
 						resp := onDele(arg)
 						if resp == "" {
@@ -256,7 +270,9 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 	}{
 		{name: "deleted", deleResp: "250 deleted", wantNil: true},
 		{name: "missing", deleResp: "550 No such file or directory", sizeResp: "550 Could not get file size.", listResp: other, wantMissing: true},
-		{name: "missing from an empty directory", deleResp: "550 Delete operation failed.", sizeResp: "550 Could not get file size.", wantMissing: true},
+		{name: "empty listing", deleResp: "550 Delete operation failed.", sizeResp: "550 Could not get file size."},
+		{name: "listing with an unparsable line for the file", deleResp: "550 Permission denied", sizeResp: "550 Permission denied", listResp: other + "?????????? ? ? ? ? ? a.png\r\n"},
+		{name: "listing shows the file in another case", deleResp: "550 Permission denied", sizeResp: "550 Permission denied", listResp: strings.ReplaceAll(present, "a.png", "A.PNG")},
 		{name: "missing without SIZE support", deleResp: "550 Delete operation failed.", sizeResp: "502 not implemented", listResp: other, wantMissing: true},
 		{name: "missing directory", deleResp: "550 No such file or directory", sizeResp: "550 No such file or directory", listResp: "550 No such file or directory"},
 		{name: "SIZE shows the file", deleResp: "550 Delete operation failed.", sizeResp: "213 42", listResp: other},
@@ -273,6 +289,7 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 				func(string) string { return tc.deleResp },
 				func(string) string { return tc.sizeResp },
 				func(string) string { return tc.listResp },
+				func(string) string { return "553 Could not create file." },
 			)
 			defer cleanup()
 			client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
@@ -309,6 +326,7 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 			func(string) string { return "" }, // hang until server stops
 			func(string) string { return "550 unsupported" },
 			func(string) string { return "" },
+			nil,
 		)
 		defer cleanup()
 		client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
@@ -325,6 +343,118 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 			t.Fatalf("cancellation took too long: %v", elapsed)
 		}
 	})
+}
+
+// ftpTree is a server that, like vsftpd, answers LIST of unreadable and missing
+// directories with an empty success and hides names with a leading dot.
+type ftpTree struct {
+	mu         sync.Mutex
+	dirs       map[string]bool // login-relative path to whether it is readable
+	files      map[string]bool // login-relative path to whether it can be deleted
+	refuseStor bool
+}
+
+func (s *ftpTree) list(dir string) (listing string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.dirs[dir] {
+		return ""
+	}
+	for name := range s.dirs {
+		if name != "." && path.Dir(name) == dir {
+			listing += "drwxr-xr-x 2 owner group 6 Jan 01 00:00 " + path.Base(name) + "\r\n"
+		}
+	}
+	for name := range s.files {
+		if path.Dir(name) == dir && !strings.HasPrefix(path.Base(name), ".") {
+			listing += "-rw-r--r-- 1 owner group 6 Jan 01 00:00 " + path.Base(name) + "\r\n"
+		}
+	}
+	return listing
+}
+
+func (s *ftpTree) delete(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.files[name] {
+		return "550 Delete operation failed."
+	}
+	delete(s.files, name)
+	return "250 deleted"
+}
+
+func (s *ftpTree) store(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.dirs[path.Dir(name)]; !exists || s.refuseStor {
+		return "553 Could not create file."
+	}
+	s.files[name] = true
+	return ""
+}
+
+func TestDeleteTellsAMissingFileFromAnInconclusiveListing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		key         string
+		dirs        map[string]bool
+		files       []string
+		refuseStor  bool
+		wantMissing bool
+	}{
+		{name: "directory without its last file", key: "uploads/2026/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "uploads/2026": true}, wantMissing: true},
+		{name: "directory without its last file on a read-only server", key: "uploads/2026/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "uploads/2026": true}, refuseStor: true},
+		{name: "unreadable directory", key: "uploads/2026/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "uploads/2026": false}, files: []string{"uploads/2026/a.png"}},
+		{name: "missing directory beside another", key: "uploads/2026/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "uploads/2025": true}, wantMissing: true},
+		{name: "missing directories", key: "uploads/2026/12/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "uploads/2025": true}, wantMissing: true},
+		{name: "empty mount point", key: "uploads/2026/a.png",
+			dirs: map[string]bool{".": true, "uploads": true}},
+		{name: "empty mount point that held the file", key: "uploads/a.png",
+			dirs: map[string]bool{".": true, "uploads": true, "backup": true}},
+		{name: "empty login directory", key: "uploads/a.png", dirs: map[string]bool{".": true}},
+		{name: "name that the server hides", key: "uploads/.a.png",
+			dirs: map[string]bool{".": true, "uploads": true}, files: []string{"uploads/b.png"}},
+		{name: "missing name outside of ASCII", key: "uploads/图.png",
+			dirs: map[string]bool{".": true, "uploads": true}, files: []string{"uploads/b.png"}, wantMissing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := &ftpTree{dirs: tc.dirs, files: map[string]bool{}, refuseStor: tc.refuseStor}
+			for _, name := range tc.files {
+				tree.files[name] = false
+			}
+			host, port, cleanup := startMockDeleteFTPServer(t, tree.delete,
+				func(string) string { return "550 Could not get file size." }, tree.list, tree.store)
+			defer cleanup()
+			client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
+			defer client.Close()
+
+			err := client.DeleteImageContext(context.Background(), tc.key)
+			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.wantMissing {
+				t.Fatalf("err = %v, want missing = %v", err, tc.wantMissing)
+			}
+			if len(tree.files) != len(tc.files) {
+				t.Fatalf("files = %v, want %v", tree.files, tc.files)
+			}
+		})
+	}
+}
+
+func TestUploadRefusesAnUnparsableListingOfItsName(t *testing.T) {
+	stored := false
+	host, port, cleanup := startMockDeleteFTPServer(t, nil, nil,
+		func(string) string { return "?????????? ? ? ? ? ? a.png\r\n" },
+		func(string) string { stored = true; return "" })
+	defer cleanup()
+	client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
+	defer client.Close()
+	if err := client.UploadCreate(context.Background(), "a.png", strings.NewReader("new")); err == nil || stored {
+		t.Fatalf("err = %v, stored = %v, want a refused upload", err, stored)
+	}
 }
 
 func TestValidateObjectPathAndTraversalRejection(t *testing.T) {

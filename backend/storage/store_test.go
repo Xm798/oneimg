@@ -433,7 +433,7 @@ func startContractFTPServer(t *testing.T) (string, int, *ftpFaults) {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	files := map[string][]byte{}
+	files, dirs := map[string][]byte{}, map[string]bool{}
 	faults := &ftpFaults{}
 	t.Cleanup(func() { _ = listener.Close() })
 
@@ -474,6 +474,9 @@ func startContractFTPServer(t *testing.T) (string, int, *ftpFaults) {
 					case "PWD":
 						reply(`257 "/home/test"`)
 					case "MKD":
+						mu.Lock()
+						dirs[arg] = true
+						mu.Unlock()
 						reply(`257 "created"`)
 					case "REST":
 						restartOffset, _ = strconv.ParseUint(arg, 10, 64)
@@ -527,6 +530,11 @@ func startContractFTPServer(t *testing.T) (string, int, *ftpFaults) {
 						switch cmd {
 						case "LIST":
 							mu.Lock()
+							for dir := range dirs {
+								if path.Dir(dir) == arg {
+									_, _ = fmt.Fprintf(dataConn, "drwxr-xr-x 2 owner group 6 Jan 01 00:00 %s\r\n", path.Base(dir))
+								}
+							}
 							for k, v := range files {
 								if path.Dir(k) == arg {
 									_, _ = fmt.Fprintf(dataConn, "-rw-r--r-- 1 owner group %d Jan 01 00:00 %s\r\n", len(v), path.Base(k))

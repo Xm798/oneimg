@@ -1,10 +1,14 @@
 package ftp
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/textproto"
 	"oneimg/backend/utils/storageobject"
@@ -82,7 +86,12 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 	if err := f.makeDirRecursive(client, path.Dir(cleanPath)); err != nil {
 		return err
 	}
-	exists, err := listed(client, cleanPath)
+	listing, err := f.list(client, path.Dir(cleanPath))
+	if err != nil {
+		return fmt.Errorf("cannot establish FTP object absence: %w", err)
+	}
+	// An empty listing is what a new directory looks like.
+	exists, err := listing.contains(path.Base(cleanPath))
 	if err != nil {
 		return fmt.Errorf("cannot establish FTP object absence: %w", err)
 	}
@@ -101,6 +110,8 @@ type FTPUtil struct {
 	ctxMu       sync.Mutex
 	conn        *ftp.ServerConn
 	controlConn net.Conn
+	// listingCopy receives the raw data of the listing in progress.
+	listingCopy *bytes.Buffer
 	// knownDirs holds directories that exist, so that a batch creates each one once.
 	knownDirs map[string]bool
 }
@@ -196,7 +207,7 @@ func (f *FTPUtil) GetClient() (*ftp.ServerConn, error) {
 				return connection, nil
 			}
 			stop := context.AfterFunc(opCtx, func() { _ = connection.Close() })
-			return &requestConn{Conn: connection, stop: stop}, nil
+			return &requestConn{Conn: connection, stop: stop, copy: f.listingCopy}, nil
 		}),
 	)
 	if err != nil {
@@ -249,7 +260,7 @@ func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) err
 	defer f.WatchControl(ctx)()
 
 	if err := client.Delete(cleanPath); err != nil {
-		err = verifyAbsent(client, cleanPath, err)
+		err = f.verifyAbsent(client, cleanPath, err)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -265,36 +276,149 @@ func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) err
 // verifyAbsent returns storageobject.ErrNotFound when the server shows that
 // remotePath does not exist, and refusal when a DELE failed for another reason.
 // A 550 reply means both "no such file" and "permission denied".
-func verifyAbsent(client *ftp.ServerConn, remotePath string, refusal error) error {
+func (f *FTPUtil) verifyAbsent(client *ftp.ServerConn, remotePath string, refusal error) error {
 	var reply *textproto.Error
 	if !errors.As(refusal, &reply) || reply.Code != ftp.StatusFileUnavailable {
 		return refusal
 	}
-	_, err := client.FileSize(remotePath)
-	if err == nil {
-		return refusal
-	}
-	if !errors.As(err, &reply) {
+	exists, err := f.exists(client, remotePath)
+	if err != nil {
 		return err
 	}
-	// Servers also refuse SIZE for existing files, or do not implement it.
-	found, err := listed(client, remotePath)
-	if err != nil {
-		return fmt.Errorf("cannot establish FTP object absence: %w", err)
-	}
-	if found {
+	if exists {
 		return refusal
 	}
 	return storageobject.ErrNotFound
 }
 
-func listed(client *ftp.ServerConn, remotePath string) (bool, error) {
-	entries, err := client.List(path.Dir(remotePath))
-	if err != nil {
+// exists returns an error when the server shows neither the file nor its absence.
+func (f *FTPUtil) exists(client *ftp.ServerConn, remotePath string) (bool, error) {
+	_, err := client.FileSize(remotePath)
+	if err == nil {
+		return true, nil
+	}
+	var reply *textproto.Error
+	if !errors.As(err, &reply) {
 		return false, err
 	}
-	name := path.Base(remotePath)
-	return slices.ContainsFunc(entries, func(entry *ftp.Entry) bool { return entry.Name == name }), nil
+	// Servers also refuse SIZE for existing files, or do not implement it.
+	exists, err := f.listed(client, remotePath)
+	if err != nil {
+		return false, fmt.Errorf("cannot establish FTP object absence: %w", err)
+	}
+	return exists, nil
+}
+
+var errListingInconclusive = errors.New("the directory listing is empty, unreadable or incomplete")
+
+// listed reports whether remotePath exists according to the listings of the
+// directories above it. Servers can answer LIST of an unreadable or missing
+// directory with an empty success, so a name counts as absent only when a listing
+// shows other entries in its place.
+func (f *FTPUtil) listed(client *ftp.ServerConn, remotePath string) (bool, error) {
+	dir, name := path.Dir(remotePath), path.Base(remotePath)
+	listing, listErr := f.list(client, dir)
+	var reply *textproto.Error
+	if listErr != nil && !errors.As(listErr, &reply) {
+		return false, listErr
+	}
+	if exists, err := listing.contains(name); exists || err != nil {
+		return exists, err
+	}
+	if len(listing.names) > 0 && listsReliably(name) {
+		return false, nil
+	}
+	if len(listing.names) == 0 {
+		if dir == "." {
+			return false, errListingInconclusive
+		}
+		if exists, err := f.listed(client, dir); !exists || err != nil {
+			return false, err
+		}
+		// An empty top-level directory can be the mount point of a missing volume,
+		// where a new file would prove nothing about the old ones.
+		if listErr != nil || !strings.Contains(dir, "/") {
+			return false, errListingInconclusive
+		}
+	}
+	return f.listedBesideProbe(client, remotePath)
+}
+
+// listsReliably reports whether servers show name unchanged. They commonly hide
+// names with a leading dot and convert characters outside of ASCII.
+func listsReliably(name string) bool {
+	return !strings.HasPrefix(name, ".") && !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r > '~' })
+}
+
+// listedBesideProbe settles an inconclusive listing, such as that of a directory
+// that lost its last file, by adding a file with a similar name for a moment.
+func (f *FTPUtil) listedBesideProbe(client *ftp.ServerConn, remotePath string) (bool, error) {
+	probe := remotePath + "." + strings.ToLower(rand.Text()[:10]) + ".tmp"
+	storeErr := client.Stor(probe, strings.NewReader("oneimg"))
+	var listing dirListing
+	var listErr error
+	if storeErr == nil {
+		listing, listErr = f.list(client, path.Dir(remotePath))
+	}
+	// A failed STOR can leave a partial file.
+	if err := client.Delete(probe); err != nil && storeErr == nil {
+		log.Printf("FTP 探测文件清理失败，可手动删除 key=%q", probe)
+	}
+	if err := cmp.Or(storeErr, listErr); err != nil {
+		return false, fmt.Errorf("%w: %w", errListingInconclusive, err)
+	}
+	if exists, err := listing.contains(path.Base(remotePath)); exists || err != nil {
+		return exists, err
+	}
+	if !slices.Contains(listing.names, path.Base(probe)) {
+		return false, errListingInconclusive
+	}
+	return false, nil
+}
+
+// dirListing holds the names in a directory, and the raw lines that they come from
+// because the FTP library drops those that it cannot parse.
+type dirListing struct {
+	names []string
+	lines []string
+}
+
+func (f *FTPUtil) list(client *ftp.ServerConn, dir string) (dirListing, error) {
+	var raw bytes.Buffer
+	f.listingCopy = &raw
+	entries, err := client.List(dir)
+	f.listingCopy = nil
+	if err != nil {
+		return dirListing{}, err
+	}
+	listing := dirListing{lines: strings.Split(raw.String(), "\n")}
+	for _, entry := range entries {
+		if name := path.Base(entry.Name); name != "." && name != ".." {
+			listing.names = append(listing.names, name)
+		}
+	}
+	return listing, nil
+}
+
+// contains ignores case, as some servers do. It returns an error when name
+// appears only in a line that could not be parsed.
+func (l dirListing) contains(name string) (bool, error) {
+	if slices.ContainsFunc(l.names, func(entry string) bool { return strings.EqualFold(entry, name) }) {
+		return true, nil
+	}
+	var longer []string
+	for _, entry := range l.names {
+		if strings.Contains(entry, name) {
+			longer = append(longer, entry)
+		}
+	}
+	for _, line := range l.lines {
+		parsed := func(entry string) bool { return strings.Contains(line, entry) }
+		if strings.Contains(line, name) && !slices.ContainsFunc(longer, parsed) {
+			return false, errListingInconclusive
+		}
+	}
+	return false, nil
 }
 
 // Close 关闭FTP连接
@@ -349,6 +473,15 @@ func (f *FTPUtil) makeDirRecursive(client *ftp.ServerConn, dir string) error {
 type requestConn struct {
 	net.Conn
 	stop func() bool
+	copy *bytes.Buffer
+}
+
+func (c *requestConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.copy != nil {
+		c.copy.Write(p[:n])
+	}
+	return n, err
 }
 
 func (c *requestConn) Close() error { c.stop(); return c.Conn.Close() }
