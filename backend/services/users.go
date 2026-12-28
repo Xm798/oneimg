@@ -18,7 +18,7 @@ import (
 
 var (
 	ErrUsernameInvalid  = errors.New("username must contain between 3 and 50 characters")
-	ErrPasswordInvalid  = errors.New("password must contain between 6 and 100 characters")
+	ErrPasswordInvalid  = errors.New("password must contain between 6 and 72 bytes")
 	ErrUserRoleInvalid  = errors.New("invalid user role")
 	ErrProtectedUser    = errors.New("protected user cannot be modified")
 	ErrUsernameConflict = errors.New("username already exists")
@@ -122,13 +122,22 @@ func (s *UserService) List(input UserListQuery) ([]UserRecord, int64, error) {
 	return result, total, nil
 }
 
+// validatePassword applies to newly set passwords only. bcrypt ignores input
+// past 72 bytes, so hashes of longer passwords may exist and still verify.
+func validatePassword(password string) error {
+	if len(password) < 6 || len(password) > 72 {
+		return ErrPasswordInvalid
+	}
+	return nil
+}
+
 func validateAccount(username, password string, role int) (string, error) {
 	username = strings.TrimSpace(username)
 	if utf8.RuneCountInString(username) < 3 || utf8.RuneCountInString(username) > 50 {
 		return "", ErrUsernameInvalid
 	}
-	if len(password) < 6 || len(password) > 100 {
-		return "", ErrPasswordInvalid
+	if err := validatePassword(password); err != nil {
+		return "", err
 	}
 	if role != models.RoleAdmin && role != models.RoleUser {
 		return "", ErrUserRoleInvalid

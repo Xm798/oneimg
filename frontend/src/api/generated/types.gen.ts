@@ -234,10 +234,15 @@ export type UploadBatch = {
     };
 };
 
+/**
+ * 新设置的密码，UTF-8 编码后须为 6–72 个字节（bcrypt 上限；中文等字符通常占 3 个字节），否则返回 422 validation_error。登录和验证当前密码不受此限制。
+ */
+export type NewPassword = string;
+
 export type UpdateMeRequest = {
     current_password: string;
     username?: string;
-    password?: string;
+    password?: NewPassword;
     /**
      * 旧默认密码管理员恢复时必填的本地一次性码
      */
@@ -281,7 +286,7 @@ export type StorageRequest = {
 
 export type CreateUserRequest = {
     username: string;
-    password: string;
+    password: NewPassword;
     role: 1 | 3;
 };
 
@@ -371,6 +376,11 @@ export type Order = 'asc' | 'desc';
 export type Login = {
     username: string;
     password: string;
+};
+
+export type Register = {
+    username: string;
+    password: NewPassword;
 };
 
 export type PasswordConfirmation = {
@@ -470,7 +480,7 @@ export type LoginResponses = {
 export type LoginResponse = LoginResponses[keyof LoginResponses];
 
 export type RegisterData = {
-    body: Login;
+    body: Register;
     path?: never;
     query?: never;
     url: '/auth/register';

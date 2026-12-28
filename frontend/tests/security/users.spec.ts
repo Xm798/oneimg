@@ -60,3 +60,27 @@ test('promoting a plain user with stale codes starts with every switch off', asy
   await expect(drawer.getByRole('switch', { name: '删除存储' })).toBeEnabled()
   await expect(drawer.getByRole('switch', { checked: true })).toHaveCount(0)
 })
+
+test('new passwords are limited by UTF-8 bytes, not characters', async ({ page }) => {
+  await asLimitedAdmin(page)
+  const submitted: string[] = []
+  await page.route(url => url.pathname === '/api/v1/users', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    submitted.push(route.request().postDataJSON().password)
+    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ data: rows[4] }) })
+  })
+  await page.getByRole('button', { name: '新建用户' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('用户名').fill('new-user')
+  const password = dialog.getByLabel('初始密码')
+  for (const tooLong of ['a'.repeat(73), '密'.repeat(25)]) {
+    await password.fill(tooLong)
+    await dialog.getByRole('button', { name: '创建' }).click()
+    await expect(dialog.getByText('密码需要 6–72 个字节')).toBeVisible()
+  }
+  expect(submitted).toEqual([])
+  await password.fill('密'.repeat(24))
+  await dialog.getByRole('button', { name: '创建' }).click()
+  await expect(dialog).toBeHidden()
+  expect(submitted).toEqual(['密'.repeat(24)])
+})

@@ -55,7 +55,7 @@ const applyServerError = (error: unknown) => {
   else if (code === 'invalid_bootstrap_code') errors.code = message
   else if (code === 'username_conflict' || code === 'username_change_forbidden') errors.username = message
   else if (code === 'validation_error' && message.includes('用户名')) errors.username = message
-  else if (code === 'validation_error' && message.includes('密码')) errors.password = '新密码无效：需要 6–100 个字符，不能是 123456，也不能和当前密码相同'
+  else if (code === 'validation_error' && message.includes('密码')) errors.password = '新密码无效：需要 6–72 个字节，不能是 123456，也不能和当前密码相同'
   else formError.value = message
 }
 
@@ -120,7 +120,6 @@ const save = async () => {
           <UiPasswordInput
             id="account-password"
             v-model="form.password"
-            maxlength="100"
             autocomplete="new-password"
             :invalid="!!errors.password"
             :aria-describedby="errors.password ? 'account-password-error' : undefined"
@@ -133,7 +132,6 @@ const save = async () => {
           <UiPasswordInput
             id="account-confirm"
             v-model="form.confirm"
-            maxlength="100"
             autocomplete="new-password"
             :revealable="false"
             :invalid="!!errors.confirm"

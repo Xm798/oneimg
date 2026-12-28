@@ -203,7 +203,7 @@ func handleUserError(c *gin.Context, err error) bool {
 	case errors.Is(err, services.ErrUsernameInvalid):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "用户名长度必须为 3-50 个字符")
 	case errors.Is(err, services.ErrPasswordInvalid):
-		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "密码长度必须为 6-100 个字符")
+		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "密码长度必须为 6-72 个字节")
 	case errors.Is(err, services.ErrUserRoleInvalid):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "角色必须是 1 或 3")
 	case errors.Is(err, services.ErrUsernameConflict):

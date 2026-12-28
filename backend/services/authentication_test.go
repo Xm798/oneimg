@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -123,5 +124,56 @@ func TestRecoveryRequiresLocalCodeAndRevokesPasskeys(t *testing.T) {
 	}
 	if _, err := accounts.Update(user.ID, "123456", nil, &password, code, user.AuthVersion); err == nil {
 		t.Fatal("replay accepted")
+	}
+}
+
+func TestNewPasswordsAreLimitedToBcryptBytes(t *testing.T) {
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Settings{StartRegister: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	accounts, users := NewAccountService(db), NewUserService(db)
+	super := createServiceTestUser(t, db, "super", "super-password", models.RoleAdmin)
+	for _, item := range []struct {
+		name, password string
+		want           error
+	}{
+		{"min-ascii", strings.Repeat("a", 6), nil},
+		{"max-ascii", strings.Repeat("a", 72), nil},
+		{"max-multibyte", strings.Repeat("密", 24), nil},
+		{"short", strings.Repeat("a", 5), ErrPasswordInvalid},
+		{"long-ascii", strings.Repeat("a", 73), ErrPasswordInvalid},
+		{"long-multibyte", strings.Repeat("密", 25), ErrPasswordInvalid},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			if _, err := accounts.Register("reg-"+item.name, item.password); !errors.Is(err, item.want) {
+				t.Fatalf("register = %v, want %v", err, item.want)
+			}
+			if _, err := users.Create(super, "new-"+item.name, item.password, models.RoleUser); !errors.Is(err, item.want) {
+				t.Fatalf("create = %v, want %v", err, item.want)
+			}
+			owner := createServiceTestUser(t, db, "own-"+item.name, "old-password", models.RoleUser)
+			if _, err := accounts.Update(owner.ID, "old-password", nil, &item.password, "", owner.AuthVersion); !errors.Is(err, item.want) {
+				t.Fatalf("update = %v, want %v", err, item.want)
+			}
+		})
+	}
+}
+
+func TestExistingPasswordLongerThanBcryptLimitStillWorks(t *testing.T) {
+	db := newServiceTestDB(t)
+	long := strings.Repeat("a", 90)
+	// Older bcrypt releases hashed only the first 72 bytes of longer input.
+	user := createServiceTestUser(t, db, "long-password", long[:72], models.RoleUser)
+	accounts := NewAccountService(db)
+	if _, err := accounts.Authenticate(user.Username, long); err != nil {
+		t.Fatalf("login = %v", err)
+	}
+	replacement := "short-replacement"
+	if _, err := accounts.Update(user.ID, long, nil, &replacement, "", user.AuthVersion); err != nil {
+		t.Fatalf("change password = %v", err)
+	}
+	if _, err := accounts.Authenticate(user.Username, replacement); err != nil {
+		t.Fatalf("login after change = %v", err)
 	}
 }

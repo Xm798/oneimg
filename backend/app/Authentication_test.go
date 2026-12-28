@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -100,6 +101,15 @@ func TestUniqueBootstrapAndFailClosed(t *testing.T) {
 	db.DB.Model(&models.User{}).Count(&count)
 	if count != 0 {
 		t.Fatal("partial bootstrap")
+	}
+}
+
+func TestOversizedDefaultPasswordNamesTheSetting(t *testing.T) {
+	cfg, db := authenticationDB(t)
+	cfg.DefaultPass = strings.Repeat("密", 25)
+	_, err := InitializeDatabase(cfg, db)
+	if err == nil || !strings.Contains(err.Error(), "DEFAULT_PASS") || strings.Contains(err.Error(), cfg.DefaultPass) {
+		t.Fatalf("startup error = %v", err)
 	}
 }
 

@@ -124,7 +124,7 @@ func (s *Server) register(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "用户名长度必须为 3-50 个字符")
 		return
 	case errors.Is(err, services.ErrPasswordInvalid):
-		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "密码长度必须为 6-100 个字符")
+		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "密码长度必须为 6-72 个字节")
 		return
 	case errors.Is(err, services.ErrUsernameConflict):
 		writeProblem(c, http.StatusConflict, "username_conflict", "用户名已存在")
@@ -203,7 +203,7 @@ func (s *Server) updateMe(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "用户名长度必须为 3-50 个字符")
 		return
 	case errors.Is(err, services.ErrPasswordInvalid):
-		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "密码长度必须为 6-100 个字符")
+		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "新密码无效：长度必须为 6-72 个字节，不能是 123456，也不能和当前密码相同")
 		return
 	case errors.Is(err, services.ErrUsernameConflict):
 		writeProblem(c, http.StatusConflict, "username_conflict", "用户名已存在")

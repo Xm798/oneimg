@@ -65,10 +65,10 @@ onMounted(async () => {
         <UiInput id="register-username" v-model="form.username" maxlength="50" autocomplete="username" autofocus :invalid="!!errors.username" :disabled="busy || !ready" />
       </UiField>
       <UiField label="密码" for="register-password" hint="至少 6 位" :error="errors.password">
-        <UiPasswordInput id="register-password" v-model="form.password" maxlength="100" autocomplete="new-password" :invalid="!!errors.password" :disabled="busy || !ready" />
+        <UiPasswordInput id="register-password" v-model="form.password" autocomplete="new-password" :invalid="!!errors.password" :disabled="busy || !ready" />
       </UiField>
       <UiField label="确认密码" for="register-confirm" :error="errors.confirm">
-        <UiPasswordInput id="register-confirm" v-model="form.confirm" maxlength="100" autocomplete="new-password" :revealable="false" :invalid="!!errors.confirm" :disabled="busy || !ready" />
+        <UiPasswordInput id="register-confirm" v-model="form.confirm" autocomplete="new-password" :revealable="false" :invalid="!!errors.confirm" :disabled="busy || !ready" />
       </UiField>
       <div v-if="formError" class="flex items-center gap-1.5 rounded-[9px] bg-oi-danger-soft px-2.5 py-2 text-[12.5px] text-oi-danger" role="alert">
         <i class="ri-error-warning-line" aria-hidden="true" />{{ formError }}

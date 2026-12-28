@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/passkeys"
 
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -68,6 +70,9 @@ func InitializeDatabase(cfg *config.Config, db *database.Database) (result *Syst
 
 	// 初始化默认用户
 	if err := InitDefaultUser(cfg, db); err != nil {
+		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+			return nil, errors.New("管理员初始化失败：DEFAULT_PASS 不能超过 72 个字节")
+		}
 		return nil, fmt.Errorf("管理员初始化失败 (%s)", database.ErrorCode(err))
 	}
 	if err := MigrateAuthenticationState(db.DB, cfg); err != nil {

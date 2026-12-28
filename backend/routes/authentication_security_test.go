@@ -60,3 +60,47 @@ func TestTwoSessionsAndRestrictedRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestOversizedNewPasswordIsRejectedAsValidationError(t *testing.T) {
+	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "db"), SessionSecret: "test", ConfigSecret: "test"}
+	router, system := setupTestRouter(t, cfg)
+	if err := system.Database.DB.Model(&models.Settings{}).Where("id > 0").Update("start_register", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("current-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := system.Database.DB.Create(&models.User{ID: models.SuperAdminID, Username: "tester", Password: string(hash), Role: models.RoleAdmin}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var cookies []*http.Cookie
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+			if cookie.Name == "oneimg-csrf" {
+				req.Header.Set("X-OneImg-CSRF", cookie.Value)
+			}
+		}
+		router.ServeHTTP(w, req)
+		return w
+	}
+	long := strings.Repeat("密", 25)
+	assertRejected := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"validation_error"`) || !strings.Contains(w.Body.String(), "6-72 个字节") {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+	}
+	assertRejected(call(http.MethodPost, "/api/v1/auth/register", `{"username":"registered","password":"`+long+`"}`))
+	login := call(http.MethodPost, "/api/v1/auth/login", `{"username":"tester","password":"current-password"}`)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", login.Code, login.Body.String())
+	}
+	cookies = login.Result().Cookies()
+	assertRejected(call(http.MethodPost, "/api/v1/users", `{"username":"created","password":"`+long+`","role":3}`))
+	assertRejected(call(http.MethodPatch, "/api/v1/me", `{"current_password":"current-password","password":"`+long+`"}`))
+}

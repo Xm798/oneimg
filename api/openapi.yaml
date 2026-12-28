@@ -60,7 +60,7 @@ paths:
       summary: 注册账户
       tags: [Authentication]
       security: []
-      requestBody: { $ref: '#/components/requestBodies/Login' }
+      requestBody: { $ref: '#/components/requestBodies/Register' }
       responses:
         '201': { $ref: '#/components/responses/UserResponse' }
         default: { $ref: '#/components/responses/ProblemResponse' }
@@ -641,6 +641,9 @@ components:
     Login:
       required: true
       content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string, format: password } } } } }
+    Register:
+      required: true
+      content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string, minLength: 3, maxLength: 50 }, password: { $ref: '#/components/schemas/NewPassword' } } } } }
     PasswordConfirmation:
       required: true
       content: { application/json: { schema: { type: object, required: [current_password], properties: { current_password: { type: string, format: password } } } } }
@@ -960,10 +963,16 @@ components:
             total: { type: integer }
             succeeded: { type: integer }
             failed: { type: integer }
+    NewPassword:
+      type: string
+      format: password
+      minLength: 6
+      maxLength: 72
+      description: 新设置的密码，UTF-8 编码后须为 6–72 个字节（bcrypt 上限；中文等字符通常占 3 个字节），否则返回 422 validation_error。登录和验证当前密码不受此限制。
     UpdateMeRequest:
       type: object
       required: [current_password]
-      properties: { current_password: { type: string, format: password }, username: { type: string }, password: { type: string, format: password }, bootstrap_code: { type: string, description: 旧默认密码管理员恢复时必填的本地一次性码 } }
+      properties: { current_password: { type: string, format: password }, username: { type: string }, password: { $ref: '#/components/schemas/NewPassword' }, bootstrap_code: { type: string, description: 旧默认密码管理员恢复时必填的本地一次性码 } }
     CreateTokenRequest:
       type: object
       required: [name, scopes]
@@ -987,7 +996,7 @@ components:
     CreateUserRequest:
       type: object
       required: [username, password, role]
-      properties: { username: { type: string, minLength: 3, maxLength: 50 }, password: { type: string, minLength: 6, maxLength: 100 }, role: { type: integer, enum: [1, 3] } }
+      properties: { username: { type: string, minLength: 3, maxLength: 50 }, password: { $ref: '#/components/schemas/NewPassword' }, role: { type: integer, enum: [1, 3] } }
     UploadOptions:
       type: object
       required: [video_upload_enabled, max_video_file_size, max_file_size, allowed_types, max_files, default_storage, storage_buckets]
