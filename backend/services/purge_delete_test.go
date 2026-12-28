@@ -51,20 +51,20 @@ func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
 		var mu sync.Mutex
 		var imageQueries []string
 		var explainPlans []string
-		err := db.Callback().Query().After("gorm:query").Register("test:record_image_queries", func(tx *gorm.DB) {
+		record := func(tx *gorm.DB) {
 			sqlText := tx.Statement.SQL.String()
 			if strings.Contains(sqlText, "images") && !strings.Contains(strings.ToUpper(sqlText), "EXPLAIN") {
 				mu.Lock()
 				imageQueries = append(imageQueries, sqlText)
 				mu.Unlock()
 			}
-		})
-		if err != nil {
+		}
+		if err := db.Callback().Query().After("gorm:query").Register("test:record_image_queries", record); err != nil {
 			t.Fatal(err)
 		}
-		defer func() {
-			_ = db.Callback().Query().Remove("test:record_image_queries")
-		}()
+		if err := db.Callback().Row().After("gorm:row").Register("test:record_image_rows", record); err != nil {
+			t.Fatal(err)
+		}
 
 		if err := NewImageService(db).Delete(context.Background(), records[0].Id); err != nil {
 			t.Fatal(err)
@@ -142,6 +142,9 @@ func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
 		}
 		if strings.Contains(upper, "THUMBNAIL IN") {
 			sawThumbIn = true
+		}
+		if strings.Contains(upper, "SUM(") || strings.Contains(upper, "COUNT(") {
+			t.Fatalf("delete aggregated the whole bucket: %s", q)
 		}
 		// Never run an unbounded full-table scan like `SELECT * FROM images WHERE id NOT IN (...)`.
 		if strings.Contains(upper, "SELECT * FROM") && strings.Contains(upper, "NOT IN") && !strings.Contains(upper, "URL IN") && !strings.Contains(upper, "THUMBNAIL IN") {

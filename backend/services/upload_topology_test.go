@@ -37,6 +37,7 @@ type fakeTopologyStore struct {
 	entered   chan string
 	resume    <-chan struct{}
 	createErr error
+	onCreated func(key string)
 
 	mu      sync.Mutex
 	created []string
@@ -45,7 +46,10 @@ type fakeTopologyStore struct {
 
 func (s *fakeTopologyStore) Type() string { return s.bucketType }
 
-func (s *fakeTopologyStore) Create(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
+func (s *fakeTopologyStore) Create(ctx context.Context, key string, _ io.ReadSeeker, _ string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.enterOnce.Do(func() {
 		if s.entered != nil {
 			s.entered <- key
@@ -60,6 +64,9 @@ func (s *fakeTopologyStore) Create(_ context.Context, key string, _ io.ReadSeeke
 	s.mu.Lock()
 	s.created = append(s.created, key)
 	s.mu.Unlock()
+	if s.onCreated != nil {
+		s.onCreated(key)
+	}
 	return nil
 }
 
@@ -152,8 +159,14 @@ func setupUploadTopologyEnv(t *testing.T) (*gorm.DB, models.User) {
 
 func makeTopologyPNGHeader(t *testing.T, filename string) (*multipart.FileHeader, func()) {
 	t.Helper()
+	return makeSizedPNGHeader(t, filename, 8)
+}
+
+// makeSizedPNGHeader builds a square image; different sides avoid deduplication.
+func makeSizedPNGHeader(t *testing.T, filename string, side int) (*multipart.FileHeader, func()) {
+	t.Helper()
 	var imgBuf bytes.Buffer
-	if err := png.Encode(&imgBuf, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+	if err := png.Encode(&imgBuf, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
 		t.Fatal(err)
 	}
 	var body bytes.Buffer
@@ -379,6 +392,10 @@ func TestIdentityChangingUpdateMidUploadRejectsCommitAndCleansOldStore(t *testin
 	}
 	if latest.Usage != 0 || latest.ConfigVersion != 2 {
 		t.Fatalf("latest usage=%d config_version=%d, want 0 and 2", latest.Usage, latest.ConfigVersion)
+	}
+	rawSecret, _ := latest.Config["s3_secret_key"].(string)
+	if !secureconfig.IsEncryptedValue(rawSecret) || secureconfig.GetString(latest.Config, "s3_secret_key") != "sk-new" {
+		t.Fatal("update did not encrypt and keep the replacement credential")
 	}
 	if store.endpoint != "https://old.example.test" {
 		t.Fatalf("snapshot store endpoint = %q, want https://old.example.test", store.endpoint)

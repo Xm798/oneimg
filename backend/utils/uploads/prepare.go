@@ -160,20 +160,3 @@ func spoolBytes(data []byte) (*os.File, error) {
 	}
 	return tmp, nil
 }
-
-func saveStream(path string, body io.Reader) (err error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = os.Remove(path)
-		}
-	}()
-	_, err = io.Copy(file, body)
-	return err
-}

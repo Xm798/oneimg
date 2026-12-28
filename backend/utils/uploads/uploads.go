@@ -1,7 +1,6 @@
 package uploads
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,9 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
-
-// saveFile 保存文件到磁盘
-func saveFile(path string, data []byte) error { return saveStream(path, bytes.NewReader(data)) }
 
 func buildThumbnailPath(subDir, uniqueFileName string) string {
 	relDir := strings.Trim(strings.TrimPrefix(strings.Trim(subDir, "/"), "uploads/"), "/")
@@ -56,10 +52,6 @@ func PosterPathForKey(key string) string {
 // IsPosterFileName reports whether name uses the derived animated poster suffix.
 func IsPosterFileName(name string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), ".poster.webp")
-}
-
-func localThumbnailFilePath(thumbnailPath string) string {
-	return filepath.Join(".", "data", strings.TrimPrefix(thumbnailPath, "/"))
 }
 
 func findDuplicateUploadResult(c *gin.Context, bucket *models.Buckets, contentHash string) (*interfaces.ImageUploadResult, error) {

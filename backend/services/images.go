@@ -287,15 +287,7 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	if err := deleteStoredImage(ctx, target, bucket); err != nil {
 		return fmt.Errorf("%w: %w", ErrStorageDelete, err)
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("image_id = ?", image.Id).Delete(&models.ImageToTags{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Delete(&image).Error; err != nil {
-			return err
-		}
-		return decrementBucketUsage(tx, image.BucketId, imageStorageBytes(image))
-	})
+	return commitDeletedImages(s.db, image.BucketId, []models.Image{image})
 }
 
 func deleteStoredImage(ctx context.Context, image models.Image, bucket models.Buckets) error {

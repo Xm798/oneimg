@@ -1,123 +1,108 @@
 package services
 
 import (
-	"context"
 	"errors"
 	"mime/multipart"
+	"slices"
 	"testing"
 
-	"oneimg/backend/interfaces"
 	"oneimg/backend/models"
-
-	"github.com/gin-gonic/gin"
 )
 
-type accountingUploader struct {
-	storage       string
-	fileSize      int64
-	thumbnailSize int64
-}
-
-func (u accountingUploader) Upload(_ *gin.Context, _ *models.Settings, _ *models.Buckets, file *multipart.FileHeader) (*interfaces.ImageUploadResult, error) {
-	return &interfaces.ImageUploadResult{
-		CreatedObjects: []interfaces.CreatedObject{{Key: "/" + file.Filename}, {Key: "/thumb-" + file.Filename}},
-		Success:        true, URL: "/" + file.Filename, ThumbnailURL: "/thumb-" + file.Filename,
-		Storage: u.storage, FileName: file.Filename, FileSize: u.fileSize, ThumbnailSize: u.thumbnailSize,
-	}, nil
-}
-
 func TestUploadAccountingIsTransactionalForDefaultAndRemoteBuckets(t *testing.T) {
-	for _, test := range []struct {
-		name, storage string
-		bucketID      int
-	}{
-		{name: "default", storage: "default", bucketID: 1},
-		{name: "remote", storage: "s3", bucketID: 2},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			db := newServiceTestDB(t)
-			if err := db.Create(&models.Settings{DefaultStorage: 1}).Error; err != nil {
+	for _, bucketType := range []string{"default", "s3"} {
+		t.Run(bucketType, func(t *testing.T) {
+			db, user := setupUploadTopologyEnv(t)
+			if err := db.Model(&models.Settings{}).Where("id = ?", 1).Update("thumbnail", true).Error; err != nil {
 				t.Fatal(err)
 			}
-			buckets := []models.Buckets{{Id: 1, Name: "local", Type: "default", Capacity: 50, Config: map[string]any{}}}
-			if test.bucketID == 2 {
-				buckets = append(buckets, models.Buckets{Id: 2, Name: "remote", Type: "s3", Capacity: 50, Config: map[string]any{}})
-			}
-			if err := db.Create(&buckets).Error; err != nil {
-				t.Fatal(err)
+			bucket := models.Buckets{Id: 1}
+			if bucketType != "default" {
+				bucket = models.Buckets{Id: 2, Name: "remote", Type: bucketType, Config: map[string]any{}, ConfigVersion: 1}
+				if err := db.Create(&bucket).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			tag := models.Tags{Name: "tag"}
 			if err := db.Create(&tag).Error; err != nil {
 				t.Fatal(err)
 			}
-			cleanupCalls := 0
+			store := &fakeTopologyStore{bucketType: bucketType}
 			service := NewUploadService(db)
-			service.storageUploader = func(*models.Buckets) (interfaces.StorageUploader, error) {
-				return accountingUploader{storage: test.storage, fileSize: 40, thumbnailSize: 10}, nil
+			service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
+			first, cleanupFirst := makeSizedPNGHeader(t, "first.png", 8)
+			defer cleanupFirst()
+			second, cleanupSecond := makeSizedPNGHeader(t, "second.png", 64)
+			defer cleanupSecond()
+
+			results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{first}, bucket.Id, []int{tag.Id})
+			if err != nil || results[0].Error != nil {
+				t.Fatalf("results = %#v, error = %v", results, err)
 			}
-			service.deleteUploaded = func(context.Context, models.Image, models.Buckets) error {
-				cleanupCalls++
-				return nil
+			uploaded := results[0].Result
+			want := uploaded.FileSize + uploaded.ThumbnailSize
+			if uploaded.ThumbnailSize == 0 {
+				t.Fatal("upload stored no thumbnail")
 			}
-			user := models.User{ID: 1, Role: models.RoleAdmin}
-			files := []*multipart.FileHeader{{Filename: "first.webp"}, {Filename: "second.webp"}}
-			results, err := service.UploadBatch(&gin.Context{}, user, files, test.bucketID, []int{tag.Id})
+			if err := db.Model(&models.Buckets{}).Where("id = ?", bucket.Id).Update("capacity", want+1).Error; err != nil {
+				t.Fatal(err)
+			}
+			kept, _ := store.snapshotKeys()
+
+			// The rejected file must not stop the rest of the batch.
+			results, err = service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{second, first}, bucket.Id, []int{tag.Id})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(results) != 2 || results[0].Error != nil || !errors.Is(results[1].Error, ErrStorageCapacityExceeded) {
+			if !errors.Is(results[0].Error, ErrStorageCapacityExceeded) || results[1].Error != nil || !results[1].Result.Duplicate {
 				t.Fatalf("results = %#v", results)
 			}
-			if cleanupCalls != 2 {
-				t.Fatalf("cleanup calls = %d, want 2", cleanupCalls)
+			created, deleted := store.snapshotKeys()
+			if len(deleted) != 2 || !slices.Equal(deleted, created[len(kept):]) {
+				t.Fatalf("created %v after %v, cleaned %v", created, kept, deleted)
 			}
-			var bucket models.Buckets
-			if err := db.First(&bucket, test.bucketID).Error; err != nil {
+
+			if err := db.First(&bucket, bucket.Id).Error; err != nil {
 				t.Fatal(err)
 			}
-			if bucket.Usage != 50 {
-				t.Fatalf("bucket usage = %d, want 50", bucket.Usage)
+			if bucket.Usage != uint64(want) {
+				t.Fatalf("bucket usage = %d, want %d", bucket.Usage, want)
 			}
 			var images []models.Image
-			if err := db.Where("bucket_id = ?", test.bucketID).Find(&images).Error; err != nil {
+			if err := db.Find(&images).Error; err != nil {
 				t.Fatal(err)
 			}
-			if len(images) != 1 || images[0].StorageBytes == nil || *images[0].StorageBytes != 50 {
+			if len(images) != 1 || images[0].StorageBytes == nil || *images[0].StorageBytes != want {
 				t.Fatalf("stored images = %#v", images)
 			}
 			var links int64
-			if err := db.Model(&models.ImageToTags{}).Where("image_id = ?", images[0].Id).Count(&links).Error; err != nil {
-				t.Fatal(err)
-			}
-			if links != 1 {
-				t.Fatalf("tag links = %d, want 1", links)
+			if err := db.Model(&models.ImageToTags{}).Where("image_id = ?", images[0].Id).Count(&links).Error; err != nil || links != 1 {
+				t.Fatalf("tag links = %d, err = %v, want 1", links, err)
 			}
 		})
 	}
 }
 
 func TestUploadWithoutStoredThumbnailCountsOnlyMainImage(t *testing.T) {
-	db := newServiceTestDB(t)
-	if err := db.Create(&models.Settings{DefaultStorage: 1}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.Buckets{Id: 1, Name: "local", Type: "default", Config: map[string]any{}}).Error; err != nil {
+	db, user := setupUploadTopologyEnv(t)
+	if err := db.Model(&models.Settings{}).Where("id = ?", 1).Update("thumbnail", false).Error; err != nil {
 		t.Fatal(err)
 	}
 	service := NewUploadService(db)
-	service.storageUploader = func(*models.Buckets) (interfaces.StorageUploader, error) {
-		return accountingUploader{storage: "default", fileSize: 40, thumbnailSize: 0}, nil
-	}
-	service.deleteUploaded = func(context.Context, models.Image, models.Buckets) error { return nil }
-	results, err := service.UploadBatch(&gin.Context{}, models.User{ID: 1, Role: models.RoleAdmin}, []*multipart.FileHeader{{Filename: "main.webp"}}, 1, nil)
-	if err != nil || len(results) != 1 || results[0].Error != nil {
+	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) {
+		return &fakeTopologyStore{bucketType: "default"}, nil
+	}}
+	header, cleanup := makeTopologyPNGHeader(t, "main.png")
+	defer cleanup()
+	results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, 1, nil)
+	if err != nil || results[0].Error != nil {
 		t.Fatalf("results = %#v, error = %v", results, err)
 	}
 	var image models.Image
 	if err := db.First(&image).Error; err != nil {
 		t.Fatal(err)
 	}
-	if image.StorageBytes == nil || *image.StorageBytes != 40 {
-		t.Fatalf("storage_bytes = %v, want 40", image.StorageBytes)
+	if image.StorageBytes == nil || *image.StorageBytes != results[0].Result.FileSize {
+		t.Fatalf("storage_bytes = %v, want %d", image.StorageBytes, results[0].Result.FileSize)
 	}
 }

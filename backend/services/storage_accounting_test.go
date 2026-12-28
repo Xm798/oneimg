@@ -110,7 +110,7 @@ func TestDeletingLastUnknownRecordMakesBucketExact(t *testing.T) {
 		if err := tx.Delete(&unknown).Error; err != nil {
 			return err
 		}
-		return decrementBucketUsage(tx, bucket.Id, imageStorageBytes(unknown))
+		return releaseBucketUsage(tx, bucket.Id, imageStorageBytes(unknown), true)
 	}); err != nil {
 		t.Fatal(err)
 	}

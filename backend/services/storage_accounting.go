@@ -167,16 +167,23 @@ func imageStorageBytes(image models.Image) uint64 {
 	return nonNegativeBytes(image.FileSize)
 }
 
-func decrementBucketUsage(tx *gorm.DB, bucketID int, amount uint64) error {
+// releaseBucketUsage subtracts deleted bytes from the usage counter. Deleting the
+// last record of unknown size makes an estimated counter exact, so only
+// deletions that include such a record look at the rest of the bucket.
+func releaseBucketUsage(tx *gorm.DB, bucketID int, amount uint64, deletedUnknown bool) error {
 	if err := tx.Model(&models.Buckets{}).Where("id = ?", bucketID).
 		UpdateColumn("usage", gorm.Expr("CASE WHEN usage >= ? THEN usage - ? ELSE 0 END", amount, amount)).Error; err != nil {
 		return err
 	}
-	var unknownCount int64
-	if err := tx.Model(&models.Image{}).Where("bucket_id = ? AND storage_bytes IS NULL", bucketID).Count(&unknownCount).Error; err != nil {
+	if !deletedUnknown {
+		return nil
+	}
+	var remaining []int
+	if err := tx.Model(&models.Image{}).Where("bucket_id = ? AND storage_bytes IS NULL", bucketID).
+		Order("id ASC").Limit(1).Pluck("id", &remaining).Error; err != nil {
 		return err
 	}
-	if unknownCount != 0 {
+	if len(remaining) > 0 {
 		return nil
 	}
 	var exactBytes int64

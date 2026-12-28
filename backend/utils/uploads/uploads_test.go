@@ -16,6 +16,7 @@ import (
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/internal/testdb"
@@ -59,14 +60,6 @@ func TestBuildThumbnailPathUsesIndependentPrefix(t *testing.T) {
 	}
 }
 
-func TestLocalThumbnailFilePathUsesDataDirectory(t *testing.T) {
-	got := localThumbnailFilePath("/thumbnails/2026/07/photo.webp")
-	want := "data/thumbnails/2026/07/photo.webp"
-	if got != want && got != "./"+want {
-		t.Fatalf("localThumbnailFilePath() = %q, want %q", got, want)
-	}
-}
-
 func TestObjectDirKeepsLocalUploadsUnderUploadsAndDropsDotSegments(t *testing.T) {
 	tests := []struct {
 		dir, storage, want string
@@ -97,20 +90,6 @@ func TestObjectDirKeepsLocalUploadsUnderUploadsAndDropsDotSegments(t *testing.T)
 	}
 }
 
-func TestGetStorageUploaderSelectsByStorageType(t *testing.T) {
-	for _, storageType := range []string{"default", "r2", "s3", "webdav", "ftp"} {
-		uploader, err := GetStorageUploader(&models.Buckets{Type: storageType})
-		if err != nil || uploader == nil {
-			t.Fatalf("GetStorageUploader(%q) = %v, %v; want uploader", storageType, uploader, err)
-		}
-	}
-	for _, storageType := range []string{"telegram", "gcs"} {
-		if uploader, err := GetStorageUploader(&models.Buckets{Type: storageType}); err == nil || uploader != nil {
-			t.Fatalf("GetStorageUploader(%q) = %v, %v; want error", storageType, uploader, err)
-		}
-	}
-}
-
 func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Chdir(t.TempDir())
@@ -137,9 +116,9 @@ func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 		c.Set("user_id", 1)
 
-		res, err := uploadCreated(c, &setting, &bucket, uploadHeader(t, "dup.png", "image/png", buf.Bytes()))
+		res, err := UploadWithStore(c, &setting, &bucket, uploadHeader(t, "dup.png", "image/png", buf.Bytes()), storage.NewLocalStore())
 		if err == nil || res != nil {
-			t.Fatalf("uploadCreated() = (%+v, %v), want (nil, non-nil error)", res, err)
+			t.Fatalf("UploadWithStore() = (%+v, %v), want (nil, non-nil error)", res, err)
 		}
 		if entries, readErr := os.ReadDir("uploads"); readErr == nil && len(entries) > 0 {
 			t.Fatalf("object was written to uploads despite dedup lookup failure: %v", entries)
@@ -209,7 +188,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		Body: bytes.NewReader([]byte("main-body")),
 	}
 
-	writer := objectWriter{
+	store := stubStore{
 		create: func(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
 			if strings.Contains(key, "thumbnails/") {
 				return errors.New("disk full https://user:secretpass@dav.example.com/thumb")
@@ -219,7 +198,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		remove: func(context.Context, string) error { return nil },
 	}
 
-	result, err := createProcessedUpload(c, setting, bucket, header, processed, writer)
+	result, err := createProcessedUpload(c, setting, bucket, header, processed, store)
 	if err != nil {
 		t.Fatalf("createProcessedUpload() err = %v, want main upload to succeed", err)
 	}
@@ -240,7 +219,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 	// Verify ErrOutcomeUncertain still logs uncertain warning without duplicate generic error.
 	logBuf.Reset()
 	processed.Body = bytes.NewReader([]byte("main-body"))
-	uncertainWriter := objectWriter{
+	uncertainStore := stubStore{
 		create: func(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
 			if strings.Contains(key, "thumbnails/") {
 				return storageobject.ErrOutcomeUncertain
@@ -249,7 +228,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		},
 		remove: func(context.Context, string) error { return nil },
 	}
-	result, err = createProcessedUpload(c, setting, bucket, header, processed, uncertainWriter)
+	result, err = createProcessedUpload(c, setting, bucket, header, processed, uncertainStore)
 	if err != nil || !result.Success || result.ThumbnailURL != "" {
 		t.Fatalf("uncertain thumbnail result = (%+v, %v)", result, err)
 	}

@@ -134,13 +134,10 @@ func TestInitializeDatabaseSkipsSharedPhysicalObjectFullScan(t *testing.T) {
 		t.Fatalf("schema migration markers = %+v, want 2", markers)
 	}
 
-	// Prove the observer catches CountSharedPhysicalObjects when invoked explicitly.
-	count, err := services.CountSharedPhysicalObjects(db.DB)
-	if err != nil {
+	// Prove the observer catches such a scan.
+	var images []models.Image
+	if err := db.DB.Find(&images).Error; err != nil {
 		t.Fatal(err)
-	}
-	if count != 1 {
-		t.Fatalf("CountSharedPhysicalObjects() = %d, want 1", count)
 	}
 	mu.Lock()
 	scanQueries := append([]string(nil), recordedSQL...)
@@ -153,7 +150,7 @@ func TestInitializeDatabaseSkipsSharedPhysicalObjectFullScan(t *testing.T) {
 		}
 	}
 	if fullScans != 1 {
-		t.Fatalf("expected CountSharedPhysicalObjects to execute 1 unfiltered images scan, got %d (%v)", fullScans, scanQueries)
+		t.Fatalf("observer recorded %d unfiltered images scans, want 1 (%v)", fullScans, scanQueries)
 	}
 }
 

@@ -17,10 +17,24 @@ import (
 	"github.com/gin-gonic/gin"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/internal/testdb"
 )
+
+// stubStore implements the Store calls an upload makes.
+type stubStore struct {
+	storage.Store
+	create func(context.Context, string, io.ReadSeeker, string) error
+	remove func(context.Context, string) error
+}
+
+func (s stubStore) Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error {
+	return s.create(ctx, key, body, contentType)
+}
+
+func (s stubStore) Delete(ctx context.Context, key string) error { return s.remove(ctx, key) }
 
 func TestS3AndR2ConditionalCreation(t *testing.T) {
 	for _, kind := range []string{"s3", "r2"} {
@@ -50,21 +64,21 @@ func TestS3AndR2ConditionalCreation(t *testing.T) {
 				kind + "_endpoint": upstream.URL, kind + "_bucket": "test-bucket",
 				kind + "_access_key": "test-only-access-key", kind + "_secret_key": "test-only-secret-key",
 			}
-			writer, err := newObjectWriter(&models.Settings{}, &models.Buckets{Type: kind, Config: cfg})
+			store, err := storage.DefaultFactory.Open(models.Buckets{Type: kind, Config: cfg})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.close()
-			if err := writer.create(context.Background(), "/object", bytes.NewReader([]byte("original")), "image/png"); err != nil {
+			defer store.Close()
+			if err := store.Create(context.Background(), "/object", bytes.NewReader([]byte("original")), "image/png"); err != nil {
 				t.Fatal(err)
 			}
-			if err := writer.create(context.Background(), "/object", bytes.NewReader([]byte("replacement")), "image/png"); !errors.Is(err, storageobject.ErrConflict) {
+			if err := store.Create(context.Background(), "/object", bytes.NewReader([]byte("replacement")), "image/png"); !errors.Is(err, storageobject.ErrConflict) {
 				t.Fatal("collision was not rejected", err)
 			}
 			if string(stored) != "original" {
 				t.Fatal("original object changed")
 			}
-			if err := writer.create(context.Background(), "/unsupported", bytes.NewReader([]byte("replacement")), "image/png"); !errors.Is(err, storageobject.ErrOutcomeUncertain) {
+			if err := store.Create(context.Background(), "/unsupported", bytes.NewReader([]byte("replacement")), "image/png"); !errors.Is(err, storageobject.ErrOutcomeUncertain) {
 				t.Fatal("unsupported conditional creation did not fail closed", err)
 			}
 		})
@@ -82,7 +96,7 @@ func TestCollisionRetriesAreBoundedAndUseNewKeys(t *testing.T) {
 		Body:           bytes.NewReader([]byte("test-only")),
 	}
 	seen := map[string]bool{}
-	writer := objectWriter{create: func(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
+	store := stubStore{create: func(_ context.Context, key string, _ io.ReadSeeker, _ string) error {
 		if seen[key] {
 			t.Error("retry reused a conflicting key")
 		}
@@ -92,7 +106,7 @@ func TestCollisionRetriesAreBoundedAndUseNewKeys(t *testing.T) {
 		t.Error("deleted an existing conflicting object")
 		return nil
 	}}
-	_, err := createProcessedUpload(c, setting, &models.Buckets{Type: "default"}, header, processed, writer)
+	_, err := createProcessedUpload(c, setting, &models.Buckets{Type: "default"}, header, processed, store)
 	if !errors.Is(err, storageobject.ErrConflict) || len(seen) != 3 {
 		t.Fatal("retry count is not three", len(seen), err)
 	}
@@ -102,7 +116,7 @@ func TestUploadKeysFollowStorageType(t *testing.T) {
 	images.InitImageService()
 	header := uploadHeader(t, "photo.png", "image/png", []byte("test-only"))
 	setting := &models.Settings{DefaultPath: "/img/../{role}"}
-	for storage, want := range map[string]string{"default": "/uploads/img/user/", "s3": "/img/user/", "ftp": "/img/user/"} {
+	for storageType, want := range map[string]string{"default": "/uploads/img/user/", "s3": "/img/user/", "ftp": "/img/user/"} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 		c.Set("user_role", models.RoleUser)
@@ -111,15 +125,15 @@ func TestUploadKeysFollowStorageType(t *testing.T) {
 			Body:           bytes.NewReader([]byte("test-only")),
 		}
 		var key string
-		writer := objectWriter{create: func(_ context.Context, k string, _ io.ReadSeeker, _ string) error {
+		store := stubStore{create: func(_ context.Context, k string, _ io.ReadSeeker, _ string) error {
 			key = k
 			return nil
 		}, remove: func(context.Context, string) error { return nil }}
-		if _, err := createProcessedUpload(c, setting, &models.Buckets{Type: storage}, header, processed, writer); err != nil {
-			t.Fatal(storage, err)
+		if _, err := createProcessedUpload(c, setting, &models.Buckets{Type: storageType}, header, processed, store); err != nil {
+			t.Fatal(storageType, err)
 		}
 		if key != want+"photo.png" {
-			t.Errorf("%s key = %q, want %q", storage, key, want+"photo.png")
+			t.Errorf("%s key = %q, want %q", storageType, key, want+"photo.png")
 		}
 	}
 }
@@ -139,7 +153,7 @@ func TestLocalUploadOutsideUploadsPathStaysInUploadsDirectory(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 	c.Set("user_id", 1)
-	result, err := (&createdUploader{}).Upload(c, &setting, &models.Buckets{Id: 1, Type: "default"}, uploadHeader(t, "photo.png", "image/png", buf.Bytes()))
+	result, err := UploadWithStore(c, &setting, &models.Buckets{Id: 1, Type: "default"}, uploadHeader(t, "photo.png", "image/png", buf.Bytes()), storage.NewLocalStore())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +244,7 @@ func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
 
 			entered := make(chan struct{})
 			unblock := make(chan struct{})
-			writer := objectWriter{
+			store := stubStore{
 				create: func(_ context.Context, _ string, body io.ReadSeeker, _ string) error {
 					close(entered)
 					<-unblock
@@ -255,7 +269,7 @@ func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
 					prepared.Close()
 					errCh <- err
 				}()
-				_, err = createProcessedUpload(c, setting, &models.Buckets{Id: 2, Type: "s3"}, header, prepared, writer)
+				_, err = createProcessedUpload(c, setting, &models.Buckets{Id: 2, Type: "s3"}, header, prepared, store)
 			}()
 
 			<-entered
@@ -287,19 +301,7 @@ func TestExclusiveLocalCreationAndSameNameAcrossUsers(t *testing.T) {
 	origDB := database.GetDB()
 	database.SetDB(db)
 	t.Cleanup(func() { database.SetDB(origDB) })
-	if err := os.WriteFile("existing", []byte("other owner's data"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveStream("existing", strings.NewReader("replacement")); !errors.Is(err, os.ErrExist) {
-		t.Fatal(err)
-	}
-	if err := saveFile("existing", []byte("thumbnail replacement")); !errors.Is(err, os.ErrExist) {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile("existing")
-	if string(data) != "other owner's data" {
-		t.Fatal("existing object truncated")
-	}
+	store := storage.NewLocalStore()
 	images.InitImageService()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
@@ -313,7 +315,7 @@ func TestExclusiveLocalCreationAndSameNameAcrossUsers(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/", nil)
 		c.Set("user_id", user)
-		result, err := (&createdUploader{}).Upload(c, &setting, &bucket, header)
+		result, err := UploadWithStore(c, &setting, &bucket, header, store)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,11 +334,10 @@ func TestExclusiveLocalCreationAndSameNameAcrossUsers(t *testing.T) {
 	if keys[0] == keys[1] {
 		t.Fatal("cross-user object reuse")
 	}
-	writer, err := newObjectWriter(&setting, &bucket)
-	if err != nil {
+	if err := store.Create(context.Background(), keys[0], strings.NewReader("overwrite"), "image/png"); !errors.Is(err, storageobject.ErrConflict) {
 		t.Fatal(err)
 	}
-	if err := writer.create(context.Background(), keys[0], bytes.NewReader([]byte("overwrite")), "image/png"); !errors.Is(err, storageobject.ErrConflict) {
-		t.Fatal(err)
+	if body, err := os.ReadFile(strings.TrimPrefix(keys[0], "/")); err != nil || !bytes.Equal(body, buf.Bytes()) {
+		t.Fatal("existing object changed", err)
 	}
 }

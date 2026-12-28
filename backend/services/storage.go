@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type StorageBucketSummary struct {
 const (
 	defaultPurgeBatchSize = 200
 	purgeDeleteChunkSize  = 400
+	detachedCommitTimeout = 15 * time.Second
 )
 
 type StorageService struct {
@@ -366,7 +368,6 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 
 // Delete 删除存储及其图片记录、标签关联和用户授权。purgeObjects 为 false 时保留远端物理对象。
 func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) error {
-	baseDB := s.db
 	s = s.WithContext(ctx)
 	storageTopology.RLock()
 	defer storageTopology.RUnlock()
@@ -388,7 +389,7 @@ func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) 
 		return ErrStorageInUseAsDefault
 	}
 	if purgeObjects {
-		if err := s.purgeBucketInBatches(ctx, baseDB, &bucket); err != nil {
+		if err := s.purgeBucketInBatches(ctx, &bucket); err != nil {
 			return err
 		}
 	}
@@ -399,11 +400,11 @@ func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) 
 	return nil
 }
 
-func (s *StorageService) purgeBucketInBatches(ctx context.Context, baseDB *gorm.DB, bucket *models.Buckets) error {
+func (s *StorageService) purgeBucketInBatches(ctx context.Context, bucket *models.Buckets) error {
 	batchSize := s.effectivePurgeBatchSize()
 	disabledMarked := bucket.Disabled
 	for {
-		done, err := s.purgeOneBatch(ctx, baseDB, bucket, batchSize, &disabledMarked)
+		done, err := s.purgeOneBatch(ctx, bucket, batchSize, &disabledMarked)
 		if err != nil {
 			return err
 		}
@@ -415,7 +416,6 @@ func (s *StorageService) purgeBucketInBatches(ctx context.Context, baseDB *gorm.
 
 func (s *StorageService) purgeOneBatch(
 	ctx context.Context,
-	baseDB *gorm.DB,
 	bucket *models.Buckets,
 	batchSize int,
 	disabledMarked *bool,
@@ -499,7 +499,7 @@ func (s *StorageService) purgeOneBatch(
 	purged := make([]models.Image, 0, len(images))
 	for i, img := range images {
 		if err := ctx.Err(); err != nil {
-			if commitErr := commitPurgedImages(baseDB, bucket.Id, purged); commitErr != nil {
+			if commitErr := commitDeletedImages(s.db, bucket.Id, purged); commitErr != nil {
 				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
 			}
 			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
@@ -532,7 +532,7 @@ func (s *StorageService) purgeOneBatch(
 		}
 
 		if err := deleteStoredImage(ctx, target, *bucket); err != nil {
-			if commitErr := commitPurgedImages(baseDB, bucket.Id, purged); commitErr != nil {
+			if commitErr := commitDeletedImages(s.db, bucket.Id, purged); commitErr != nil {
 				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
 			}
 			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
@@ -540,31 +540,36 @@ func (s *StorageService) purgeOneBatch(
 		purged = append(purged, img)
 	}
 
-	if err := commitPurgedImages(baseDB, bucket.Id, purged); err != nil {
+	if err := commitDeletedImages(s.db, bucket.Id, purged); err != nil {
 		return false, err
 	}
 	return false, nil
 }
 
-func commitPurgedImages(baseDB *gorm.DB, bucketID int, purged []models.Image) error {
-	if len(purged) == 0 {
+// commitDetached runs fn in a transaction that outlives the caller's request,
+// for records that must follow a storage change that already happened.
+func commitDetached(db *gorm.DB, fn func(tx *gorm.DB) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(db.Statement.Context), detachedCommitTimeout)
+	defer cancel()
+	return db.WithContext(ctx).Transaction(fn)
+}
+
+// commitDeletedImages removes the records of images whose objects are already
+// gone and releases their usage.
+func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) error {
+	if len(deleted) == 0 {
 		return nil
 	}
-	purgedIDs := make([]int, 0, len(purged))
+	ids := make([]int, 0, len(deleted))
 	var freedBytes uint64
-	for _, img := range purged {
-		purgedIDs = append(purgedIDs, img.Id)
+	deletedUnknown := false
+	for _, img := range deleted {
+		ids = append(ids, img.Id)
 		freedBytes += imageStorageBytes(img)
+		deletedUnknown = deletedUnknown || img.StorageBytes == nil
 	}
-	commitCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return baseDB.WithContext(commitCtx).Transaction(func(tx *gorm.DB) error {
-		for start := 0; start < len(purgedIDs); start += purgeDeleteChunkSize {
-			end := start + purgeDeleteChunkSize
-			if end > len(purgedIDs) {
-				end = len(purgedIDs)
-			}
-			chunk := purgedIDs[start:end]
+	return commitDetached(db, func(tx *gorm.DB) error {
+		for chunk := range slices.Chunk(ids, purgeDeleteChunkSize) {
 			if err := tx.Where("image_id IN ?", chunk).Delete(&models.ImageToTags{}).Error; err != nil {
 				return err
 			}
@@ -572,7 +577,7 @@ func commitPurgedImages(baseDB *gorm.DB, bucketID int, purged []models.Image) er
 				return err
 			}
 		}
-		return decrementBucketUsage(tx, bucketID, freedBytes)
+		return releaseBucketUsage(tx, bucketID, freedBytes, deletedUnknown)
 	})
 }
 

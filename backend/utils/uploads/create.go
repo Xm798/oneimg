@@ -20,35 +20,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type createdUploader struct{}
-
-func (*createdUploader) Upload(c *gin.Context, s *models.Settings, b *models.Buckets, f *multipart.FileHeader) (*interfaces.ImageUploadResult, error) {
-	return uploadCreated(c, s, b, f)
-}
-
-type objectWriter struct {
-	create func(context.Context, string, io.ReadSeeker, string) error
-	remove func(context.Context, string) error
-	close  func()
-}
-
-func objectWriterFromStore(store storage.Store) objectWriter {
-	return objectWriter{
-		create: store.Create,
-		remove: func(ctx context.Context, key string) error {
-			return storage.DeleteIdempotent(ctx, store, key)
-		},
-		close: func() { _ = store.Close() },
-	}
-}
-
-func newObjectWriter(_ *models.Settings, bucket *models.Buckets) (objectWriter, error) {
-	store, err := storage.DefaultFactory.Open(*bucket)
-	if err != nil {
-		return objectWriter{close: func() {}}, err
-	}
-	return objectWriterFromStore(store), nil
-}
+// detachedStorageTimeout bounds storage calls that no longer follow the request.
+const detachedStorageTimeout = 30 * time.Second
 
 // UploadWithStore uploads header using a caller-owned storage.Store.
 func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, store storage.Store) (*interfaces.ImageUploadResult, error) {
@@ -64,33 +37,10 @@ func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Bu
 	if duplicate != nil {
 		return duplicate, nil
 	}
-	writer := objectWriterFromStore(store)
-	writer.close = func() {}
-	return createProcessedUpload(c, setting, bucket, header, processed, writer)
+	return createProcessedUpload(c, setting, bucket, header, processed, store)
 }
 
-func uploadCreated(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader) (*interfaces.ImageUploadResult, error) {
-	processed, err := prepareUpload(c.Request.Context(), header, setting, c.GetInt("user_role"))
-	if err != nil {
-		return nil, err
-	}
-	defer processed.Close()
-	duplicate, err := findDuplicateUploadResult(c, bucket, processed.ContentHash)
-	if err != nil {
-		return nil, err
-	}
-	if duplicate != nil {
-		return duplicate, nil
-	}
-	writer, err := newObjectWriter(setting, bucket)
-	if err != nil {
-		return nil, err
-	}
-	defer writer.close()
-	return createProcessedUpload(c, setting, bucket, header, processed, writer)
-}
-
-func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, processed *preparedUpload, writer objectWriter) (*interfaces.ImageUploadResult, error) {
+func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, processed *preparedUpload, store storage.Store) (*interfaces.ImageUploadResult, error) {
 	subdir := setting.DefaultPath
 	if subdir == "" {
 		subdir = "uploads/{year}/{month}"
@@ -107,7 +57,7 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 		if _, err := processed.Body.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		err := writer.create(c.Request.Context(), key, processed.Body, processed.MimeType)
+		err := store.Create(c.Request.Context(), key, processed.Body, processed.MimeType)
 		if errors.Is(err, storageobject.ErrConflict) {
 			continue
 		}
@@ -116,21 +66,12 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 			return nil, err
 		}
 		created := []interfaces.CreatedObject{{Key: key}}
-		cleanupCreated := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			for _, obj := range created {
-				if cleanupErr := writer.remove(ctx, obj.Key); cleanupErr != nil {
-					log.Printf("对象清理失败，需核查孤儿对象 bucket=%d key=%q", bucket.Id, obj.Key)
-				}
-			}
-		}
 		thumbnailURL := ""
 		var thumbnailSize int64
 		if setting.Thumbnail && len(processed.ThumbnailBytes) > 0 {
-			err := writer.create(c.Request.Context(), thumb, bytes.NewReader(processed.ThumbnailBytes), "image/webp")
+			err := createDerived(c.Request.Context(), store, thumb, processed.ThumbnailBytes)
 			if errors.Is(err, storageobject.ErrConflict) {
-				cleanupCreated()
+				RemoveCreatedObjects(store, bucket.Id, created)
 				continue
 			}
 			if err == nil {
@@ -145,9 +86,9 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 		posterURL := ""
 		var posterSize int64
 		if setting.AnimatedPoster && len(processed.PosterBytes) > 0 {
-			err := writer.create(c.Request.Context(), poster, bytes.NewReader(processed.PosterBytes), "image/webp")
+			err := createDerived(c.Request.Context(), store, poster, processed.PosterBytes)
 			if errors.Is(err, storageobject.ErrConflict) {
-				cleanupCreated()
+				RemoveCreatedObjects(store, bucket.Id, created)
 				continue
 			}
 			if err == nil {
@@ -168,6 +109,25 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 		}, nil
 	}
 	return nil, storageobject.ErrConflict
+}
+
+// createDerived stores a companion of an object that already exists, so it
+// finishes even when the client disconnects.
+func createDerived(ctx context.Context, store storage.Store, key string, data []byte) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedStorageTimeout)
+	defer cancel()
+	return store.Create(ctx, key, bytes.NewReader(data), "image/webp")
+}
+
+// RemoveCreatedObjects deletes the objects of an upload that has no record.
+func RemoveCreatedObjects(store storage.Store, bucketID int, objects []interfaces.CreatedObject) {
+	ctx, cancel := context.WithTimeout(context.Background(), detachedStorageTimeout)
+	defer cancel()
+	for _, object := range objects {
+		if err := storage.DeleteIdempotent(ctx, store, object.Key); err != nil {
+			log.Printf("对象清理失败，需核查孤儿对象 bucket=%d key=%q", bucketID, object.Key)
+		}
+	}
 }
 
 func logUncertainObject(err error, bucket int, key string) {

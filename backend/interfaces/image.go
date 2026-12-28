@@ -1,12 +1,5 @@
 package interfaces
 
-import (
-	"mime/multipart"
-	"oneimg/backend/models"
-
-	"github.com/gin-gonic/gin"
-)
-
 // 上传返回结构
 type ImageUploadResult struct {
 	CreatedObjects   []CreatedObject `json:"-"`
@@ -34,8 +27,3 @@ type ImageUploadResult struct {
 
 // CreatedObject is a cleanup capability issued only after an acknowledged successful create.
 type CreatedObject struct{ Key string }
-
-// Upload 上传处理接口
-type StorageUploader interface {
-	Upload(c *gin.Context, setting *models.Settings, bucket *models.Buckets, fileHeader *multipart.FileHeader) (*ImageUploadResult, error)
-}

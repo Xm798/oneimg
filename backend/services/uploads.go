@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"mime/multipart"
-	"time"
 
 	"oneimg/backend/database"
 	"oneimg/backend/interfaces"
@@ -20,10 +19,8 @@ import (
 )
 
 type UploadService struct {
-	db              *gorm.DB
-	storageFactory  storage.Factory
-	storageUploader func(*models.Buckets) (interfaces.StorageUploader, error)
-	deleteUploaded  func(context.Context, models.Image, models.Buckets) error
+	db             *gorm.DB
+	storageFactory storage.Factory
 }
 
 type UploadFileResult struct {
@@ -37,7 +34,6 @@ func NewUploadService(db *gorm.DB) *UploadService {
 	return &UploadService{
 		db:             db,
 		storageFactory: storage.DefaultFactory,
-		deleteUploaded: deleteStoredImage,
 	}
 }
 
@@ -117,32 +113,16 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 	if err != nil {
 		return nil, err
 	}
-	var (
-		uploader interfaces.StorageUploader
-		store    storage.Store
-	)
-	if s.storageUploader != nil {
-		uploader, err = s.storageUploader(&bucket)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		store, err = s.storageFactory.Open(bucket)
-		if err != nil {
-			return nil, err
-		}
-		defer store.Close()
+	store, err := s.storageFactory.Open(bucket)
+	if err != nil {
+		return nil, err
 	}
+	defer store.Close()
 
 	results := make([]UploadFileResult, 0, len(files))
 	for _, file := range files {
 		item := UploadFileResult{FileName: file.Filename}
-		var uploaded *interfaces.ImageUploadResult
-		if uploader != nil {
-			uploaded, err = uploader.Upload(c, &setting, &bucket, file)
-		} else {
-			uploaded, err = uploads.UploadWithStore(c, &setting, &bucket, file, store)
-		}
+		uploaded, err := uploads.UploadWithStore(c, &setting, &bucket, file, store)
 		if err != nil {
 			item.Error = err
 			results = append(results, item)
@@ -151,8 +131,12 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 
 		image, commitErr := s.commitUploadedFile(bucket, user.ID, tagIDs, uploaded)
 		if commitErr != nil {
-			if !uploaded.Duplicate {
-				s.cleanupRolledBackObjects(bucket, store, uploaded.CreatedObjects)
+			if errors.Is(commitErr, errCommitUnsettled) {
+				for _, object := range uploaded.CreatedObjects {
+					log.Printf("上传记录提交结果不确定，未删除对象，需核查 bucket=%d key=%q", bucket.Id, object.Key)
+				}
+			} else {
+				uploads.RemoveCreatedObjects(store, bucket.Id, uploaded.CreatedObjects)
 			}
 			item.Error = commitErr
 			results = append(results, item)
@@ -165,6 +149,12 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 	return results, nil
 }
 
+// errCommitUnsettled marks an upload whose record may or may not have been
+// committed. Its objects must stay, because a committed record would need them.
+var errCommitUnsettled = errors.New("upload commit outcome is unknown")
+
+// commitUploadedFile records a stored upload. An error other than
+// errCommitUnsettled guarantees that no record references the new objects.
 func (s *UploadService) commitUploadedFile(
 	bucket models.Buckets,
 	userID int,
@@ -172,12 +162,11 @@ func (s *UploadService) commitUploadedFile(
 	uploaded *interfaces.ImageUploadResult,
 ) (models.Image, error) {
 	image := models.Image{Id: uploaded.ID}
-	var (
-		storageBytes int64
-		sizeErr      error
-	)
 	if !uploaded.Duplicate {
-		storageBytes, sizeErr = database.StorageBytes(uploaded.FileSize, uploaded.ThumbnailSize, uploaded.PosterSize)
+		storageBytes, err := database.StorageBytes(uploaded.FileSize, uploaded.ThumbnailSize, uploaded.PosterSize)
+		if err != nil {
+			return image, err
+		}
 		image = models.Image{
 			Url:              uploaded.URL,
 			Thumbnail:        uploaded.ThumbnailURL,
@@ -201,68 +190,82 @@ func (s *UploadService) commitUploadedFile(
 	unlockBucket := lockBucket(bucket.Id, false)
 	defer unlockBucket()
 
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var current models.Buckets
-		query := tx
-		if tx.Dialector.Name() == "postgres" {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err := query.First(&current, bucket.Id).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrStorageConfigChanged
-			}
+	commitSent := false
+	err := commitDetached(s.db, func(tx *gorm.DB) error {
+		if err := recordUpload(tx, bucket, &image, tagIDs, uploaded.Duplicate); err != nil {
 			return err
 		}
-		if current.Disabled {
-			return ErrStorageDisabled
-		}
-		if current.ConfigVersion != bucket.ConfigVersion {
+		commitSent = true
+		return nil
+	})
+	if err == nil || !commitSent || uploaded.Duplicate {
+		return image, err
+	}
+	committed, checkErr := uploadCommitted(s.db, image)
+	if checkErr != nil {
+		return image, fmt.Errorf("%w: %w (check failed: %w)", errCommitUnsettled, err, checkErr)
+	}
+	if committed {
+		return image, nil
+	}
+	return image, err
+}
+
+func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tagIDs []int, duplicate bool) error {
+	current, err := lockBucketRow(tx, snapshot.Id)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrStorageConfigChanged
 		}
-		if uploaded.Duplicate {
-			if err := createImageTagLinks(tx, image.Id, tagIDs); err != nil {
-				return fmt.Errorf("save image tags: %w", err)
-			}
-			return nil
-		}
-		if sizeErr != nil {
-			return sizeErr
-		}
-		reserved, err := database.ReserveUsage(tx, bucket.Id, storageBytes)
+		return err
+	}
+	if current.Disabled {
+		return ErrStorageDisabled
+	}
+	if current.ConfigVersion != snapshot.ConfigVersion {
+		return ErrStorageConfigChanged
+	}
+	if !duplicate {
+		reserved, err := database.ReserveUsage(tx, snapshot.Id, *image.StorageBytes)
 		if err != nil {
 			return err
 		}
 		if !reserved {
 			return ErrStorageCapacityExceeded
 		}
-		if err := tx.Create(&image).Error; err != nil {
+		if err := tx.Create(image).Error; err != nil {
 			return fmt.Errorf("save image record: %w", err)
 		}
-		if err := createImageTagLinks(tx, image.Id, tagIDs); err != nil {
-			return fmt.Errorf("save image tags: %w", err)
-		}
-		return nil
-	})
-	return image, err
+	}
+	if err := createImageTagLinks(tx, image.Id, tagIDs); err != nil {
+		return fmt.Errorf("save image tags: %w", err)
+	}
+	return nil
 }
 
-func (s *UploadService) cleanupRolledBackObjects(bucket models.Buckets, store storage.Store, objects []interfaces.CreatedObject) {
-	if len(objects) == 0 {
-		return
+// lockBucketRow reads a bucket and blocks other transactions that lock it until
+// tx ends. SQLite needs no clause: its transactions take the write lock on BEGIN.
+func lockBucketRow(tx *gorm.DB, id int) (models.Buckets, error) {
+	var bucket models.Buckets
+	if tx.Dialector.Name() == "postgres" {
+		tx = tx.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	for _, object := range objects {
-		var cleanupErr error
-		if store != nil {
-			cleanupErr = storage.DeleteIdempotent(ctx, store, object.Key)
-		} else {
-			cleanupErr = s.deleteUploaded(ctx, models.Image{Storage: bucket.Type, Url: object.Key}, bucket)
+	err := tx.First(&bucket, id).Error
+	return bucket, err
+}
+
+// uploadCommitted settles a COMMIT that returned an error, which can still take
+// effect when only its reply was lost. The upload transaction holds the bucket
+// lock until it ends, so once this one gets the lock the outcome is final.
+func uploadCommitted(db *gorm.DB, image models.Image) (bool, error) {
+	var count int64
+	err := commitDetached(db, func(tx *gorm.DB) error {
+		if _, err := lockBucketRow(tx, image.BucketId); err != nil {
+			return err
 		}
-		if cleanupErr != nil {
-			log.Printf("上传回滚清理失败，需核查孤儿对象 bucket=%d key=%q", bucket.Id, object.Key)
-		}
-	}
+		return tx.Model(&models.Image{}).Where("id = ? AND url = ?", image.Id, image.Url).Count(&count).Error
+	})
+	return count > 0, err
 }
 
 func createImageTagLinks(tx *gorm.DB, imageID int, tagIDs []int) error {
