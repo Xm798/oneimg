@@ -39,6 +39,13 @@ func PhysicalIdentity(bucket models.Buckets, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return n.Identity(key)
+}
+
+// Identity computes the canonical identity of the object that key names in n.
+// Every part of a namespace comes before the key, so the last segment of an
+// identity depends on the key alone; database.ObjectNameSQL relies on that.
+func (n Namespace) Identity(key string) (string, error) {
 	switch n.family {
 	case "default":
 		rel, err := storageobject.SafeLocalPath(key)
@@ -146,54 +153,6 @@ func BucketNamespace(bucket models.Buckets) (Namespace, error) {
 // base paths may nest, so they do not separate namespaces.
 func (n Namespace) Overlaps(other Namespace) bool {
 	return n.family == other.family && n.endpoint == other.endpoint && n.bucket == other.bucket
-}
-
-// KeyAliases lists the stored key spellings through which a record in owner can
-// refer to the object that key names in n. The namespaces must overlap.
-func (n Namespace) KeyAliases(key string, owner Namespace) []string {
-	var out []string
-	add := func(v string) {
-		if v != "" {
-			out = append(out, v)
-		}
-	}
-	switch n.family {
-	case "default":
-		rel, err := storageobject.SafeLocalPath(key)
-		if err == nil {
-			clean := filepath.ToSlash(rel)
-			add(clean)
-			add("/" + clean)
-			if strings.HasPrefix(clean, "data/thumbnails/") {
-				thumbRel := strings.TrimPrefix(clean, "data/")
-				add(thumbRel)
-				add("/" + thumbRel)
-			}
-		}
-		add(key)
-	case "s3":
-		trimmed := strings.TrimPrefix(key, "/")
-		add(trimmed)
-		add("/" + trimmed)
-		add(key)
-	case "webdav":
-		full := path.Join(n.basePath, strings.ReplaceAll(key, "\\", "/"))
-		if full == owner.basePath {
-			add("/")
-		} else if rel, ok := strings.CutPrefix(full, strings.TrimSuffix(owner.basePath, "/")+"/"); ok {
-			add(rel)
-			add("/" + rel)
-		}
-		if owner.basePath == n.basePath {
-			add(key)
-		}
-	case "ftp":
-		objPath := ftp.ObjectPath(key)
-		add(objPath)
-		add("/" + objPath)
-		add(key)
-	}
-	return out
 }
 
 // LocationChanged reports whether a config edit points a bucket at a different

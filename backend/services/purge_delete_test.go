@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
 	"oneimg/backend/utils/s3"
@@ -22,7 +23,7 @@ import (
 )
 
 func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
-	measureDeleteQueries := func(t *testing.T, totalImages int) ([]string, []string) {
+	measureDeleteQueries := func(t *testing.T, totalImages int) []string {
 		t.Helper()
 		t.Chdir(t.TempDir())
 		db := newServiceTestDB(t)
@@ -51,12 +52,15 @@ func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
 
 		var mu sync.Mutex
 		var imageQueries []string
-		var explainPlans []string
+		var lookups []string
 		record := func(tx *gorm.DB) {
 			sqlText := tx.Statement.SQL.String()
 			if strings.Contains(sqlText, "images") && !strings.Contains(strings.ToUpper(sqlText), "EXPLAIN") {
 				mu.Lock()
 				imageQueries = append(imageQueries, sqlText)
+				if strings.Contains(sqlText, " IN (") && !strings.Contains(sqlText, "WHERE id IN") {
+					lookups = append(lookups, tx.Dialector.Explain(sqlText, tx.Statement.Vars...))
+				}
 				mu.Unlock()
 			}
 		}
@@ -71,61 +75,12 @@ func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Verify query planner uses idx_images_url / idx_images_thumbnail on both SQLite and PostgreSQL.
-		for _, tc := range []struct {
-			col   string
-			index string
-		}{
-			{"url", "idx_images_url"},
-			{"thumbnail", "idx_images_thumbnail"},
-		} {
-			var joined string
-			switch db.Dialector.Name() {
-			case "sqlite":
-				var rows []struct {
-					Detail string `gorm:"column:detail"`
-				}
-				planSQL := fmt.Sprintf(
-					"EXPLAIN QUERY PLAN SELECT id, bucket_id, url, thumbnail FROM images WHERE %s IN (?, ?) AND id NOT IN (?)",
-					tc.col,
-				)
-				if err := db.Raw(planSQL, "/uploads/img-2.png", "uploads/img-2.png", 2).Scan(&rows).Error; err != nil {
-					t.Fatal(err)
-				}
-				details := make([]string, 0, len(rows))
-				for _, row := range rows {
-					details = append(details, row.Detail)
-				}
-				joined = strings.Join(details, " | ")
-			case "postgres":
-				var lines []string
-				if err := db.Transaction(func(tx *gorm.DB) error {
-					if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
-						return err
-					}
-					planSQL := fmt.Sprintf(
-						"EXPLAIN SELECT id, bucket_id, url, thumbnail FROM images WHERE %s IN (?, ?) AND id NOT IN (?)",
-						tc.col,
-					)
-					return tx.Raw(planSQL, "/uploads/img-2.png", "uploads/img-2.png", 2).Scan(&lines).Error
-				}); err != nil {
-					t.Fatal(err)
-				}
-				joined = strings.Join(lines, " | ")
-			}
-			if joined != "" {
-				explainPlans = append(explainPlans, joined)
-				if !strings.Contains(joined, tc.index) {
-					t.Fatalf("expected %s plan for %s lookup to use %s, got: %s", db.Dialector.Name(), tc.col, tc.index, joined)
-				}
-			}
-		}
-
-		return imageQueries, explainPlans
+		requireNameIndexPlans(t, db, lookups)
+		return imageQueries
 	}
 
-	smallQueries, _ := measureDeleteQueries(t, 10)
-	largeQueries, _ := measureDeleteQueries(t, 100)
+	smallQueries := measureDeleteQueries(t, 10)
+	largeQueries := measureDeleteQueries(t, 100)
 
 	if len(smallQueries) == 0 || len(smallQueries) != len(largeQueries) {
 		t.Fatalf("query count should be O(1) across table sizes: 10 rows=%d queries, 100 rows=%d queries", len(smallQueries), len(largeQueries))
@@ -134,26 +89,39 @@ func TestSingleImageDeleteUsesBoundedIndexedQueries(t *testing.T) {
 		t.Fatalf("too many image queries (%d): %v", len(largeQueries), largeQueries)
 	}
 
-	sawURLIn := false
-	sawThumbIn := false
 	for _, q := range largeQueries {
 		upper := strings.ToUpper(q)
-		if strings.Contains(upper, "URL IN") {
-			sawURLIn = true
-		}
-		if strings.Contains(upper, "THUMBNAIL IN") {
-			sawThumbIn = true
-		}
 		if strings.Contains(upper, "SUM(") || strings.Contains(upper, "COUNT(") {
 			t.Fatalf("delete aggregated the whole bucket: %s", q)
 		}
-		// Never run an unbounded full-table scan like `SELECT * FROM images WHERE id NOT IN (...)`.
-		if strings.Contains(upper, "SELECT * FROM") && strings.Contains(upper, "NOT IN") && !strings.Contains(upper, "URL IN") && !strings.Contains(upper, "THUMBNAIL IN") {
-			t.Fatalf("unexpected unbounded full-table scan query: %s", q)
-		}
 	}
-	if !sawURLIn || !sawThumbIn {
-		t.Fatalf("expected indexed url IN and thumbnail IN queries, got: %v", largeQueries)
+}
+
+// requireNameIndexPlans checks that each column is looked up once and that the
+// planner answers every lookup from the name index of its column.
+func requireNameIndexPlans(t *testing.T, db *gorm.DB, lookups []string) {
+	t.Helper()
+	if len(lookups) != len(database.ObjectColumns()) {
+		t.Fatalf("object name lookups = %d, want one per column: %v", len(lookups), lookups)
+	}
+	for i, index := range database.ObjectNameIndexes() {
+		lines := make([]string, 1)
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if tx.Dialector.Name() == "sqlite" {
+				return tx.Raw("EXPLAIN QUERY PLAN "+lookups[i]).Row().Scan(new(int), new(int), new(int), &lines[0])
+			}
+			// The table is too small for the planner to bother with an index.
+			if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
+				return err
+			}
+			return tx.Raw("EXPLAIN " + lookups[i]).Scan(&lines).Error
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan := strings.Join(lines, " | "); !strings.Contains(plan, index) {
+			t.Fatalf("lookup does not use %s: %s", index, plan)
+		}
 	}
 }
 
@@ -199,16 +167,16 @@ func TestBatchedBucketPurgeSharedObjectsAndCrossBucketOverlap(t *testing.T) {
 	// Verify S3 <-> R2 cross-bucket reference with leading-slash variant and default port normalization.
 	s3Img := models.Image{FileName: "s3.png", Url: "/same-obj.png", Storage: "s3", BucketId: 4, UserId: 1}
 	r2Img := models.Image{FileName: "r2.png", Thumbnail: "same-obj.png", Storage: "r2", BucketId: 5, UserId: 1}
-	if err := db.Create(&[]models.Image{s3Img, r2Img}).Error; err != nil {
+	if err := errors.Join(db.Create(&s3Img).Error, db.Create(&r2Img).Error); err != nil {
 		t.Fatal(err)
 	}
-	referenced, err := findReferencedPhysicalKeys(db, buckets[3], []models.Image{s3Img}, []int{s3Img.Id}, buckets)
+	references, err := findObjectReferences(db, buckets[3], []models.Image{s3Img})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s3Key, err := storage.PhysicalIdentity(buckets[3], s3Img.Url)
-	if err != nil || !referenced[s3Key] {
-		t.Fatalf("expected s3/r2 cross-bucket reference to be detected: referenced=%v err=%v", referenced, err)
+	if err != nil || !references.used[s3Key] {
+		t.Fatalf("expected s3/r2 cross-bucket reference to be detected: references=%v err=%v", references, err)
 	}
 
 	// Bucket 3 holds a live reference to /dav/sub/shared-b3.png via relative path without leading slash.

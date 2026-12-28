@@ -129,6 +129,9 @@ func MigrateSchema(value *gorm.DB) error {
 		if err := tx.Exec(index).Error; err != nil {
 			return errors.New("cannot create Passkey name index")
 		}
+		if err := createObjectNameIndexes(tx); err != nil {
+			return err
+		}
 		// Runs on every start: an older build written to this schema after a
 		// rollback leaves derived keys missing or stale despite the marker.
 		if err := syncSearchKeys(tx); err != nil {

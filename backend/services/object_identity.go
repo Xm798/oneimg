@@ -2,13 +2,14 @@ package services
 
 import (
 	"context"
-	"errors"
+	"log"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 
 	"gorm.io/gorm"
+	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
 )
@@ -75,16 +76,17 @@ func lockObjects(keys []string) (unlock func()) {
 	}
 }
 
-// imageObjects lists the fields of image that name a stored object. Legacy
-// records can hold blank values, which name none.
+// objectFields returns the fields of image in the order of database.ObjectColumns.
+func objectFields(image *models.Image) []*string {
+	return []*string{&image.Url, &image.Thumbnail, &image.Poster}
+}
+
+// Legacy records can hold blank values, which name no object.
+func namesObject(key string) bool { return strings.TrimSpace(key) != "" }
+
+// imageObjects lists the fields of image that name a stored object.
 func imageObjects(image *models.Image) []*string {
-	var fields []*string
-	for _, field := range []*string{&image.Url, &image.Thumbnail, &image.Poster} {
-		if strings.TrimSpace(*field) != "" {
-			fields = append(fields, field)
-		}
-	}
-	return fields
+	return slices.DeleteFunc(objectFields(image), func(field *string) bool { return !namesObject(*field) })
 }
 
 // imageObjectKeys returns the physical identities of the objects of an image in bucket.
@@ -101,148 +103,171 @@ func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error
 	return keys, nil
 }
 
-const (
-	refLookupCandidateChunkSize = 400
-	refLookupExcludedSQLMax     = 250
-)
+// Purged batches can hold more names than one statement should bind.
+const objectNameChunkSize = 400
 
-// findReferencedPhysicalKeys checks whether any non-excluded image row across all matching buckets
-// still references the physical objects of images in bucket, using bounded indexed queries.
-func findReferencedPhysicalKeys(
-	db *gorm.DB,
-	bucket models.Buckets,
-	images []models.Image,
-	excludedIDs []int,
-	allBuckets []models.Buckets,
-) (map[string]bool, error) {
-	targetKeySet := make(map[string]bool, len(images)*3)
-	targetValues := make(map[string][]string)
-	for _, img := range images {
-		keys, err := imageObjectKeys(img, bucket)
-		if err != nil {
-			return nil, err
-		}
-		for _, key := range keys {
-			targetKeySet[key] = true
-		}
-		storageType := storage.BucketForImage(bucket, img).Type
-		for _, field := range imageObjects(&img) {
-			targetValues[storageType] = append(targetValues[storageType], *field)
-		}
-	}
-	referenced := make(map[string]bool)
-
-	var targetNamespaces []storage.Namespace
-	candidateSet := make(map[string]struct{})
-	for storageType, values := range targetValues {
-		target := bucket
-		target.Type = storageType
-		targetNS, err := storage.BucketNamespace(target)
-		if err != nil {
-			return nil, err
-		}
-		targetNamespaces = append(targetNamespaces, targetNS)
-		// Local records can sit in a bucket of any type. They all share one
-		// namespace, which targetNS covers when the target is local.
-		ownerNamespaces := []storage.Namespace{targetNS}
-		for _, owner := range allBuckets {
-			if !storage.SameFamily(storageType, owner.Type) {
-				continue
-			}
-			ownerNS, nsErr := storage.BucketNamespace(owner)
-			if nsErr != nil {
-				var probe models.Image
-				probeErr := db.Select("id").Where("bucket_id = ?", owner.Id).Limit(1).Take(&probe).Error
-				if probeErr == nil {
-					return nil, nsErr
-				}
-				if !errors.Is(probeErr, gorm.ErrRecordNotFound) {
-					return nil, probeErr
-				}
-				continue
-			}
-			if targetNS.Overlaps(ownerNS) {
-				ownerNamespaces = append(ownerNamespaces, ownerNS)
-			}
-		}
-		for _, ownerNS := range ownerNamespaces {
-			for _, value := range values {
-				for _, alias := range targetNS.KeyAliases(value, ownerNS) {
-					candidateSet[alias] = struct{}{}
-				}
-			}
-		}
-	}
-	candidateValues := slices.Sorted(maps.Keys(candidateSet))
-
-	bucketByID := make(map[int]models.Buckets, len(allBuckets))
-	for _, owner := range allBuckets {
-		bucketByID[owner.Id] = owner
-	}
-
-	excludedSet := make(map[int]struct{}, len(excludedIDs))
-	for _, id := range excludedIDs {
-		excludedSet[id] = struct{}{}
-	}
-	useSQLExclude := len(excludedIDs) > 0 && len(excludedIDs) <= refLookupExcludedSQLMax
-
-	// Buckets are filtered in Go: a bucket_id condition could make the planner
-	// scan a whole bucket instead of using the selective path indexes.
-	for candChunk := range slices.Chunk(candidateValues, refLookupCandidateChunkSize) {
-		for _, column := range []string{"url", "thumbnail", "poster"} {
-			var rows []models.Image
-			query := db.Select("id", "bucket_id", "storage", "url", "thumbnail", "poster").
-				Where(column+" IN ?", candChunk)
-			if useSQLExclude {
-				query = query.Where("id NOT IN ?", excludedIDs)
-			}
-			if err := query.Find(&rows).Error; err != nil {
-				return nil, err
-			}
-			for _, row := range rows {
-				if _, skip := excludedSet[row.Id]; skip {
-					continue
-				}
-				owner, ok := bucketByID[row.BucketId]
-				if !ok {
-					continue
-				}
-				// Unusable buckets of the target's storage family were rejected above.
-				// An error here means that the record's bucket has no config for the
-				// record's storage type, so the record names no object.
-				rowNS, err := storage.BucketNamespace(storage.BucketForImage(owner, row))
-				if err != nil || !slices.ContainsFunc(targetNamespaces, rowNS.Overlaps) {
-					continue
-				}
-				keys, err := imageObjectKeys(row, owner)
-				if err != nil {
-					return nil, err
-				}
-				for _, key := range keys {
-					if targetKeySet[key] {
-						referenced[key] = true
-					}
-				}
-			}
-		}
-	}
-
-	return referenced, nil
+// objectReferences describes the use of a set of objects by records outside of it.
+type objectReferences struct {
+	used map[string]bool
+	// unclear maps an object to a record that has an object of the same name in
+	// a location that cannot be determined, and that may therefore use it.
+	unclear map[string]int
 }
 
-// unreferencedImageObjects reduces image to the objects that no other record
-// uses. It checks every column of all logical buckets: a legacy key may be
-// shared across owners.
-func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buckets, excluded []int) (models.Image, error) {
+// blocker returns the record that makes it unsafe to decide about the objects in keys.
+func (r objectReferences) blocker(keys []string) (imageID int, blocked bool) {
+	for _, key := range keys {
+		if id, ok := r.unclear[key]; ok && !r.used[key] {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+func logUnclearReference(imageID, blocker int) {
+	log.Printf("无法确定记录 %d 的同名文件所在位置，已保留图片 %d 的文件和记录", blocker, imageID)
+}
+
+type referenceTarget struct {
+	identity    string
+	storageType string
+	namespace   storage.Namespace
+}
+
+// referenceTargets resolves the objects of images, grouped by object name.
+func referenceTargets(db *gorm.DB, bucket models.Buckets, images []models.Image) (map[string][]referenceTarget, error) {
+	columns := []string{"id"}
+	for _, column := range database.ObjectColumns() {
+		columns = append(columns, database.ObjectNameSQL(column)+" AS "+column)
+	}
+	ids := make([]int, 0, len(images))
+	for _, image := range images {
+		ids = append(ids, image.Id)
+	}
+	// The database derives the names, so that they compare equal to its index.
+	var named []models.Image
+	if err := db.Select(strings.Join(columns, ", ")).Where("id IN ?", ids).Find(&named).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[int]models.Image, len(named))
+	for _, image := range named {
+		names[image.Id] = image
+	}
+
+	targets := map[string][]referenceTarget{}
+	for _, image := range images {
+		imageNames, ok := names[image.Id]
+		if !ok {
+			return nil, gorm.ErrRecordNotFound
+		}
+		location := storage.BucketForImage(bucket, image)
+		namespace, err := storage.BucketNamespace(location)
+		if err != nil {
+			return nil, err
+		}
+		for i, field := range objectFields(&image) {
+			if !namesObject(*field) {
+				continue
+			}
+			identity, err := namespace.Identity(*field)
+			if err != nil {
+				return nil, err
+			}
+			name := *objectFields(&imageNames)[i]
+			targets[name] = append(targets[name], referenceTarget{identity, location.Type, namespace})
+		}
+	}
+	return targets, nil
+}
+
+// findObjectReferences looks for other records, in any bucket, that use the
+// objects of images. A legacy key may be shared across buckets and columns and
+// spelled in many ways, so records are found by object name, which all spellings
+// have in common, and then compared by physical identity.
+func findObjectReferences(db *gorm.DB, bucket models.Buckets, images []models.Image) (objectReferences, error) {
+	references := objectReferences{used: map[string]bool{}, unclear: map[string]int{}}
+	targets, err := referenceTargets(db, bucket, images)
+	if err != nil {
+		return references, err
+	}
 	var buckets []models.Buckets
 	if err := db.Find(&buckets).Error; err != nil {
-		return image, err
+		return references, err
 	}
-	referenced, err := findReferencedPhysicalKeys(db, bucket, []models.Image{image}, excluded, buckets)
+	owners := make(map[int]models.Buckets, len(buckets))
+	for _, owner := range buckets {
+		owners[owner.Id] = owner
+	}
+	own := make(map[int]bool, len(images))
+	for _, image := range images {
+		own[image.Id] = true
+	}
+
+	check := func(record objectRecord) {
+		owner, ok := owners[record.BucketID]
+		if !ok || own[record.ID] || !namesObject(record.Key) {
+			return
+		}
+		location := storage.BucketForImage(owner, models.Image{Storage: record.Storage})
+		namespace, namespaceErr := storage.BucketNamespace(location)
+		if namespaceErr != nil && !storage.SameFamily(owner.Type, location.Type) {
+			// The bucket has no configuration for the record's storage type, so
+			// the record names no object.
+			return
+		}
+		identity, identityErr := namespace.Identity(record.Key)
+		for _, target := range targets[record.Name] {
+			switch {
+			case !storage.SameFamily(target.storageType, location.Type):
+			case namespaceErr != nil:
+				references.unclear[target.identity] = record.ID
+			case !target.namespace.Overlaps(namespace):
+			case identityErr != nil:
+				references.unclear[target.identity] = record.ID
+			case identity == target.identity:
+				references.used[identity] = true
+			}
+		}
+	}
+	for names := range slices.Chunk(slices.Sorted(maps.Keys(targets)), objectNameChunkSize) {
+		for _, column := range database.ObjectColumns() {
+			if err := eachRecordNamed(db, column, names, check); err != nil {
+				return references, err
+			}
+		}
+	}
+	return references, nil
+}
+
+type objectRecord struct {
+	ID       int
+	BucketID int
+	Storage  string
+	Key      string
+	Name     string
+}
+
+// eachRecordNamed streams the records whose object in column has one of names.
+// Legacy uploads and imports can give thousands of records the same file name.
+// A bucket condition could make the planner scan a whole bucket instead of using
+// the selective name index, so callers filter buckets themselves.
+func eachRecordNamed(db *gorm.DB, column string, names []string, visit func(objectRecord)) error {
+	name := database.ObjectNameSQL(column)
+	rows, err := db.Model(&models.Image{}).
+		Select("id, bucket_id, storage, "+column+" AS key, "+name+" AS name").
+		Where(name+" IN ?", names).Rows()
 	if err != nil {
-		return image, err
+		return err
 	}
-	return deletionTarget(image, bucket, func(key string) bool { return referenced[key] })
+	defer rows.Close()
+	for rows.Next() {
+		var record objectRecord
+		if err := db.ScanRows(rows, &record); err != nil {
+			return err
+		}
+		visit(record)
+	}
+	return rows.Err()
 }
 
 // deletionTarget reduces image to the objects that deleting it removes: each

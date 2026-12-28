@@ -125,6 +125,9 @@ func checkSource(tx *gorm.DB, specs []table, options Options, cfg *config.Config
 		known[spec.name] = true
 	}
 	indexes := map[string]bool{"idx_passkey_user_name": true}
+	for _, name := range database.ObjectNameIndexes() {
+		indexes[name] = true
+	}
 	for _, spec := range specs {
 		for _, name := range spec.indexes {
 			indexes[name] = true

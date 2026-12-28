@@ -12,6 +12,7 @@ import (
 
 	"oneimg/backend/config"
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 
 	"gorm.io/gorm"
 )
@@ -138,8 +139,12 @@ func TestPhysicalIdentityAcrossLogicalBuckets(t *testing.T) {
 	if err := db.Create(&records).Error; err != nil {
 		t.Fatal(err)
 	}
-	target, err := unreferencedImageObjects(db, records[0], a, []int{records[0].Id})
-	if err != nil || target.Url != "" {
+	identity, err := storage.PhysicalIdentity(a, records[0].Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	references, err := findObjectReferences(db, a, records[:1])
+	if err != nil || !references.used[identity] {
 		t.Fatal("logical bucket alias defeated reference protection", err)
 	}
 }

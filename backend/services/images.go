@@ -292,7 +292,15 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	if err := s.db.First(&image, id).Error; err != nil {
 		return err
 	}
-	target, err := unreferencedImageObjects(s.db, image, bucket, []int{image.Id})
+	references, err := findObjectReferences(s.db, bucket, []models.Image{image})
+	if err != nil {
+		return err
+	}
+	if blocker, blocked := references.blocker(keys); blocked {
+		logUnclearReference(image.Id, blocker)
+		return fmt.Errorf("%w: another record may use the same object", ErrStorageDelete)
+	}
+	target, err := deletionTarget(image, bucket, func(key string) bool { return references.used[key] })
 	if err != nil {
 		return err
 	}

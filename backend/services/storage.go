@@ -426,11 +426,9 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 		return true, nil
 	}
 
-	batchIDs := make([]int, 0, len(images))
 	batchKeys := make([]string, 0, len(images)*3)
 	lastUse := make(map[string]int, len(images)*3)
 	for i, img := range images {
-		batchIDs = append(batchIDs, img.Id)
 		keys, err := imageObjectKeys(img, *bucket)
 		if err != nil {
 			return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
@@ -451,13 +449,12 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 	unlock := lockObjects(batchKeys)
 	defer unlock()
 
-	var allBuckets []models.Buckets
-	if err := s.db.Find(&allBuckets).Error; err != nil {
-		return false, err
-	}
-	externallyReferenced, err := findReferencedPhysicalKeys(s.db, *bucket, images, batchIDs, allBuckets)
+	references, err := findObjectReferences(s.db, *bucket, images)
 	if err != nil {
 		return false, err
+	}
+	if blocker, blocked := references.blocker(batchKeys); blocked {
+		return false, fmt.Errorf("%w: record %d may use the same object", ErrStorageDelete, blocker)
 	}
 
 	stores := bucketStores{}
@@ -471,7 +468,7 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 		// An object shared within the batch goes with its last record, so that a
 		// purge that stops halfway leaves no record without its object.
 		target, err := deletionTarget(img, *bucket, func(key string) bool {
-			return externallyReferenced[key] || lastUse[key] > i
+			return references.used[key] || lastUse[key] > i
 		})
 		if err != nil {
 			stopErr = err
