@@ -263,7 +263,7 @@ func TestLocalDeleteOfAMissingFileNeedsAMountedRoot(t *testing.T) {
 		{name: "empty directory", key: "/uploads/2026/12/a.png", dir: "uploads/2026/12", missing: true},
 		{name: "missing directory", key: "/uploads/2026/12/a.png", file: "uploads/2025/b.png", missing: true},
 		{name: "missing root of a custom directory", key: "/custom/a.png", file: "uploads/b.png"},
-		{name: "missing thumbnail directory", key: "/thumbnails/2026/12/a.webp", missing: true},
+		{name: "missing thumbnail directory", key: "/thumbnails/2026/12/a.webp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -279,9 +279,12 @@ func TestLocalDeleteOfAMissingFileNeedsAMountedRoot(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := NewLocalStore().Delete(context.Background(), tc.key)
-			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.missing {
-				t.Fatalf("Delete = %v, want missing = %v", err, tc.missing)
+			want := storageobject.ErrAbsenceUnproven
+			if tc.missing {
+				want = storageobject.ErrNotFound
+			}
+			if err := NewLocalStore().Delete(context.Background(), tc.key); !errors.Is(err, want) {
+				t.Fatalf("Delete = %v, want %v", err, want)
 			}
 		})
 	}
@@ -438,8 +441,9 @@ func TestS3DeleteOfAMissingObjectNeedsItsErrorCode(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = store.Delete(context.Background(), contractKey)
-			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.missing {
-				t.Fatalf("Delete = %v, want missing = %v", err, tc.missing)
+			unproven := tc.status == http.StatusNotFound && !tc.missing
+			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.missing || errors.Is(err, storageobject.ErrAbsenceUnproven) != unproven {
+				t.Fatalf("Delete = %v, want missing = %v, unproven = %v", err, tc.missing, unproven)
 			}
 		})
 	}

@@ -14,9 +14,6 @@ import (
 	"oneimg/backend/utils/storageobject"
 )
 
-// localThumbnailRoot is where storageobject.SafeLocalPath puts thumbnails.
-var localThumbnailRoot = filepath.Join("data", "thumbnails") + string(filepath.Separator)
-
 type localStore struct{}
 
 // NewLocalStore returns a Store backed by the local filesystem.
@@ -95,23 +92,19 @@ func (localStore) Exists(_ context.Context, key string) (bool, error) {
 }
 
 // verifyLocalRoot tells a missing file from a volume that is not mounted, which
-// leaves the top directory of fullPath missing or empty. Thumbnails need no such
-// proof: a restored backup can lack them, and they are derived from the main file.
+// leaves the top directory of fullPath missing or empty.
 func verifyLocalRoot(fullPath string) error {
-	if strings.HasPrefix(fullPath, localThumbnailRoot) {
-		return nil
-	}
 	root, _, nested := strings.Cut(fullPath, string(filepath.Separator))
 	if !nested {
 		root = "."
 	}
 	dir, err := os.Open(root)
 	if err != nil {
-		return fmt.Errorf("storage directory is unavailable: %w", err)
+		return fmt.Errorf("%w: %w", storageobject.ErrAbsenceUnproven, err)
 	}
 	defer dir.Close()
 	if _, err := dir.Readdirnames(1); err != nil {
-		return fmt.Errorf("storage directory is empty or unreadable: %w", err)
+		return fmt.Errorf("%w: %w", storageobject.ErrAbsenceUnproven, err)
 	}
 	return nil
 }

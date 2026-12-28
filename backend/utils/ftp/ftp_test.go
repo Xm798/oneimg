@@ -464,8 +464,8 @@ func TestListingMatchesNamesOnlyInLinesThatCouldNotBeParsed(t *testing.T) {
 		{name: "name in the header", listing: "total 12\r\n" + month + "11\r\n", key: "2026/12/a.png", wantErr: storageobject.ErrNotFound},
 		{name: "name in the date of a link", listing: strings.Replace(month, "d", "l", 1) + "12 -> /mnt/12\r\n", key: "2026/11/a.png", wantErr: storageobject.ErrNotFound},
 		{name: "name at the end of a longer one", listing: month + "in my a.png\r\n" + month + "my a.png\r\n", key: "a.png", wantErr: storageobject.ErrNotFound},
-		{name: "name in the date of a line that was not parsed", listing: month + "12\r\n?????????? ? ? ? ? Dec 11 10:00 12\r\n", key: "2026/11/a.png", wantErr: errListingInconclusive},
-		{name: "line that was not parsed and ends like an entry", listing: "?????????? ? ? ? ? ? my a.png\r\n" + month + "a.png\r\n", key: "my a.png", wantErr: errListingInconclusive},
+		{name: "name in the date of a line that was not parsed", listing: month + "12\r\n?????????? ? ? ? ? Dec 11 10:00 12\r\n", key: "2026/11/a.png", wantErr: errListingUnparsed},
+		{name: "line that was not parsed and ends like an entry", listing: "?????????? ? ? ? ? ? my a.png\r\n" + month + "a.png\r\n", key: "my a.png", wantErr: errListingUnparsed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, port, cleanup := startMockDeleteFTPServer(t,

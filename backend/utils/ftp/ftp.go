@@ -323,7 +323,10 @@ func (f *FTPUtil) exists(client *ftp.ServerConn, remotePath string) (bool, error
 	return exists, nil
 }
 
-var errListingInconclusive = errors.New("the directory listing is empty, unreadable or incomplete")
+var (
+	errListingInconclusive = fmt.Errorf("%w: the directory listing is empty, unreadable or incomplete", storageobject.ErrAbsenceUnproven)
+	errListingUnparsed     = errors.New("the directory listing shows the name in a line that cannot be parsed")
+)
 
 // listed reports whether remotePath exists according to the listings of the
 // directories above it. Servers can answer LIST of an unreadable or missing
@@ -380,6 +383,10 @@ func (f *FTPUtil) listedBesideProbe(client *ftp.ServerConn, remotePath string) (
 		log.Printf("FTP 探测文件清理失败，可手动删除 key=%q", probe)
 	}
 	if err := cmp.Or(storeErr, listErr); err != nil {
+		var reply *textproto.Error
+		if !errors.As(err, &reply) {
+			return false, err
+		}
 		return false, fmt.Errorf("%w: %w", errListingInconclusive, err)
 	}
 	if exists, err := listing.contains(path.Base(remotePath)); exists || err != nil {
@@ -464,7 +471,7 @@ func (l dirListing) contains(name string) (bool, error) {
 		return true, nil
 	}
 	if slices.ContainsFunc(l.unparsed, func(line string) bool { return strings.Contains(line, name) }) {
-		return false, errListingInconclusive
+		return false, errListingUnparsed
 	}
 	return false, nil
 }

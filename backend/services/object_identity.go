@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
+	"oneimg/backend/utils/storageobject"
 )
 
 // Endpoint changes must not race a cross-bucket reference snapshot during deletion.
@@ -319,7 +321,13 @@ func (s bucketStores) deleteImage(ctx context.Context, image models.Image, bucke
 	// The main object goes last, so that a deletion that fails before it leaves an
 	// image that can still be opened.
 	for _, key := range slices.Backward(objects) {
-		if err := storage.DeleteIdempotent(ctx, store, *key); err != nil {
+		err := storage.DeleteIdempotent(ctx, store, *key)
+		// Thumbnails and posters are derived from the main object, and a restored
+		// backup can lack all of them, so only the main object needs proof.
+		if key != &image.Url && errors.Is(err, storageobject.ErrAbsenceUnproven) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
 	}

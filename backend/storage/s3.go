@@ -96,6 +96,10 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 	if s3.IsNoSuchKey(err) {
 		return storageobject.ErrNotFound
 	}
+	var response *smithyhttp.ResponseError
+	if errors.As(err, &response) && response.HTTPStatusCode() == http.StatusNotFound {
+		return fmt.Errorf("%w: %w", storageobject.ErrAbsenceUnproven, err)
+	}
 	return err
 }
 

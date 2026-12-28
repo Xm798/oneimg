@@ -15,6 +15,7 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
+	"oneimg/backend/utils/storageobject"
 
 	"gorm.io/gorm"
 )
@@ -576,24 +577,68 @@ func TestBucketPurgeContextDeadlineExceededPreservesPartialProgress(t *testing.T
 	}
 }
 
-func TestLocalDeleteWithoutTheThumbnailDirectory(t *testing.T) {
-	t.Chdir(t.TempDir())
-	db := newServiceTestDB(t)
-	if err := db.Create(&models.Buckets{Id: 1, Name: "local", Type: "default"}).Error; err != nil {
-		t.Fatal(err)
+// Each server says that the thumbnail is missing, but not that its location is available.
+func TestDeleteNeedsProofOfAbsenceForTheMainObjectOnly(t *testing.T) {
+	const main, thumbnail = "/uploads/2026/a.png", "/thumbnails/2026/a.webp"
+	httpBackend := func(t *testing.T) (*remoteObjects, string) {
+		objects := &remoteObjects{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			found, _ := objects.remove(strings.TrimPrefix(r.URL.Path, "/media/"))
+			if r.Method == http.MethodDelete && found {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(server.Close)
+		return objects, server.URL
 	}
-	image := models.Image{Url: "/uploads/2026/a.png", Thumbnail: "/thumbnails/2026/a.webp", Storage: "default", BucketId: 1}
-	if err := db.Create(&image).Error; err != nil {
-		t.Fatal(err)
-	}
-	writeAccountingFile(t, "uploads/2026/a.png", []byte("main"))
-	if err := NewImageService(db).Delete(context.Background(), image.Id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat("uploads/2026/a.png"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("main file: %v, want it deleted", err)
-	}
-	if err := db.First(&image, image.Id).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("record: %v, want it deleted", err)
+	for name, open := range map[string]func(*testing.T) deleteBackend{
+		"local": localDeleteBackend,
+		"ftp":   ftpDeleteBackend,
+		"webdav": func(t *testing.T) deleteBackend {
+			objects, url := httpBackend(t)
+			return objects.backend("webdav", map[string]any{"webdav_url": url + "/media", "webdav_user": "test", "webdav_pass": "test-only"})
+		},
+		"s3": func(t *testing.T) deleteBackend {
+			objects, url := httpBackend(t)
+			return objects.backend("s3", map[string]any{"s3_endpoint": url, "s3_bucket": "media", "s3_access_key": "test", "s3_secret_key": "test-only"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			backend := open(t)
+			db := newServiceTestDB(t)
+			if err := db.Create(&models.Buckets{Id: 2, Name: name, Type: backend.bucketType, Config: backend.config}).Error; err != nil {
+				t.Fatal(err)
+			}
+			image := models.Image{Url: main, Thumbnail: thumbnail, Storage: backend.bucketType, BucketId: 2}
+			if err := db.Create(&image).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := NewImageService(db).Delete(context.Background(), image.Id); !errors.Is(err, storageobject.ErrAbsenceUnproven) {
+				t.Fatalf("delete without the main object = %v, want ErrAbsenceUnproven", err)
+			}
+			requireImages(t, db, 2, image.Id)
+			backend.put(main)
+			if name == "local" || name == "ftp" {
+				backend.fail(thumbnail)
+				if err := NewImageService(db).Delete(context.Background(), image.Id); !errors.Is(err, ErrStorageDelete) || !backend.exists(main) {
+					t.Fatalf("delete with a thumbnail that storage refuses to delete = %v, want ErrStorageDelete and the main object kept", err)
+				}
+				backend.heal(thumbnail)
+				if name == "local" {
+					if err := os.RemoveAll("data"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := NewImageService(db).Delete(context.Background(), image.Id); err != nil {
+				t.Fatal(err)
+			}
+			if backend.exists(main) {
+				t.Fatal("main object left behind")
+			}
+			requireImages(t, db, 2)
+		})
 	}
 }

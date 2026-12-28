@@ -57,6 +57,8 @@ type MediaResult struct {
 type Store interface {
 	Type() string
 	Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error
+	// Delete returns storageobject.ErrNotFound for an object that is certainly gone and
+	// storageobject.ErrAbsenceUnproven for one that may be gone.
 	Delete(ctx context.Context, key string) error
 	// Exists returns false only on evidence that would let Delete report the object
 	// as gone, and an error when the storage does not tell.

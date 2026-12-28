@@ -338,6 +338,10 @@ func (c *WebDAVClient) verifyRoot(ctx context.Context) error {
 	if err == nil && !exists {
 		err = StatusError(http.StatusNotFound)
 	}
+	var status StatusError
+	if errors.As(err, &status) {
+		return fmt.Errorf("%w: %w", storageobject.ErrAbsenceUnproven, err)
+	}
 	if err != nil {
 		return fmt.Errorf("cannot establish WebDAV object absence: %w", err)
 	}

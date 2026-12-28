@@ -76,7 +76,7 @@ func transportCause(err error) string {
 		return errno.Error()
 	}
 	for _, known := range []error{
-		context.Canceled, net.ErrClosed, http.ErrSchemeMismatch, io.ErrUnexpectedEOF, io.EOF,
+		context.Canceled, storageobject.ErrAbsenceUnproven, net.ErrClosed, http.ErrSchemeMismatch, io.ErrUnexpectedEOF, io.EOF,
 		storageobject.ErrConflict, storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain,
 		storageobject.ErrNotFound, storageobject.ErrInvalidPath,
 	} {
