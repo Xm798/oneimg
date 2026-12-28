@@ -111,6 +111,23 @@ func TestOpenAPIContract(t *testing.T) {
 			}
 		}
 	}
+
+	schemas := object(t, components["schemas"], "components.schemas")
+	storageReq := object(t, schemas["StorageRequest"], "StorageRequest")
+	storageReqProps := object(t, storageReq["properties"], "StorageRequest.properties")
+	if _, hasID := storageReqProps["id"]; hasID {
+		t.Fatalf("StorageRequest must not declare id property")
+	}
+	testReq := object(t, schemas["StorageConnectionTestRequest"], "StorageConnectionTestRequest")
+	testReqProps := object(t, testReq["properties"], "StorageConnectionTestRequest.properties")
+	if _, hasID := testReqProps["id"]; !hasID {
+		t.Fatalf("StorageConnectionTestRequest must declare optional id property")
+	}
+	testOp := object(t, object(t, paths["/storage-connection-tests"], "/storage-connection-tests")["post"], "post /storage-connection-tests")
+	testBody := object(t, testOp["requestBody"], "post /storage-connection-tests requestBody")
+	if testBody["$ref"] != "#/components/requestBodies/StorageConnectionTest" {
+		t.Fatalf("post /storage-connection-tests requestBody = %#v", testBody)
+	}
 }
 
 func object(t *testing.T, value any, name string) map[string]any {

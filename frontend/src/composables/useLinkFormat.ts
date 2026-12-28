@@ -2,7 +2,7 @@ import { ref, watch } from 'vue'
 
 export type LinkFormat = 'url' | 'markdown' | 'html' | 'bbcode' | 'gif'
 
-/** 统一的链接格式；「动图式 HTML」只对视频有意义，图片按普通 HTML 生成 */
+/** 统一的链接格式；「动图式 HTML」对视频和带首帧图的动图生效，普通静图按标准 HTML 生成 */
 export const LINK_FORMATS: { value: LinkFormat; label: string }[] = [
   { value: 'url', label: 'URL' },
   { value: 'markdown', label: 'Markdown' },

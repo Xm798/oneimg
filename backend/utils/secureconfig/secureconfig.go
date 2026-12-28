@@ -19,6 +19,8 @@ import (
 
 const encryptedPrefix = "enc:v1:"
 
+var ErrConfigSecretRequired = errors.New("CONFIG_SECRET 不能为空")
+
 var bucketSensitiveKeys = map[string]struct{}{
 	"s3_access_key": {},
 	"s3_secret_key": {},
@@ -65,22 +67,27 @@ func DecryptBytes(cipherText string) ([]byte, error) {
 	return []byte(plainText), nil
 }
 
-func GetString(configMap map[string]any, key string) string {
+func GetStringValue(configMap map[string]any, key string) (string, error) {
 	if configMap == nil {
-		return ""
+		return "", nil
 	}
 	value := toString(configMap[key])
 	if value == "" {
-		return ""
+		return "", nil
 	}
 
 	if IsBucketSensitiveKey(key) && IsEncryptedValue(value) {
-		decrypted, err := decryptString(value)
-		if err == nil {
-			return decrypted
-		}
+		return decryptString(value)
 	}
 
+	return value, nil
+}
+
+func GetString(configMap map[string]any, key string) string {
+	value, err := GetStringValue(configMap, key)
+	if err != nil {
+		return ""
+	}
 	return value
 }
 
@@ -116,7 +123,14 @@ func encryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{
 			continue
 		}
 		stringValue := strings.TrimSpace(toString(value))
-		if stringValue == "" || IsEncryptedValue(stringValue) {
+		if stringValue == "" {
+			result[key] = stringValue
+			continue
+		}
+		if IsEncryptedValue(stringValue) {
+			if _, err := decryptString(stringValue); err != nil {
+				return nil, err
+			}
 			result[key] = stringValue
 			continue
 		}
@@ -169,7 +183,10 @@ func maskMapValues(configMap map[string]any, sensitiveKeys map[string]struct{}) 
 }
 
 func encryptString(plainText string) (string, error) {
-	secret := getSecretKey()
+	secret, err := getSecretKey()
+	if err != nil {
+		return "", err
+	}
 	block, err := aes.NewCipher(secret)
 	if err != nil {
 		return "", err
@@ -190,8 +207,15 @@ func encryptString(plainText string) (string, error) {
 }
 
 func decryptString(cipherText string) (string, error) {
-	secret := getSecretKey()
-	encoded := strings.TrimPrefix(cipherText, encryptedPrefix)
+	secret, err := getSecretKey()
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(cipherText)
+	if !strings.HasPrefix(trimmed, encryptedPrefix) {
+		return "", errors.New("密文格式无效")
+	}
+	encoded := strings.TrimPrefix(trimmed, encryptedPrefix)
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", err
@@ -220,13 +244,16 @@ func decryptString(cipherText string) (string, error) {
 	return string(plain), nil
 }
 
-func getSecretKey() []byte {
+func getSecretKey() ([]byte, error) {
+	if config.App == nil {
+		return nil, ErrConfigSecretRequired
+	}
 	secret := strings.TrimSpace(config.App.ConfigSecret)
 	if secret == "" {
-		secret = strings.TrimSpace(config.App.SessionSecret)
+		return nil, ErrConfigSecretRequired
 	}
 	sum := sha256.Sum256([]byte(secret))
-	return sum[:]
+	return sum[:], nil
 }
 
 func toString(value any) string {

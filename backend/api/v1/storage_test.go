@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -54,6 +55,8 @@ func TestHandleStorageErrorMapsDefaultStorageDeletion(t *testing.T) {
 	}{
 		{services.ErrDefaultStorage, http.StatusForbidden, "default_storage_protected"},
 		{fmt.Errorf("wrapped: %w", services.ErrStorageInUseAsDefault), http.StatusConflict, "storage_is_upload_default"},
+		{fmt.Errorf("%w: %w", services.ErrStorageDelete, context.DeadlineExceeded), http.StatusGatewayTimeout, "storage_delete_timeout"},
+		{fmt.Errorf("%w: upstream 500", services.ErrStorageDelete), http.StatusBadGateway, "storage_delete_failed"},
 	} {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)

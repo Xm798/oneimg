@@ -15,12 +15,15 @@ type ImageUploadResult struct {
 	ID               int             `json:"id,omitempty"`
 	URL              string          `json:"url,omitempty"`
 	ThumbnailURL     string          `json:"thumbnail_url,omitempty"`
+	PosterURL        string          `json:"poster_url,omitempty"`
+	IsAnimated       bool            `json:"is_animated,omitempty"`
 	Storage          string          `json:"storage,omitempty"`
 	FileName         string          `json:"filename,omitempty"`
 	OriginalFileName string          `json:"original_filename,omitempty"`
 	OriginalFileSize int64           `json:"original_file_size"`
 	FileSize         int64           `json:"file_size,omitempty"`
 	ThumbnailSize    int64           `json:"thumbnail_size,omitempty"`
+	PosterSize       int64           `json:"poster_size,omitempty"`
 	MimeType         string          `json:"mime_type,omitempty"`
 	Width            int             `json:"width,omitempty"`
 	Height           int             `json:"height,omitempty"`

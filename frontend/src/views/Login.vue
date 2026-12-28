@@ -22,6 +22,7 @@ const finish = (user: User) => {
   localStorage.setItem('userInfo', JSON.stringify({
     id: user.id,
     username: user.username,
+    avatar_url: user.avatar_url ?? null,
     role: user.role,
     permission: user.permission || { codes: [], bucket_ids: [] },
   }))

@@ -30,9 +30,10 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { default: false })
 
 const url = computed(() => props.image ? safeMediaURL(props.image.url) : '')
+const posterUrl = computed(() => props.image ? safeMediaURL(props.image.poster) : '')
 const video = computed(() => !!props.image && isVideo(props.image))
 const name = computed(() => props.image ? props.image.original_file_name || props.image.file_name || '文件' : '')
-const formats = computed(() => LINK_FORMATS.filter(format => format.value !== 'gif' || video.value))
+const formats = computed(() => LINK_FORMATS.filter(format => format.value !== 'gif' || video.value || !!posterUrl.value))
 const storage = computed(() => props.storages.find(item => item.id === props.image?.bucket_id))
 const roleLabel = computed(() => {
   const role = Number(props.image?.uploader_role)
@@ -121,6 +122,10 @@ const removeTag = (id: number) => updateTags(tagIds.value.filter(item => item !=
             <span class="text-xs font-[550] text-oi-muted">{{ format.value === 'gif' ? '动图式' : format.label }}</span>
             <LinkBox :value="mediaLink(image, format.value, url)" :label="`${format.label} 链接`" />
           </div>
+          <div v-if="posterUrl" class="grid grid-cols-[76px_minmax(0,1fr)] items-center gap-2">
+            <span class="text-xs font-[550] text-oi-muted">首帧图</span>
+            <LinkBox :value="posterUrl" label="首帧图 链接" />
+          </div>
         </div>
       </section>
 
@@ -174,7 +179,7 @@ const removeTag = (id: number) => updateTags(tagIds.value.filter(item => item !=
           <dd>
             {{ formatBytes(image.file_size) }}<span v-if="image.original_file_size > image.file_size" class="text-oi-muted"> · 原 {{ formatBytes(image.original_file_size) }}</span>
           </dd>
-          <dt>类型</dt><dd>{{ image.mime_type || '—' }}</dd>
+          <dt>类型</dt><dd>{{ image.mime_type || '—' }}<span v-if="image.is_animated" class="ml-1.5 rounded-full bg-oi-panel px-1.5 text-[11px] text-oi-muted">动图</span></dd>
           <dt>存储</dt>
           <dd>
             {{ storage?.name || image.storage || '未知' }}

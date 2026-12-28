@@ -24,6 +24,7 @@ export interface SettingsDraft {
   /** MIME 或扩展名，保留后端里已有的其他写法 */
   skip_compress_formats: string[]
   thumbnail: boolean
+  animated_poster: boolean
   registration_enabled: boolean
   referer_white_enable: boolean
   referer_white_list: string
@@ -50,6 +51,7 @@ export const FIELD_GROUP: Record<SettingsKey, SettingsGroup> = {
   main_image_quality: 'image',
   skip_compress_formats: 'image',
   thumbnail: 'image',
+  animated_poster: 'image',
   registration_enabled: 'security',
   referer_white_enable: 'security',
   referer_white_list: 'security',
@@ -74,6 +76,7 @@ export const FIELD_LABEL: Record<string, string> = {
   main_image_quality: '压缩质量',
   skip_compress_formats: '跳过压缩的格式',
   thumbnail: '生成缩略图',
+  animated_poster: '动图生成首帧图',
   registration_enabled: '开放用户注册',
   referer_white_enable: '来源白名单',
   referer_white_list: '允许的来源域名',

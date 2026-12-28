@@ -15,9 +15,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
+	"oneimg/internal/testdb"
 )
 
 func TestS3AndR2ConditionalCreation(t *testing.T) {
@@ -124,6 +126,10 @@ func TestUploadKeysFollowStorageType(t *testing.T) {
 
 func TestLocalUploadOutsideUploadsPathStaysInUploadsDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
+	db := testdb.New(t)
+	origDB := database.GetDB()
+	database.SetDB(db)
+	t.Cleanup(func() { database.SetDB(origDB) })
 	images.InitImageService()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
@@ -148,34 +154,139 @@ func TestLocalUploadOutsideUploadsPathStaysInUploadsDirectory(t *testing.T) {
 	}
 }
 
-func TestPreparedImageHoldsSlotUntilStorageFinishes(t *testing.T) {
+func TestPreparedImageSpoolsToDiskAndReleasesSlotBeforeStorage(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
 	images.InitImageService()
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatal(err)
 	}
-	setting := &models.Settings{AllowedTypes: "image/png", MaxFileSize: 1024}
+	setting := &models.Settings{AllowedTypes: "image/png", MaxFileSize: 1024, Thumbnail: false}
 	prepared, err := prepareUpload(context.Background(), uploadHeader(t, "photo.png", "image/png", data.Bytes()), setting, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(prepared.OriginalBytes) != 0 || len(prepared.CompressedBytes) != 0 {
+		prepared.Close()
+		t.Fatalf("full image buffers outlived processing slot: original=%d compressed=%d", len(prepared.OriginalBytes), len(prepared.CompressedBytes))
+	}
+	if len(prepared.ThumbnailBytes) != 0 {
+		prepared.Close()
+		t.Fatalf("thumbnail generated when disabled: %d bytes", len(prepared.ThumbnailBytes))
+	}
+	if prepared.OriginalSize != int64(data.Len()) || prepared.FileSize != int64(data.Len()) {
+		prepared.Close()
+		t.Fatalf("sizes = (%d, %d), want (%d, %d)", prepared.OriginalSize, prepared.FileSize, data.Len(), data.Len())
+	}
+	spools, err := filepath.Glob(filepath.Join(temp, "oneimg-upload-*"))
+	if err != nil || len(spools) != 1 {
+		prepared.Close()
+		t.Fatalf("expected 1 spool file before Close, got %v (err=%v)", spools, err)
+	}
+	// Slot must already be released so slow remote storage I/O does not block other uploads/avatars.
 	_, release, err := images.AcquireProcessing(context.Background())
-	if release != nil {
-		release()
-	}
-	if !errors.Is(err, images.ErrProcessingBusy) {
-		t.Fatal("buffers outlived the processing slot", err)
-	}
-	prepared.Close()
-	_, release, err = images.AcquireProcessing(context.Background())
 	if err != nil {
-		t.Fatal("slot was not released", err)
+		prepared.Close()
+		t.Fatalf("slot was not released before storage I/O: %v", err)
 	}
 	release()
+
+	body, err := io.ReadAll(prepared.Body)
+	if err != nil || !bytes.Equal(body, data.Bytes()) {
+		prepared.Close()
+		t.Fatalf("spooled body mismatch: err=%v len=%d", err, len(body))
+	}
+	prepared.Close()
+	prepared.Close() // idempotent
+	spools, _ = filepath.Glob(filepath.Join(temp, "oneimg-upload-*"))
+	if len(spools) != 0 {
+		t.Fatalf("spool files were not cleaned on Close: %v", spools)
+	}
+}
+
+func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		writeErr error
+	}{
+		{name: "success", writeErr: nil},
+		{name: "error", writeErr: storageobject.ErrOutcomeUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			temp := t.TempDir()
+			t.Setenv("TMPDIR", temp)
+			images.InitImageService()
+			var data bytes.Buffer
+			if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+				t.Fatal(err)
+			}
+			header := uploadHeader(t, "slow.png", "image/png", data.Bytes())
+			setting := &models.Settings{AllowedTypes: "image/png", MaxFileSize: 4096}
+			prepared, err := prepareUpload(context.Background(), header, setting, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entered := make(chan struct{})
+			unblock := make(chan struct{})
+			writer := objectWriter{
+				create: func(_ context.Context, _ string, body io.ReadSeeker, _ string) error {
+					close(entered)
+					<-unblock
+					if tc.writeErr != nil {
+						return tc.writeErr
+					}
+					got, err := io.ReadAll(body)
+					if err != nil || !bytes.Equal(got, data.Bytes()) {
+						return errors.New("spooled body mismatch during storage write")
+					}
+					return nil
+				},
+				remove: func(context.Context, string) error { return nil },
+			}
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			errCh := make(chan error, 1)
+			go func() {
+				var err error
+				defer func() {
+					prepared.Close()
+					errCh <- err
+				}()
+				_, err = createProcessedUpload(c, setting, &models.Buckets{Id: 2, Type: "s3"}, header, prepared, writer)
+			}()
+
+			<-entered
+			// While remote upload is blocked in writer.create, another upload/avatar must acquire the slot immediately.
+			_, release, err := images.AcquireProcessing(context.Background())
+			if err != nil {
+				close(unblock)
+				<-errCh
+				t.Fatalf("processing slot blocked during remote storage write: %v", err)
+			}
+			release()
+			close(unblock)
+
+			gotErr := <-errCh
+			if !errors.Is(gotErr, tc.writeErr) {
+				t.Fatalf("createProcessedUpload() err = %v, want %v", gotErr, tc.writeErr)
+			}
+			spools, _ := filepath.Glob(filepath.Join(temp, "oneimg-upload-*"))
+			if len(spools) != 0 {
+				t.Fatalf("spool file leaked after %s path: %v", tc.name, spools)
+			}
+		})
+	}
 }
 
 func TestExclusiveLocalCreationAndSameNameAcrossUsers(t *testing.T) {
 	t.Chdir(t.TempDir())
+	db := testdb.New(t)
+	origDB := database.GetDB()
+	database.SetDB(db)
+	t.Cleanup(func() { database.SetDB(origDB) })
 	if err := os.WriteFile("existing", []byte("other owner's data"), 0600); err != nil {
 		t.Fatal(err)
 	}

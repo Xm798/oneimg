@@ -120,6 +120,9 @@ func sourceFixture(t *testing.T) (string, *config.Config, string, string) {
 	if err := db.DB.Exec("UPDATE images SET original_filename=NULL,content_hash=NULL WHERE id=9").Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return path, cfg, active.Plain, revoked.Plain
 }
 
@@ -166,6 +169,73 @@ func TestSourcePreflightReadOnlyAndInvalidData(t *testing.T) {
 			}
 		}
 		_ = rows.Close()
+	}
+}
+
+func TestOpenSourceReadOnlyDirWALBackup(t *testing.T) {
+	path, cfg, _, _ := sourceFixture(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SQLite header bytes 18 and 19 are file format write/read versions (2 = WAL).
+	if len(data) < 20 || data[18] != 2 || data[19] != 2 {
+		t.Fatalf("expected WAL-mode SQLite backup header bytes [18:20] = [2 2], got %v", data[18:20])
+	}
+
+	roDir := filepath.Join(t.TempDir(), "ro-backup")
+	if err := os.MkdirAll(roDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roFile := filepath.Join(roDir, "backup.db")
+	if err := os.WriteFile(roFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(roDir, 0o755)
+		_ = os.Chmod(roFile, 0o644)
+	})
+	if err := os.Chmod(roFile, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+
+	source, err := openSource(roFile)
+	if err != nil {
+		t.Fatalf("openSource failed on read-only WAL directory: %v", err)
+	}
+	defer source.Close()
+
+	tx := sourceTransaction(source)
+	defer tx.Rollback()
+	specs, err := tables(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkSource(tx, specs, Options{Output: &bytes.Buffer{}}, cfg); err != nil {
+		t.Fatalf("checkSource failed on read-only WAL backup: %v", err)
+	}
+	for _, spec := range specs {
+		rows, err := selectRows(tx, spec, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			if _, _, err := scanRow(rows, spec, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = rows.Close()
+	}
+
+	entries, err := os.ReadDir(roDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "backup.db" {
+		t.Fatalf("unexpected sidecar files in read-only dir: %v", entries)
 	}
 }
 

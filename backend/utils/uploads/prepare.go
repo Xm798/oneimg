@@ -1,16 +1,17 @@
 package uploads
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
@@ -25,7 +26,11 @@ type preparedUpload struct {
 	close        func() error
 }
 
-func (p *preparedUpload) Close() { _ = p.close() }
+func (p *preparedUpload) Close() {
+	if p.close != nil {
+		_ = p.close()
+	}
+}
 
 type contextFile struct {
 	io.ReadSeeker
@@ -44,9 +49,9 @@ func prepareUpload(ctx context.Context, header *multipart.FileHeader, setting *m
 	if err != nil {
 		return nil, err
 	}
-	success := false
+	keepInputFile := false
 	defer func() {
-		if !success {
+		if !keepInputFile {
 			_ = file.Close()
 		}
 	}()
@@ -89,26 +94,71 @@ func prepareUpload(ctx context.Context, header *multipart.FileHeader, setting *m
 			return nil, err
 		}
 		processed := &images.ProcessedImage{MimeType: expected, OutputExt: ext, Format: strings.TrimPrefix(ext, "."), UniqueFileName: images.ImageSvc.BuildOutputFileName(header.Filename, ext, *setting, role), ContentHash: hex.EncodeToString(hash.Sum(nil))}
-		success = true
+		keepInputFile = true
 		return &preparedUpload{ProcessedImage: processed, Body: body, FileSize: size, OriginalSize: size, close: file.Close}, nil
 	}
 	if err := images.ValidateImageFile(header, setting); err != nil {
 		return nil, err
 	}
-	ctx, release, err := images.AcquireProcessing(ctx)
+	slotCtx, release, err := images.AcquireProcessing(ctx)
 	if err != nil {
 		return nil, err
 	}
-	processed, err := images.ImageSvc.ProcessImageContext(ctx, body, header, *setting, role)
+	processed, err := images.ImageSvc.ProcessImageContext(slotCtx, contextFile{ReadSeeker: file, ctx: slotCtx}, header, *setting, role)
 	if err != nil {
 		release()
 		return nil, err
 	}
-	success = true
-	return &preparedUpload{ProcessedImage: processed, Body: contextFile{ReadSeeker: bytes.NewReader(processed.CompressedBytes), ctx: ctx}, FileSize: int64(len(processed.CompressedBytes)), OriginalSize: int64(len(processed.OriginalBytes)), close: func() error {
-		defer release()
-		return file.Close()
-	}}, nil
+	fileSize := int64(len(processed.CompressedBytes))
+	originalSize := processed.OriginalSize
+	spool, err := spoolBytes(processed.CompressedBytes)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	processed.OriginalBytes = nil
+	processed.CompressedBytes = nil
+	release()
+
+	spoolPath := spool.Name()
+	var closeOnce sync.Once
+	return &preparedUpload{
+		ProcessedImage: processed,
+		Body:           contextFile{ReadSeeker: spool, ctx: ctx},
+		FileSize:       fileSize,
+		OriginalSize:   originalSize,
+		close: func() error {
+			var closeErr error
+			closeOnce.Do(func() {
+				err1 := spool.Close()
+				err2 := os.Remove(spoolPath)
+				if err1 != nil {
+					closeErr = err1
+				} else if err2 != nil && !errors.Is(err2, os.ErrNotExist) {
+					closeErr = err2
+				}
+			})
+			return closeErr
+		},
+	}, nil
+}
+
+func spoolBytes(data []byte) (*os.File, error) {
+	tmp, err := os.CreateTemp("", "oneimg-upload-*")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return nil, err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return nil, err
+	}
+	return tmp, nil
 }
 
 func saveStream(path string, body io.Reader) (err error) {

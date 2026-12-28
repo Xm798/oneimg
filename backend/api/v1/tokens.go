@@ -40,9 +40,9 @@ func utcTimePointer(value *time.Time) *time.Time {
 
 func (s *Server) listTokens(c *gin.Context) {
 	user, _ := currentUser(c)
-	tokens, err := s.services.Tokens.List(user.ID)
+	tokens, err := s.svc(c).Tokens.List(user.ID)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "token_list_failed", "无法读取个人 Token")
+		writeInternalProblem(c, "token_list_failed", "无法读取个人 Token", err)
 		return
 	}
 	items := make([]tokenDTO, 0, len(tokens))
@@ -64,7 +64,7 @@ func (s *Server) createToken(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	created, err := s.services.Tokens.Create(user.ID, services.CreateTokenInput{
+	created, err := s.svc(c).Tokens.Create(user.ID, services.CreateTokenInput{
 		AuthVersion: user.AuthVersion,
 		Name:        input.Name, Scopes: input.Scopes, ExpirationDays: input.ExpirationDays,
 	})
@@ -82,7 +82,7 @@ func (s *Server) revokeToken(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	if err := s.services.Tokens.Revoke(user.ID, uint(id)); err != nil {
+	if err := s.svc(c).Tokens.Revoke(user.ID, uint(id)); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			writeProblem(c, http.StatusNotFound, "token_not_found", "Token 不存在或已撤销")
 			return

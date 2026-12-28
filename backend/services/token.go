@@ -1,6 +1,8 @@
 package services
 
 import (
+	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -55,6 +57,15 @@ func NewTokenService(db *gorm.DB, configSecret string) *TokenService {
 	return &TokenService{db: db, secret: []byte(configSecret), now: time.Now}
 }
 
+func (s *TokenService) WithContext(ctx context.Context) *TokenService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
+}
+
 func (s *TokenService) List(userID int) ([]models.PersonalAccessToken, error) {
 	var tokens []models.PersonalAccessToken
 	err := s.db.Where("user_id = ?", userID).Order("id DESC").Find(&tokens).Error
@@ -62,6 +73,9 @@ func (s *TokenService) List(userID int) ([]models.PersonalAccessToken, error) {
 }
 
 func (s *TokenService) Create(userID int, input CreateTokenInput) (CreatedToken, error) {
+	if len(bytes.TrimSpace(s.secret)) == 0 {
+		return CreatedToken{}, ErrTokenSecretRequired
+	}
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len([]rune(input.Name)) > 50 {
 		return CreatedToken{}, ErrInvalidTokenName
@@ -138,15 +152,19 @@ func (s *TokenService) Revoke(userID int, tokenID uint) error {
 }
 
 func (s *TokenService) Authenticate(plain string) (*models.PersonalAccessToken, *models.User, error) {
+	if len(bytes.TrimSpace(s.secret)) == 0 {
+		return nil, nil, ErrTokenSecretRequired
+	}
 	prefix, ok := parseTokenPrefix(plain)
 	if !ok {
 		return nil, nil, ErrInvalidToken
 	}
 	var token models.PersonalAccessToken
 	if err := s.db.Where("prefix = ? AND revoked_at IS NULL", prefix).First(&token).Error; err != nil {
-		return nil, nil, ErrInvalidToken
+		return nil, nil, tokenLookupError(err)
 	}
-	if token.ExpiresAt != nil && !token.ExpiresAt.After(s.now().UTC()) {
+	now := s.now().UTC()
+	if token.ExpiresAt != nil && !token.ExpiresAt.After(now) {
 		return nil, nil, ErrExpiredToken
 	}
 	expected, err := hex.DecodeString(token.SecretHash)
@@ -159,7 +177,7 @@ func (s *TokenService) Authenticate(plain string) (*models.PersonalAccessToken, 
 	}
 	var user models.User
 	if err := s.db.First(&user, token.UserID).Error; err != nil {
-		return nil, nil, ErrInvalidToken
+		return nil, nil, tokenLookupError(err)
 	}
 	if user.Role != models.RoleAdmin && user.Role != models.RoleUser {
 		return nil, nil, ErrInvalidToken
@@ -167,10 +185,24 @@ func (s *TokenService) Authenticate(plain string) (*models.PersonalAccessToken, 
 	if token.AuthVersion <= 0 || token.AuthVersion != user.AuthVersion || user.PasswordChangeRequired {
 		return nil, nil, ErrInvalidToken
 	}
-	now := s.now().UTC()
-	_ = s.db.Model(&token).Update("last_used_at", &now).Error
-	token.LastUsedAt = &now
+	if token.LastUsedAt == nil || now.Sub(*token.LastUsedAt) >= time.Minute {
+		_ = s.db.Model(&token).Update("last_used_at", &now).Error
+		token.LastUsedAt = &now
+	}
 	return &token, &user, nil
+}
+
+func tokenLookupError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrInvalidToken
+	}
+	return err
+}
+
+// IsTokenRejection reports whether Authenticate turned the token down, as
+// opposed to being unable to check it.
+func IsTokenRejection(err error) bool {
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrExpiredToken) || errors.Is(err, ErrTokenSecretRequired)
 }
 
 func (s *TokenService) hash(plain string) string {
@@ -229,4 +261,5 @@ var (
 	ErrInvalidTokenScope      = errors.New("invalid token scope")
 	ErrTokenScopesRequired    = errors.New("at least one token scope is required")
 	ErrInvalidTokenExpiration = errors.New("invalid token expiration")
+	ErrTokenSecretRequired    = errors.New("CONFIG_SECRET is required for personal access tokens")
 )

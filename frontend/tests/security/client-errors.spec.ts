@@ -20,7 +20,7 @@ const uploadOne = async (page: Page) => {
 test('upload with a non-JSON error body fails the item without sticking the queue', async ({ page }) => {
   await interceptUpload(page, route => route.fulfill({ status: 413, contentType: 'text/html', body: '<html><body>413 Request Entity Too Large</body></html>' }))
   const row = await uploadOne(page)
-  await expect(row.getByRole('alert')).toContainText('上传失败')
+  await expect(row.getByRole('alert')).toContainText('上传文件过大，超出服务器限制')
   await expect(row.getByRole('button', { name: '重试' })).toBeEnabled()
 })
 

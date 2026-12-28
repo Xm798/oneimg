@@ -26,9 +26,9 @@ type sizeStatsDTO struct {
 
 func (s *Server) dashboardStats(c *gin.Context) {
 	user, _ := currentUser(c)
-	item, err := s.services.Stats.Dashboard(*user)
+	item, err := s.svc(c).Stats.Dashboard(*user)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "stats_read_failed", "读取统计数据失败")
+		writeInternalProblem(c, "stats_read_failed", "读取统计数据失败", err)
 		return
 	}
 	recent := make([]imageDTO, 0, len(item.RecentImages))
@@ -54,9 +54,9 @@ func (s *Server) imageStats(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	items, err := s.services.Stats.ImageTrend(*user, period)
+	items, err := s.svc(c).Stats.ImageTrend(*user, period)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "stats_read_failed", "读取统计数据失败")
+		writeInternalProblem(c, "stats_read_failed", "读取统计数据失败", err)
 		return
 	}
 	writeData(c, http.StatusOK, toTrendDTOs(items), nil)

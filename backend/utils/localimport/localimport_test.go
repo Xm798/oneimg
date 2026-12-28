@@ -475,3 +475,195 @@ func TestImportIgnoresThumbnailDirectories(t *testing.T) {
 		t.Fatalf("summary = %+v, want ignored thumbnail directory", summary)
 	}
 }
+
+func TestImportSkipsSymlinks(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "uploads")
+	outside := filepath.Join(tmp, "outside")
+	outsideFile := filepath.Join(outside, "secret.png")
+	outsideDir := filepath.Join(outside, "nested")
+	writeFile(t, outsideFile, encodePNG(t))
+	writeFile(t, filepath.Join(outsideDir, "nested.png"), encodePNG(t))
+	writeFile(t, filepath.Join(root, "2026", "07", "real.png"), encodePNG(t))
+
+	if err := os.Symlink(outsideFile, filepath.Join(root, "2026", "07", "link.png")); err != nil {
+		t.Fatalf("symlink file: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(root, "2026", "07", "linked-dir")); err != nil {
+		t.Fatalf("symlink dir: %v", err)
+	}
+
+	db := testDB(t)
+	summary, err := NewImporter(db, quietOptions(root, filepath.Join(tmp, "data"))).Run()
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Imported != 1 || summary.Scanned != 1 || summary.SkippedIgnored != 2 || summary.Failed != 0 {
+		t.Fatalf("summary = %+v, want 1 imported and 2 symlinks skipped", summary)
+	}
+
+	var records []models.Image
+	if err := db.Find(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Url != "/uploads/2026/07/real.png" {
+		t.Fatalf("imported records = %+v, want only real.png", records)
+	}
+}
+
+func TestImportRejectsMissingOrNonDefaultBucket(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "uploads")
+	writeFile(t, filepath.Join(root, "a.png"), encodePNG(t))
+
+	db := testDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "remote-s3", Type: "s3", Config: map[string]any{}}).Error; err != nil {
+		t.Fatalf("create s3 bucket: %v", err)
+	}
+
+	t.Run("missing bucket", func(t *testing.T) {
+		opts := quietOptions(root, filepath.Join(tmp, "data"))
+		opts.BucketID = 999
+		if _, err := NewImporter(db, opts).Run(); err == nil {
+			t.Fatal("Run() succeeded for non-existent bucket, want error")
+		}
+	})
+
+	t.Run("non-default bucket", func(t *testing.T) {
+		opts := quietOptions(root, filepath.Join(tmp, "data"))
+		opts.BucketID = 2
+		if _, err := NewImporter(db, opts).Run(); err == nil {
+			t.Fatal("Run() succeeded for s3 bucket, want error")
+		}
+	})
+
+	var count int64
+	db.Model(&models.Image{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("image count = %d, want 0", count)
+	}
+}
+
+func TestImportDuplicateCheckScopedToBucket(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "uploads")
+	writeFile(t, filepath.Join(root, "2026", "07", "a.png"), encodePNG(t))
+
+	db := testDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "other-s3", Type: "s3", Config: map[string]any{}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Image{
+		Url:              "/uploads/2026/07/a.png",
+		FileName:         "a.png",
+		OriginalFileName: "a.png",
+		OriginalFileSize: 10,
+		FileSize:         10,
+		BucketId:         2,
+		UserId:           1,
+		Storage:          "s3",
+		ContentHash:      "other-bucket-hash",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	summary, err := NewImporter(db, quietOptions(root, filepath.Join(tmp, "data"))).Run()
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Imported != 1 || summary.SkippedExisting != 0 || summary.Updated != 0 {
+		t.Fatalf("summary = %+v, want import into bucket 1 without colliding with bucket 2", summary)
+	}
+
+	var count int64
+	if err := db.Model(&models.Image{}).Where("url = ? AND bucket_id = ?", "/uploads/2026/07/a.png", 1).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("bucket 1 image count = %d, want 1", count)
+	}
+}
+
+func TestImportAllowedTypesSemantics(t *testing.T) {
+	tests := []struct {
+		name         string
+		allowedTypes string
+		wantImported int
+		wantFailed   int
+	}{
+		{
+			name:         "spaces and mixed case match",
+			allowedTypes: " image/JPEG , IMAGE/PNG ",
+			wantImported: 1,
+			wantFailed:   0,
+		},
+		{
+			name:         "empty allowed types accepts valid raster image",
+			allowedTypes: "",
+			wantImported: 1,
+			wantFailed:   0,
+		},
+		{
+			name:         "whitespace only allowed types accepts valid raster image",
+			allowedTypes: "   ",
+			wantImported: 1,
+			wantFailed:   0,
+		},
+		{
+			name:         "disallowed mime type rejected",
+			allowedTypes: "image/jpeg, image/webp",
+			wantImported: 0,
+			wantFailed:   1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			root := filepath.Join(tmp, "uploads")
+			writeFile(t, filepath.Join(root, "sample.png"), encodePNG(t))
+
+			db := testDB(t)
+			if err := db.Model(&models.Settings{}).Where("1 = 1").Update("allowed_types", tt.allowedTypes).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			summary, err := NewImporter(db, quietOptions(root, filepath.Join(tmp, "data"))).Run()
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if summary.Imported != tt.wantImported || summary.Failed != tt.wantFailed {
+				t.Fatalf("summary = %+v, want imported=%d failed=%d", summary, tt.wantImported, tt.wantFailed)
+			}
+		})
+	}
+}
+
+func TestImportSkipsPosterFilesAndMarksAnimatedWebP(t *testing.T) {
+	animBytes, err := os.ReadFile(filepath.Join("..", "images", "testdata", "animated.webp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "uploads")
+	dataRoot := filepath.Join(tmp, "data")
+	writeFile(t, filepath.Join(root, "2026", "12", "clip-1.webp"), animBytes)
+	writeFile(t, filepath.Join(root, "2026", "12", "clip-1.poster.webp"), encodeWebP(t))
+
+	db := testDB(t)
+	summary, err := NewImporter(db, quietOptions(root, dataRoot)).Run()
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Imported != 1 || summary.SkippedIgnored != 1 || summary.Failed != 0 {
+		t.Fatalf("summary = %+v, want imported=1 skipped_ignored=1 failed=0", summary)
+	}
+
+	var imageModel models.Image
+	if err := db.First(&imageModel).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !imageModel.IsAnimated || imageModel.Thumbnail == "" {
+		t.Fatalf("expected animated webp to have is_animated=true and thumbnail, got %+v", imageModel)
+	}
+}

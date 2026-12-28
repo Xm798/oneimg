@@ -58,9 +58,9 @@ func (s *Server) listUsers(c *gin.Context) {
 		}
 		role = &value
 	}
-	items, total, err := s.services.Users.List(services.UserListQuery{Page: page, PageSize: pageSize, Username: c.Query("username"), Role: role, ID: id, Sort: sort, Order: order})
+	items, total, err := s.svc(c).Users.List(services.UserListQuery{Page: page, PageSize: pageSize, Username: c.Query("username"), Role: role, ID: id, Sort: sort, Order: order})
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "user_list_failed", "读取用户列表失败")
+		writeInternalProblem(c, "user_list_failed", "读取用户列表失败", err)
 		return
 	}
 	result := make([]managedUserDTO, 0, len(items))
@@ -81,7 +81,7 @@ func (s *Server) createUser(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	user, err := s.services.Users.Create(*actor, input.Username, input.Password, input.Role)
+	user, err := s.svc(c).Users.Create(*actor, input.Username, input.Password, input.Role)
 	if handleUserError(c, err) {
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) updateUser(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	user, err := s.services.Users.Update(*actor, id, input.Username, input.Role)
+	user, err := s.svc(c).Users.Update(*actor, id, input.Username, input.Role)
 	if handleUserError(c, err) {
 		return
 	}
@@ -115,7 +115,7 @@ func (s *Server) deleteUser(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	if err := s.services.Users.Delete(*actor, id); handleUserError(c, err) {
+	if err := s.svc(c).Users.Delete(*actor, id); handleUserError(c, err) {
 		return
 	}
 	writeNoContent(c)
@@ -134,7 +134,7 @@ func (s *Server) updateUserPermissions(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	user, err := s.services.Users.SetPermissions(*actor, id, models.Permission{Codes: input.Codes, Buckets: input.BucketIDs})
+	user, err := s.svc(c).Users.SetPermissions(*actor, id, models.Permission{Codes: input.Codes, Buckets: input.BucketIDs})
 	if handleUserError(c, err) {
 		return
 	}
@@ -147,7 +147,7 @@ func (s *Server) resetUserPassword(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	password, err := s.services.Users.ResetPassword(*actor, id)
+	password, err := s.svc(c).Users.ResetPassword(*actor, id)
 	if handleUserError(c, err) {
 		return
 	}
@@ -160,7 +160,7 @@ func (s *Server) revokeUserPasskeys(c *gin.Context) {
 		return
 	}
 	actor, _ := currentUser(c)
-	if err := s.services.Users.RevokePasskeys(*actor, id); handleUserError(c, err) {
+	if err := s.svc(c).Users.RevokePasskeys(*actor, id); handleUserError(c, err) {
 		return
 	}
 	writeNoContent(c)
@@ -211,7 +211,7 @@ func handleUserError(c *gin.Context, err error) bool {
 	case errors.Is(err, services.ErrBucketNotFound):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "包含不存在的存储桶")
 	default:
-		writeProblem(c, http.StatusInternalServerError, "user_operation_failed", "用户操作失败")
+		writeInternalProblem(c, "user_operation_failed", "用户操作失败", err)
 	}
 	return true
 }

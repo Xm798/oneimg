@@ -53,7 +53,7 @@ func TestMediaRanges(t *testing.T) {
 				case "s3":
 					proxyS3File(c, "sample.mp4", "video/mp4", 999, models.Buckets{Type: "s3", Config: map[string]any{"s3_bucket": "test"}}, client)
 				case "r2":
-					proxyR2File(c, "sample.mp4", "video/mp4", 999, models.Buckets{Type: "r2", Config: map[string]any{"r2_bucket": "test"}}, client)
+					proxyS3File(c, "sample.mp4", "video/mp4", 999, models.Buckets{Type: "r2", Config: map[string]any{"r2_bucket": "test"}}, client)
 				case "webdav":
 					proxyWebDAVFile(c, "sample.mp4", "video/mp4", 999, models.Buckets{Type: "webdav", Config: map[string]any{"webdav_url": upstream.URL}})
 				}
@@ -116,5 +116,35 @@ func TestWebDAVRangeFallbackAndCancellation(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream did not cancel")
+	}
+}
+
+func TestProxyWebDAVRejectsUndecryptableCredentialsWithoutUpstreamRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	bucket := models.Buckets{
+		Type: "webdav",
+		Config: map[string]any{
+			"webdav_url":  upstream.URL,
+			"webdav_user": "alice",
+			"webdav_pass": "enc:v1:corrupted-ciphertext",
+		},
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest("GET", "/sample.png", nil)
+	proxyWebDAVFile(c, "sample.png", "image/png", 10, bucket)
+	c.Writer.WriteHeaderNow()
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream received %d requests on decrypt failure, want 0", hits)
 	}
 }

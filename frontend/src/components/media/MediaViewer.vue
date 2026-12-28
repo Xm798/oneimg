@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import type { Image } from '@/api/client.ts'
 import { toast } from '@/components/ui'
@@ -106,7 +106,8 @@ const onPointerDown = (event: PointerEvent) => {
   if (pointers.size === 1) start = { x: event.clientX, y: event.clientY, zx: zoom.x, zy: zoom.y }
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()]
-    pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale: zoom.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 }
+    const distance = Math.hypot(a.x - b.x, a.y - b.y)
+    pinch = distance > 0 ? { distance, scale: zoom.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 } : null
   }
 }
 const onPointerMove = (event: PointerEvent) => {
@@ -151,6 +152,7 @@ const onStageDoubleClick = (event: MouseEvent) => {
   clearTimeout(clickTimer)
   if (!video.value && !failed.value) toggleActual(event.clientX, event.clientY)
 }
+onBeforeUnmount(() => clearTimeout(clickTimer))
 
 const onKeydown = (event: KeyboardEvent) => {
   if ((event.target as HTMLElement).closest('input, textarea, select, video')) return
@@ -299,7 +301,7 @@ const summary = computed(() => {
             ]"
             @click="index = itemIndex"
           >
-            <MediaThumb :src="item.thumbnail || item.url" :alt="name(item)" :video="isVideo(item)" class="h-full w-full" />
+            <MediaThumb :src="item.thumbnail || item.poster || item.url" :alt="name(item)" :video="isVideo(item)" class="h-full w-full" />
           </button>
         </div>
         <img v-for="src in neighbors" :key="src" :src="src" alt="" hidden>

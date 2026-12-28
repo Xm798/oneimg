@@ -1,0 +1,152 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"oneimg/backend/models"
+	"oneimg/backend/utils/storageobject"
+)
+
+var ErrUnsupportedStorageType = errors.New("unsupported storage type")
+
+// MediaRequest describes a read-only public media fetch against a Store.
+type MediaRequest struct {
+	Key             string
+	Method          string
+	ByteRange       string
+	IfRange         string
+	IfNoneMatch     string
+	IfModifiedSince string
+}
+
+// MediaResult carries either a local file handle (served via http.ServeContent)
+// or a normalized remote HTTP-like media response.
+type MediaResult struct {
+	File     *os.File
+	FileInfo os.FileInfo
+
+	StatusCode    int
+	ContentType   string
+	ContentLength int64
+	ContentRange  string
+	AcceptRanges  string
+	ETag          string
+	LastModified  string
+	Body          io.ReadCloser
+	Detail        string
+}
+
+// Store is the unified backend storage interface used across upload, delete,
+// connection testing, object identity, and media proxy serving.
+type Store interface {
+	Type() string
+	Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error
+	Delete(ctx context.Context, key string) error
+	TestConnection(ctx context.Context) (string, error)
+	OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult, error)
+	PhysicalIdentity(key string) (string, error)
+	Close() error
+}
+
+// Factory constructs a Store for a bucket configuration.
+type Factory interface {
+	Open(bucket models.Buckets) (Store, error)
+}
+
+type defaultFactory struct{}
+
+// DefaultFactory opens concrete stores for all supported storage types.
+var DefaultFactory Factory = defaultFactory{}
+
+func (defaultFactory) Open(bucket models.Buckets) (Store, error) {
+	switch bucket.Type {
+	case "default":
+		return NewLocalStore(), nil
+	case "s3", "r2":
+		return newS3Store(bucket)
+	case "webdav":
+		return newWebDAVStore(bucket)
+	case "ftp":
+		return newFTPStore(bucket)
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedStorageType, bucket.Type)
+	}
+}
+
+// DeleteIdempotent deletes key and treats storageobject.ErrNotFound as success.
+func DeleteIdempotent(ctx context.Context, store Store, key string) error {
+	err := store.Delete(ctx, key)
+	if errors.Is(err, storageobject.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// SingleRange parses a single HTTP bytes range. Unsupported units or multi-range
+// headers are ignored (partial=false); invalid byte ranges return an error.
+func SingleRange(raw string, size int64) (start, length int64, partial bool, err error) {
+	length = size
+	if raw == "" || !strings.HasPrefix(raw, "bytes=") || strings.Contains(raw, ",") {
+		return
+	}
+	parts := strings.Split(strings.TrimSpace(strings.TrimPrefix(raw, "bytes=")), "-")
+	if len(parts) != 2 || size <= 0 {
+		err = errors.New("invalid range")
+		return
+	}
+	if parts[0] == "" {
+		suffix, e := strconv.ParseInt(parts[1], 10, 64)
+		if e != nil || suffix <= 0 {
+			err = errors.New("invalid range")
+			return
+		}
+		if suffix > size {
+			suffix = size
+		}
+		start = size - suffix
+		length = suffix
+	} else {
+		start, err = strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || start < 0 || start >= size {
+			err = errors.New("invalid range")
+			return
+		}
+		end := size - 1
+		if parts[1] != "" {
+			end, err = strconv.ParseInt(parts[1], 10, 64)
+			if err != nil || end < start {
+				err = errors.New("invalid range")
+				return
+			}
+			if end >= size {
+				end = size - 1
+			}
+		}
+		length = end - start + 1
+	}
+	partial = true
+	return
+}
+
+func validateObjectKey(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" || strings.ContainsRune(raw, 0) {
+		return "", storageobject.ErrInvalidPath
+	}
+	slashed := strings.ReplaceAll(raw, `\`, "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", storageobject.ErrInvalidPath
+		}
+	}
+	trimmed := strings.TrimPrefix(raw, "/")
+	if trimmed == "" || trimmed == "." {
+		return "", storageobject.ErrInvalidPath
+	}
+	return trimmed, nil
+}

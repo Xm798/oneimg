@@ -86,9 +86,17 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
     </SettingRow>
   </SettingSection>
 
-  <SettingSection title="缩略图" description="图库列表优先加载缩略图，不影响对外的主图链接。">
+  <SettingSection title="缩略图与动图首帧" description="缩略图用于图库列表加速；动图首帧会保存在主图同目录，便于外链点击播放省流量。">
     <SettingRow compact title="生成缩略图" :dirty="dirty('thumbnail')">
       <UiSwitch v-model="draft.thumbnail" aria-label="生成缩略图" />
+    </SettingRow>
+    <SettingRow
+      compact
+      title="动图生成首帧图"
+      description="上传 GIF 或动图 WebP 时，在主图同目录保存清晰静态首帧（.poster.webp）。"
+      :dirty="dirty('animated_poster')"
+    >
+      <UiSwitch v-model="draft.animated_poster" aria-label="动图生成首帧图" />
     </SettingRow>
   </SettingSection>
 </template>

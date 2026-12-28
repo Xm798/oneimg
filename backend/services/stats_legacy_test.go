@@ -48,7 +48,8 @@ func legacyDashboard(s *StatsService, user models.User) (DashboardStats, error) 
 	}
 	result.MonthImageUploads = result.MonthUploads - result.MonthVideoUploads
 	var recent []models.Image
-	if err := s.imageScope(user).Order("created_at DESC").Limit(10).Find(&recent).Error; err != nil {
+	// Undated rows last on both databases: PostgreSQL would otherwise list them first.
+	if err := s.imageScope(user).Order("created_at IS NULL, created_at DESC, id DESC").Limit(10).Find(&recent).Error; err != nil {
 		return result, err
 	}
 	result.RecentImages, err = s.Images().attachMetadata(recent)

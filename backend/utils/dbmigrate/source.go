@@ -92,6 +92,7 @@ func openSource(path string) (*database.Database, error) {
 	query := location.Query()
 	query.Set("mode", "ro")
 	query.Set("_query_only", "1")
+	query.Set("immutable", "1")
 	location.RawQuery = query.Encode()
 	db, err := database.NewDB(sqlite.Open(location.String()))
 	if err != nil {

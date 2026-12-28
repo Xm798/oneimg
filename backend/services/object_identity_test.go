@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -29,8 +30,10 @@ func (u topologyUploader) Upload(c *gin.Context, settings *models.Settings, buck
 	return u.accountingUploader.Upload(c, settings, bucket, file)
 }
 
-func TestEndpointUpdateWaitsForUploadRecordCommit(t *testing.T) {
+func TestEndpointUpdateRejectsStaleUploadRecordCommit(t *testing.T) {
 	db := newServiceTestDB(t)
+	origApp := config.App
+	t.Cleanup(func() { config.App = origApp })
 	config.App = &config.Config{ConfigSecret: "test-only-secret"}
 	if err := db.Create(&models.Settings{DefaultStorage: 2}).Error; err != nil {
 		t.Fatal(err)
@@ -41,9 +44,19 @@ func TestEndpointUpdateWaitsForUploadRecordCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, resume := make(chan string, 1), make(chan struct{})
+	var cleanupMu sync.Mutex
+	var cleanedEndpoints []string
+	var cleanedKeys []string
 	service := NewUploadService(db)
 	service.storageUploader = func(*models.Buckets) (interfaces.StorageUploader, error) {
 		return topologyUploader{accountingUploader{storage: "webdav", fileSize: 10}, started, resume}, nil
+	}
+	service.deleteUploaded = func(_ context.Context, img models.Image, b models.Buckets) error {
+		cleanupMu.Lock()
+		defer cleanupMu.Unlock()
+		cleanedEndpoints = append(cleanedEndpoints, secureconfig.GetString(b.Config, "webdav_url"))
+		cleanedKeys = append(cleanedKeys, img.Url)
+		return nil
 	}
 	uploaded := make(chan error, 1)
 	go func() {
@@ -56,42 +69,46 @@ func TestEndpointUpdateWaitsForUploadRecordCommit(t *testing.T) {
 	if endpoint := <-started; endpoint != "http://old.example.test" {
 		t.Fatal("upload used an unexpected endpoint", endpoint)
 	}
-	updated, updating := make(chan error, 1), make(chan struct{})
+	updated := make(chan error, 1)
 	go func() {
-		close(updating)
 		_, err := NewStorageService(db).Update(2, StorageInput{Name: "changed", Type: "webdav", Config: map[string]any{
 			"webdav_url": "http://new.example.test", "webdav_pass": "new-test-only",
 		}})
 		updated <- err
 	}()
-	<-updating
 	select {
 	case err := <-updated:
+		if err != nil {
+			close(resume)
+			t.Fatal(err)
+		}
+	case <-time.After(100 * time.Millisecond):
 		close(resume)
-		t.Fatal("endpoint changed before upload completion", err)
-	case <-time.After(50 * time.Millisecond):
+		t.Fatal("endpoint update blocked on in-flight upload")
 	}
 	close(resume)
-	if err := <-uploaded; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-updated; err != nil {
-		t.Fatal(err)
+	if err := <-uploaded; !errors.Is(err, ErrStorageConfigChanged) {
+		t.Fatalf("upload error = %v, want ErrStorageConfigChanged", err)
 	}
 	var bucket models.Buckets
 	if err := db.First(&bucket, 2).Error; err != nil {
 		t.Fatal(err)
 	}
-	if bucket.Name != "changed" || bucket.Capacity != 0 || bucket.Usage != 10 || secureconfig.GetString(bucket.Config, "webdav_url") != "http://new.example.test" {
-		t.Fatal("successful update did not preserve usage or serialize config", bucket.Name, bucket.Capacity, bucket.Usage)
+	if bucket.Name != "changed" || bucket.Capacity != 0 || bucket.Usage != 0 || bucket.ConfigVersion != 2 || secureconfig.GetString(bucket.Config, "webdav_url") != "http://new.example.test" {
+		t.Fatal("successful update did not bump config_version or serialize config", bucket.Name, bucket.Capacity, bucket.Usage, bucket.ConfigVersion)
 	}
 	rawSecret, _ := bucket.Config["webdav_pass"].(string)
 	if !secureconfig.IsEncryptedValue(rawSecret) || secureconfig.GetString(bucket.Config, "webdav_pass") != "new-test-only" {
 		t.Fatal("update did not encrypt and preserve the replacement credential")
 	}
 	var count int64
-	if err := db.Model(&models.Image{}).Where("bucket_id = ?", 2).Count(&count).Error; err != nil || count != 1 {
-		t.Fatal("upload record was not committed", count, err)
+	if err := db.Model(&models.Image{}).Where("bucket_id = ?", 2).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("stale upload record was committed", count, err)
+	}
+	cleanupMu.Lock()
+	defer cleanupMu.Unlock()
+	if len(cleanedKeys) != 2 || cleanedEndpoints[0] != "http://old.example.test" || cleanedEndpoints[1] != "http://old.example.test" {
+		t.Fatalf("rollback cleanup did not target old endpoint: endpoints=%v keys=%v", cleanedEndpoints, cleanedKeys)
 	}
 }
 

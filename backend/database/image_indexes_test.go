@@ -14,6 +14,7 @@ import (
 var wantImageIndexes = map[string][]string{
 	"idx_images_url":           {"url"},
 	"idx_images_thumbnail":     {"thumbnail"},
+	"idx_images_poster":        {"poster"},
 	"idx_images_bucket_id_id":  {"bucket_id", "id"},
 	"idx_images_user_created":  {"user_id", "created_at", "id"},
 	"idx_images_created_at_id": {"created_at", "id"},

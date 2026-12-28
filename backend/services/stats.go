@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -52,6 +53,15 @@ type DashboardStats struct {
 }
 
 func NewStatsService(db *gorm.DB) *StatsService { return &StatsService{db: db, now: time.Now} }
+
+func (s *StatsService) WithContext(ctx context.Context) *StatsService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
+}
 
 func (s *StatsService) imageScope(user models.User) *gorm.DB {
 	query := s.db.Model(&models.Image{})
@@ -114,7 +124,7 @@ func (s *StatsService) Dashboard(user models.User) (DashboardStats, error) {
 	}
 
 	var recent []models.Image
-	if err := s.imageScope(user).Order("created_at DESC").Limit(10).Find(&recent).Error; err != nil {
+	if err := s.imageScope(user).Order("created_at DESC NULLS LAST, id DESC").Limit(10).Find(&recent).Error; err != nil {
 		return result, err
 	}
 	result.RecentImages, err = s.Images().attachMetadata(recent)

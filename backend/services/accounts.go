@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -39,6 +40,15 @@ func NewAccountService(db *gorm.DB) *AccountService {
 	return &AccountService{db: db, compare: bcrypt.CompareHashAndPassword, dummyHash: dummy}
 }
 
+func (s *AccountService) WithContext(ctx context.Context) *AccountService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
+}
+
 func (s *AccountService) Get(id int) (models.User, error) {
 	var user models.User
 	err := s.db.First(&user, id).Error
@@ -63,6 +73,9 @@ func (s *AccountService) Authenticate(username, password string) (models.User, e
 	}
 	var user models.User
 	if err := s.db.Where("username = ?", username).First(&user).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.User{}, err
+		}
 		_ = s.compare(s.dummyHash, []byte(password))
 		return models.User{}, ErrInvalidCredentials
 	}

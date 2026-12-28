@@ -208,6 +208,7 @@ paths:
     post:
       operationId: createPersonalToken
       summary: 创建个人访问令牌
+      description: 服务器未配置 CONFIG_SECRET 时返回 503 config_secret_required。
       tags: [Account]
       security: [{ cookieAuth: [] }]
       requestBody:
@@ -275,7 +276,7 @@ paths:
         新增图片只接受真实 JPEG/PNG/GIF/WebP，拒绝 SVG 及伪装内容。
         默认图像预算为 40000000 像素、单边 16384；服务器可降低预算。
         忙碌时文件返回 image_processing_busy，客户端应稍后手动重试，不无限自动重试。
-        目标存储已停用时整批返回 409 storage_disabled。
+        目标存储已停用时整批返回 409 storage_disabled；存储桶容量已满时单文件返回 storage_capacity_exceeded，上传期间存储配置被修改或存储桶被删除时单文件返回 storage_config_changed，可重新上传。
       tags: [Images]
       requestBody:
         required: true
@@ -311,7 +312,7 @@ paths:
     post:
       operationId: importImage
       summary: 导入远程图片
-      description: 先检查 URL、目标存储和标签，再下载远端图片。无效格式或超出图像预算返回 422；目标存储已停用返回 409 storage_disabled；同一用户同时进行的导入过多返回 429 import_concurrency_exceeded；导入容量已满返回 503 import_busy，处理繁忙返回 503 image_processing_busy，两者都带 Retry-After，客户端应稍后重试；远端停滞、过慢或超时返回 504 remote_image_too_slow，其他远端失败返回 502 remote_image_download_failed。
+      description: 先检查 URL、目标存储和标签，再下载远端图片。无效格式或超出图像预算返回 422；目标存储已停用返回 409 storage_disabled，存储桶容量已满返回 409 storage_capacity_exceeded，上传期间存储配置被修改或存储桶被删除返回 409 storage_config_changed；同一用户同时进行的导入过多返回 429 import_concurrency_exceeded；导入容量已满返回 503 import_busy，处理繁忙返回 503 image_processing_busy，两者都带 Retry-After，客户端应稍后重试；远端停滞、过慢或超时返回 504 remote_image_too_slow，其他远端失败返回 502 remote_image_download_failed。
       tags: [Images]
       requestBody:
         required: true
@@ -398,6 +399,7 @@ paths:
     post:
       operationId: createStorageBucket
       summary: 创建存储桶
+      description: 服务器未配置 CONFIG_SECRET 时无法加密凭据，返回 503 config_secret_required；更新和连接测试相同。
       tags: [Storage]
       requestBody: { $ref: '#/components/requestBodies/Storage' }
       responses:
@@ -431,7 +433,7 @@ paths:
         默认保留远端物理文件；仅当 purge_objects=true 时才删除其中未被其他记录引用的物理文件。
         只想停止新上传、保留外链时应使用停用接口。
         id 为 1 的本地存储返回 403 default_storage_protected；当前系统默认存储返回 409 storage_is_upload_default，需先切换默认存储。
-        物理文件删除失败返回 502 storage_delete_failed，存储桶和数据库记录保留。
+        物理文件删除失败返回 502 storage_delete_failed，清理超时返回 504 storage_delete_timeout；已完成批次的清理结果已保存，存储桶和剩余记录保留，可重试删除。
       tags: [Storage]
       parameters:
         - { name: purge_objects, in: query, description: 为 true 时同时删除远端物理文件；省略或 false 时保留, schema: { type: boolean, default: false } }
@@ -473,7 +475,7 @@ paths:
         提供已有 id 必须具有 storage:update 权限，越权在使用已有秘密及联网之前返回 403 permission_denied。
         无 id 时使用显式提供的新配置。更换端点或账户但未提供新凭证返回 422 credentials_required_for_new_endpoint。
       tags: [Storage]
-      requestBody: { $ref: '#/components/requestBodies/Storage' }
+      requestBody: { $ref: '#/components/requestBodies/StorageConnectionTest' }
       responses:
         '200': { $ref: '#/components/responses/DataResponse' }
         '403': { $ref: '#/components/responses/ProblemResponse' }
@@ -656,6 +658,9 @@ components:
     Storage:
       required: true
       content: { application/json: { schema: { $ref: '#/components/schemas/StorageRequest' } } }
+    StorageConnectionTest:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/StorageConnectionTestRequest' } } }
   responses:
     StatsReadFailedResponse:
       description: 数据库统计查询失败，返回 stats_read_failed，不返回全零成功响应
@@ -827,11 +832,13 @@ components:
         count: { type: integer, format: int64, minimum: 0, description: 当前用户可见文件中带有该标签的数量 }
     Image:
       type: object
-      required: [id, url, thumbnail, file_name, original_file_name, original_file_size, file_size, mime_type, width, height, storage, bucket_id, user_id, uploader_role, tags, created_at]
+      required: [id, url, thumbnail, poster, is_animated, file_name, original_file_name, original_file_size, file_size, mime_type, width, height, storage, bucket_id, user_id, uploader_role, tags, created_at]
       properties:
         id: { type: integer }
         url: { type: string }
         thumbnail: { type: string }
+        poster: { type: string, description: 动图首帧静态 WebP 地址，非动图或未生成时为空字符串 }
+        is_animated: { type: boolean, description: 是否为多帧动图（GIF / Animated WebP） }
         file_name: { type: string }
         original_file_name: { type: string }
         original_file_size: { type: integer, format: int64 }
@@ -899,6 +906,8 @@ components:
           description: |
             仅 S3 / R2：存储桶的公开访问域名（直链域名），只缺协议时补 https://，保存时去掉末尾 /。设置后该存储全部文件（含历史文件和缩略图）的返回链接改用这个域名，浏览器不经过 OneImg，来源白名单不生效。
             留空表示经 OneImg 访问。格式错误或其他存储类型返回 422 validation_error，errors[].field 为 config.public_domain。
+        s3_region: { type: string, description: S3 签名使用的区域，省略时为 us-east-1 }
+        r2_region: { type: string, description: R2 签名使用的区域，省略时为 auto }
     ImageStorage:
       type: object
       required: [id, name, type, disabled]
@@ -991,6 +1000,12 @@ components:
       properties: { image_ids: { type: array, minItems: 1, items: { type: integer, minimum: 1 } }, add_tag_ids: { type: array, items: { type: integer, minimum: 1 } }, remove_tag_ids: { type: array, items: { type: integer, minimum: 1 } } }
     StorageRequest:
       type: object
+      additionalProperties: false
+      required: [name, type, capacity_bytes, config]
+      properties: { name: { type: string }, type: { type: string, enum: [default, s3, r2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
+    StorageConnectionTestRequest:
+      type: object
+      additionalProperties: false
       required: [name, type, capacity_bytes, config]
       properties: { id: { type: integer, minimum: 1 }, name: { type: string }, type: { type: string, enum: [default, s3, r2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
     CreateUserRequest:
@@ -1015,6 +1030,7 @@ components:
         original_image: { type: boolean }
         save_webp: { type: boolean }
         thumbnail: { type: boolean }
+        animated_poster: { type: boolean, default: true, description: 动图（GIF / 动画 WebP）上传时是否在主图同目录生成首帧静态 WebP }
         registration_enabled: { type: boolean }
         save_original_name: { type: boolean }
         default_storage: { type: integer, minimum: 1, description: 必须是已存在且未停用的存储，指向已停用存储返回 422 storage_disabled }

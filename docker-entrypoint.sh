@@ -26,7 +26,7 @@ fi
 
 for directory in /app/data /app/uploads; do
 	mkdir -p "$directory"
-	if ! chown -R "$PUID:$PGID" "$directory"; then
+	if ! find "$directory" \( ! -user "$PUID" -o ! -group "$PGID" \) -exec chown -h "$PUID:$PGID" {} +; then
 		echo "错误: 无法将 ${directory} 的属主设置为 ${PUID}:${PGID}" >&2
 		exit 1
 	fi

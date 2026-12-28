@@ -7,11 +7,13 @@ type Image struct {
 	Id                     int       `json:"id" gorm:"type:integer;primaryKey;autoIncrement;index:idx_images_bucket_id_id,priority:2;index:idx_images_user_created,priority:3;index:idx_images_created_at_id,priority:2"`
 	Url                    string    `json:"url" gorm:"not null;index:idx_images_url"`
 	Thumbnail              string    `json:"thumbnail" gorm:"index:idx_images_thumbnail"`
+	Poster                 string    `json:"poster" gorm:"default:'';index:idx_images_poster"`
+	IsAnimated             bool      `json:"is_animated" gorm:"column:is_animated;default:false"`
 	FileName               string    `json:"filename" gorm:"not null"`
 	OriginalFileName       string    `json:"original_filename" gorm:"column:original_filename;default:''"`
 	OriginalFileSize       int64     `json:"original_file_size" gorm:"column:original_file_size;default:0"`
 	FileSize               int64     `json:"file_size" gorm:"not null"`
-	StorageBytes           *int64    `json:"storage_bytes,omitempty" gorm:"column:storage_bytes"` // 主图与成功保存的缩略图总字节数；nil 表示历史计量未知
+	StorageBytes           *int64    `json:"storage_bytes,omitempty" gorm:"column:storage_bytes"` // 主图与成功保存的缩略图、首帧图总字节数；nil 表示历史计量未知
 	MimeType               string    `json:"mimeType"`
 	Width                  int       `json:"width"`
 	Height                 int       `json:"height"`

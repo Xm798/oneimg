@@ -27,11 +27,20 @@ type AvatarService struct {
 	dir     string
 	encoder *images.ImageService
 	// mu 串行化头像字段的读改写，避免并发替换或删除用户时留下孤儿文件。
-	mu sync.Mutex
+	mu *sync.Mutex
 }
 
 func NewAvatarService(db *gorm.DB, dir string) *AvatarService {
-	return &AvatarService{db: db, dir: dir, encoder: &images.ImageService{}}
+	return &AvatarService{db: db, dir: dir, encoder: &images.ImageService{}, mu: &sync.Mutex{}}
+}
+
+func (s *AvatarService) WithContext(ctx context.Context) *AvatarService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
 }
 
 // AvatarVersion 返回头像版本，用于前端地址的缓存失效；没有头像时返回空字符串。
@@ -44,6 +53,7 @@ func AvatarVersion(user models.User) string {
 
 // Set 重新编码并保存新头像，成功后删除旧文件。调用方可以提前持有图像处理槽位。
 func (s *AvatarService) Set(ctx context.Context, userID int, data []byte) (models.User, error) {
+	s = s.WithContext(ctx)
 	encoded, err := s.encoder.EncodeAvatar(ctx, data)
 	if err != nil {
 		return models.User{}, err

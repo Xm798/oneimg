@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"sync"
 
 	"oneimg/backend/config"
 	"oneimg/backend/database"
@@ -16,6 +18,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
+
+var runtimeStateMu sync.Mutex
+
+type startupStep struct {
+	id  string
+	run func(ctx context.Context, db *database.Database) error
+}
 
 type System struct {
 	Config   *config.Config
@@ -40,27 +49,131 @@ func Initialize(cfg *config.Config) (*System, error) {
 	return InitializeDatabase(cfg, db)
 }
 
+func startupSteps(cfg *config.Config) []startupStep {
+	return []startupStep{
+		{
+			id: "migrate_schema",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := database.MigrateSchema(locked.DB); err != nil {
+					return fmt.Errorf("database schema initialization failed (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "init_default_user",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := InitDefaultUser(cfg, locked); err != nil {
+					if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+						return errors.New("管理员初始化失败：DEFAULT_PASS 不能超过 72 个字节")
+					}
+					return fmt.Errorf("管理员初始化失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "migrate_authentication_state",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := MigrateAuthenticationState(locked.DB, cfg); err != nil {
+					return fmt.Errorf("认证状态迁移失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "migrate_legacy_user_permissions",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := MigrateLegacyUserPermissions(locked.DB); err != nil {
+					return fmt.Errorf("用户权限兼容迁移失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "init_settings",
+			run: func(_ context.Context, locked *database.Database) error {
+				return InitSettings(locked)
+			},
+		},
+		{
+			id: "migrate_image_types",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := MigrateImageTypes(locked.DB); err != nil {
+					return fmt.Errorf("图像类型迁移失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "invalidate_legacy_api_access",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := InvalidateLegacyAPIAccess(locked.DB); err != nil {
+					return fmt.Errorf("旧 API Token 清理失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "init_default_storage",
+			run: func(_ context.Context, locked *database.Database) error {
+				return InitDefaultStorage(locked)
+			},
+		},
+		{
+			id: "migrate_storage_accounting",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := services.MigrateStorageAccounting(locked.DB, "uploads", "data"); err != nil {
+					return fmt.Errorf("存储计量迁移失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "reset_removed_storage_defaults",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := ResetRemovedStorageDefaults(locked.DB); err != nil {
+					return fmt.Errorf("已移除存储的默认配置修复失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+		{
+			id: "migrate_public_image_domain",
+			run: func(_ context.Context, locked *database.Database) error {
+				if err := MigratePublicImageDomain(locked.DB); err != nil {
+					return fmt.Errorf("图片直链域名迁移失败 (%s)", database.ErrorCode(err))
+				}
+				return nil
+			},
+		},
+	}
+}
+
 // InitializeDatabase shares schema and business initialization with disposable
 // integration databases. Ownership of the connection transfers to the System.
 func InitializeDatabase(cfg *config.Config, db *database.Database) (result *System, err error) {
+	return initializeDatabaseContext(context.Background(), cfg, db)
+}
+
+func initializeDatabaseContext(ctx context.Context, cfg *config.Config, db *database.Database) (result *System, err error) {
 	defer func() {
-		if err != nil {
+		if err != nil && db != nil {
 			_ = db.Close()
 		}
 	}()
-	if err := database.MigrateSchema(db.DB); err != nil {
-		return nil, fmt.Errorf("database schema initialization failed (%s)", database.ErrorCode(err))
-	}
-	database.SetDB(db)
-	config.App = cfg
+
 	if err := os.MkdirAll(cfg.StateDirectory(), 0700); err != nil {
 		return nil, fmt.Errorf("cannot create local state directory")
 	}
 
-	// 初始化图片服务
+	runtimeStateMu.Lock()
+	config.App = cfg
 	images.InitImageService()
-	if err := images.ConfigureBudget(cfg.ImageMaxPixels, cfg.ImageMaxDimension); err != nil {
-		return nil, err
+	budgetErr := images.ConfigureBudget(cfg.ImageMaxPixels, cfg.ImageMaxDimension)
+	runtimeStateMu.Unlock()
+	if budgetErr != nil {
+		return nil, budgetErr
 	}
 	if err := passkeys.Init(cfg); err != nil {
 		log.Printf("Passkey 功能已禁用: %v", err)
@@ -68,50 +181,21 @@ func InitializeDatabase(cfg *config.Config, db *database.Database) (result *Syst
 		log.Printf("Passkey 功能已启用 (RP ID: %s)", passkeys.RPID())
 	}
 
-	// 初始化默认用户
-	if err := InitDefaultUser(cfg, db); err != nil {
-		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-			return nil, errors.New("管理员初始化失败：DEFAULT_PASS 不能超过 72 个字节")
+	steps := startupSteps(cfg)
+	if err := database.WithStartupLock(ctx, db, func(locked *database.Database) error {
+		for _, step := range steps {
+			if err := step.run(ctx, locked); err != nil {
+				return err
+			}
 		}
-		return nil, fmt.Errorf("管理员初始化失败 (%s)", database.ErrorCode(err))
-	}
-	if err := MigrateAuthenticationState(db.DB, cfg); err != nil {
-		return nil, fmt.Errorf("认证状态迁移失败 (%s)", database.ErrorCode(err))
-	}
-	if err := MigrateLegacyUserPermissions(db.DB); err != nil {
-		return nil, fmt.Errorf("用户权限兼容迁移失败 (%s)", database.ErrorCode(err))
-	}
-
-	// 初始化系统设置
-	if err := InitSettings(db); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := MigrateImageTypes(db.DB); err != nil {
-		return nil, fmt.Errorf("图像类型迁移失败 (%s)", database.ErrorCode(err))
-	}
-	if err := InvalidateLegacyAPIAccess(db.DB); err != nil {
-		return nil, fmt.Errorf("旧 API Token 清理失败 (%s)", database.ErrorCode(err))
-	}
 
-	// 初始化默认存储配置
-	if err := InitDefaultStorage(db); err != nil {
-		return nil, err
-	}
-	if err := services.MigrateStorageAccounting(db.DB, "uploads", "data"); err != nil {
-		return nil, fmt.Errorf("存储计量迁移失败 (%s)", database.ErrorCode(err))
-	}
-
-	if err := ResetRemovedStorageDefaults(db.DB); err != nil {
-		return nil, fmt.Errorf("已移除存储的默认配置修复失败 (%s)", database.ErrorCode(err))
-	}
-	if err := MigratePublicImageDomain(db.DB); err != nil {
-		return nil, fmt.Errorf("图片直链域名迁移失败 (%s)", database.ErrorCode(err))
-	}
-	if count, err := services.CountSharedPhysicalObjects(db.DB); err != nil {
-		return nil, fmt.Errorf("历史对象引用检查失败 (%s)", database.ErrorCode(err))
-	} else if count > 0 {
-		log.Printf("发现 %d 个历史共享物理对象，仅报告，未改动文件", count)
-	}
+	runtimeStateMu.Lock()
+	database.SetDB(db)
+	runtimeStateMu.Unlock()
 
 	r := &System{
 		Config:   cfg,

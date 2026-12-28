@@ -18,9 +18,13 @@ func ReserveUsage(tx *gorm.DB, bucketID int, amount int64) (bool, error) {
 	return result.RowsAffected == 1, result.Error
 }
 
-func StorageBytes(main, thumbnail int64) (int64, error) {
-	if main < 0 || thumbnail < 0 || main > math.MaxInt64-thumbnail {
-		return 0, errors.New("storage size out of range")
+func StorageBytes(sizes ...int64) (int64, error) {
+	var total int64
+	for _, size := range sizes {
+		if size < 0 || total > math.MaxInt64-size {
+			return 0, errors.New("storage size out of range")
+		}
+		total += size
 	}
-	return main + thumbnail, nil
+	return total, nil
 }

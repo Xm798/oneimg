@@ -64,13 +64,46 @@ func GetDB() *Database { return db }
 
 // SetDB installs the process database for legacy media/settings helpers.
 func SetDB(value *Database) { db = value }
+
+// SQLiteDSN builds a file URI DSN with WAL mode, immediate write transactions,
+// and a busy timeout so every pooled SQLite connection shares the same settings.
+func SQLiteDSN(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.New("invalid SQLite path")
+	}
+	location := url.URL{Scheme: "file", Path: abs}
+	query := location.Query()
+	query.Set("_journal_mode", "WAL")
+	query.Set("_synchronous", "NORMAL")
+	query.Set("_busy_timeout", "5000")
+	query.Set("_txlock", "immediate")
+	location.RawQuery = query.Encode()
+	return location.String(), nil
+}
+
 func Open(cfg *config.Config) (*Database, error) {
 	switch cfg.DatabaseType() {
 	case "sqlite":
 		if err := os.MkdirAll(filepath.Dir(cfg.SqlitePath), 0755); err != nil {
 			return nil, errors.New("cannot create SQLite directory")
 		}
-		return NewDB(sqlite.Open(cfg.SqlitePath))
+		dsn, err := SQLiteDSN(cfg.SqlitePath)
+		if err != nil {
+			return nil, err
+		}
+		value, err := NewDB(sqlite.Open(dsn))
+		if err != nil {
+			return nil, err
+		}
+		sqlDB, err := value.DB.DB()
+		if err != nil {
+			_ = value.Close()
+			return nil, errors.New("database connection unavailable")
+		}
+		sqlDB.SetMaxOpenConns(4)
+		sqlDB.SetMaxIdleConns(4)
+		return value, nil
 	case "postgres":
 		return OpenPostgres(cfg, "public")
 	default:

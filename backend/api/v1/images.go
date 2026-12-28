@@ -27,6 +27,8 @@ type imageDTO struct {
 	ID               int       `json:"id"`
 	URL              string    `json:"url"`
 	Thumbnail        string    `json:"thumbnail"`
+	Poster           string    `json:"poster"`
+	IsAnimated       bool      `json:"is_animated"`
 	FileName         string    `json:"file_name"`
 	OriginalFileName string    `json:"original_file_name"`
 	OriginalFileSize int64     `json:"original_file_size"`
@@ -50,7 +52,7 @@ func toImageDTO(item services.ImageRecord) imageDTO {
 		tags = append(tags, toTagDTO(tag))
 	}
 	image := item.Image
-	return imageDTO{ID: image.Id, URL: image.Url, Thumbnail: image.Thumbnail, FileName: image.FileName,
+	return imageDTO{ID: image.Id, URL: image.Url, Thumbnail: image.Thumbnail, Poster: image.Poster, IsAnimated: image.IsAnimated, FileName: image.FileName,
 		OriginalFileName: image.OriginalFileName, OriginalFileSize: image.OriginalFileSize, FileSize: image.FileSize,
 		MimeType: image.MimeType, Width: image.Width, Height: image.Height, Storage: image.Storage,
 		BucketID: image.BucketId, UserID: image.UserId, UploaderRole: item.UploaderRole, Tags: tags, CreatedAt: image.CreatedAt.UTC()}
@@ -120,9 +122,9 @@ func (s *Server) listImages(c *gin.Context) {
 		uploaderRole = &value
 	}
 	principal, _ := principalFrom(c)
-	items, total, err := s.services.Images.List(services.ImageListQuery{MediaType: mediaType, Page: page, PageSize: pageSize, Sort: sort, Order: order, Search: c.Query("q"), BucketID: bucketID, TagIDs: tagIDs, Untagged: untagged, UploaderRole: uploaderRole, User: *principal.User})
+	items, total, err := s.svc(c).Images.List(services.ImageListQuery{MediaType: mediaType, Page: page, PageSize: pageSize, Sort: sort, Order: order, Search: c.Query("q"), BucketID: bucketID, TagIDs: tagIDs, Untagged: untagged, UploaderRole: uploaderRole, User: *principal.User})
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_list_failed", "读取图片列表失败")
+		writeInternalProblem(c, "image_list_failed", "读取图片列表失败", err)
 		return
 	}
 	dtos := make([]imageDTO, 0, len(items))
@@ -142,9 +144,9 @@ type imageStorageDTO struct {
 
 func (s *Server) listImageStorages(c *gin.Context) {
 	principal, _ := principalFrom(c)
-	items, err := s.services.Images.Storages(*principal.User)
+	items, err := s.svc(c).Images.Storages(*principal.User)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_storage_list_failed", "读取媒体存储列表失败")
+		writeInternalProblem(c, "image_storage_list_failed", "读取媒体存储列表失败", err)
 		return
 	}
 	result := make([]imageStorageDTO, 0, len(items))
@@ -159,13 +161,13 @@ func (s *Server) getImage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := s.services.Images.Get(id)
+	item, err := s.svc(c).Images.Get(id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_read_failed", "读取图片失败")
+		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -181,13 +183,13 @@ func (s *Server) deleteImage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := s.services.Images.Get(id)
+	item, err := s.svc(c).Images.Get(id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_read_failed", "读取图片失败")
+		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -195,13 +197,13 @@ func (s *Server) deleteImage(c *gin.Context) {
 		writeProblem(c, http.StatusForbidden, "image_delete_denied", "无权删除该图片")
 		return
 	}
-	err = s.services.Images.Delete(c.Request.Context(), id)
+	err = s.svc(c).Images.Delete(c.Request.Context(), id)
 	if errors.Is(err, services.ErrStorageDelete) {
 		writeProblem(c, http.StatusBadGateway, "storage_delete_failed", "物理文件删除失败，数据库记录已保留")
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_delete_failed", "删除图片失败")
+		writeInternalProblem(c, "image_delete_failed", "删除图片失败", err)
 		return
 	}
 	writeNoContent(c)
@@ -219,13 +221,13 @@ func (s *Server) changeSingleImageTag(c *gin.Context, add bool) {
 	if !ok {
 		return
 	}
-	item, err := s.services.Images.Get(imageID)
+	item, err := s.svc(c).Images.Get(imageID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_read_failed", "读取图片失败")
+		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -243,11 +245,11 @@ func (s *Server) changeSingleImageTag(c *gin.Context, add bool) {
 	} else {
 		removes = []int{tagID}
 	}
-	if err := s.services.Tags.UpdateImageTags([]int{imageID}, adds, removes); errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := s.svc(c).Tags.UpdateImageTags([]int{imageID}, adds, removes); errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "tag_not_found", "标签不存在")
 		return
 	} else if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_tag_update_failed", "修改图片标签失败")
+		writeInternalProblem(c, "image_tag_update_failed", "修改图片标签失败", err)
 		return
 	}
 	writeNoContent(c)
@@ -273,13 +275,13 @@ func (s *Server) patchImageTags(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "image_ids 及标签变更不能为空")
 		return
 	}
-	images, err := s.services.Images.GetMany(input.ImageIDs)
+	images, err := s.svc(c).Images.GetMany(input.ImageIDs)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "一个或多个图片不存在")
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_read_failed", "读取图片失败")
+		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -293,11 +295,11 @@ func (s *Server) patchImageTags(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.services.Tags.UpdateImageTags(input.ImageIDs, input.AddTagIDs, input.RemoveTagIDs); errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := s.svc(c).Tags.UpdateImageTags(input.ImageIDs, input.AddTagIDs, input.RemoveTagIDs); errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "resource_not_found", "一个或多个图片或标签不存在")
 		return
 	} else if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_tag_update_failed", "修改图片标签失败")
+		writeInternalProblem(c, "image_tag_update_failed", "修改图片标签失败", err)
 		return
 	}
 	writeData(c, http.StatusOK, gin.H{"image_ids": input.ImageIDs, "added_tag_ids": input.AddTagIDs, "removed_tag_ids": input.RemoveTagIDs}, nil)
@@ -344,9 +346,9 @@ func (s *Server) uploadImages(c *gin.Context) {
 		writeProblem(c, http.StatusUnsupportedMediaType, "unsupported_media_type", "图片上传必须使用 multipart/form-data")
 		return
 	}
-	setting, err := s.services.Settings.Get()
+	setting, err := s.svc(c).Settings.Get()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "upload_options_failed", "读取上传限制失败")
+		writeInternalProblem(c, "upload_options_failed", "读取上传限制失败", err)
 		return
 	}
 	maxSize := int64(setting.MaxFileSize)
@@ -404,12 +406,12 @@ func (s *Server) uploadImages(c *gin.Context) {
 		bucketID = value
 	}
 	principal, _ := principalFrom(c)
-	results, err := s.services.Uploads.UploadBatch(c, *principal.User, files, bucketID, tagIDs)
+	results, err := s.svc(c).Uploads.UploadBatch(c, *principal.User, files, bucketID, tagIDs)
 	if err != nil && writeUploadTargetProblem(c, err) {
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "upload_failed", "无法处理上传批次")
+		writeInternalProblem(c, "upload_failed", "无法处理上传批次", err)
 		return
 	}
 	items := make([]uploadFileDTO, 0, len(results))
@@ -423,7 +425,7 @@ func (s *Server) uploadImages(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{Code: code, Detail: detail}
 		} else {
-			record, readErr := s.services.Images.Get(result.ImageID)
+			record, readErr := s.svc(c).Images.Get(result.ImageID)
 			if readErr != nil {
 				dto.Error = &struct {
 					Code   string `json:"code"`
@@ -455,9 +457,9 @@ func (s *Server) importImage(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "bucket_id 和 tag_ids 必须为正整数")
 		return
 	}
-	setting, err := s.services.Settings.Get()
+	setting, err := s.svc(c).Settings.Get()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "upload_options_failed", "读取上传限制失败")
+		writeInternalProblem(c, "upload_options_failed", "读取上传限制失败", err)
 		return
 	}
 	maxFileSize := int64(setting.MaxFileSize)
@@ -473,9 +475,9 @@ func (s *Server) importImage(c *gin.Context) {
 	tagIDs := positiveUnique(input.TagIDs)
 	principal, _ := principalFrom(c)
 	// Authorization and storage checks run before any outbound request.
-	if err := s.services.Uploads.ResolveTargetBucket(*principal.User, setting, bucketID, tagIDs); err != nil {
+	if err := s.svc(c).Uploads.ResolveTargetBucket(*principal.User, setting, bucketID, tagIDs); err != nil {
 		if !writeUploadTargetProblem(c, err) {
-			writeProblem(c, http.StatusInternalServerError, "image_import_failed", "导入图片失败")
+			writeInternalProblem(c, "image_import_failed", "导入图片失败", err)
 		}
 		return
 	}
@@ -491,12 +493,12 @@ func (s *Server) importImage(c *gin.Context) {
 		return
 	}
 	defer form.RemoveAll()
-	results, err := s.services.Uploads.UploadBatch(c, *principal.User, []*multipart.FileHeader{header}, bucketID, tagIDs)
+	results, err := s.svc(c).Uploads.UploadBatch(c, *principal.User, []*multipart.FileHeader{header}, bucketID, tagIDs)
 	if err != nil && writeUploadTargetProblem(c, err) {
 		return
 	}
 	if err != nil || len(results) != 1 {
-		writeProblem(c, http.StatusInternalServerError, "image_import_failed", "导入图片失败")
+		writeInternalProblem(c, "image_import_failed", "导入图片失败", err)
 		return
 	}
 	if results[0].Error != nil {
@@ -507,9 +509,9 @@ func (s *Server) importImage(c *gin.Context) {
 		writeProblem(c, status, code, detail)
 		return
 	}
-	item, err := s.services.Images.Get(results[0].ImageID)
+	item, err := s.svc(c).Images.Get(results[0].ImageID)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "image_read_failed", "图片已导入但读取失败")
+		writeInternalProblem(c, "image_read_failed", "图片已导入但读取失败", err)
 		return
 	}
 	c.Header("Location", "/api/v1/images/"+itoa(item.Image.Id))
@@ -579,6 +581,12 @@ func uploadError(err error) (string, string, int) {
 		return "image_processing_busy", "图像处理繁忙，请稍后重试", http.StatusServiceUnavailable
 	case errors.Is(err, storageobject.ErrConflict):
 		return "storage_object_conflict", "对象名称冲突，请重试", http.StatusConflict
+	case errors.Is(err, services.ErrStorageCapacityExceeded):
+		return "storage_capacity_exceeded", "存储桶容量已满，无法保存文件", http.StatusConflict
+	case errors.Is(err, services.ErrStorageDisabled):
+		return "storage_disabled", "目标存储已停用，无法上传新文件", http.StatusConflict
+	case errors.Is(err, services.ErrStorageConfigChanged):
+		return "storage_config_changed", "存储配置已变更或存储桶已删除，请重试上传", http.StatusConflict
 	case errors.Is(err, images.ErrFileTooLarge):
 		return "file_too_large", "文件超过实际字节大小限制", http.StatusUnprocessableEntity
 	default:

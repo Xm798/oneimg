@@ -1,27 +1,20 @@
 package services
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
-	"oneimg/backend/utils/ftp"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/publicurl"
 	"oneimg/backend/utils/s3"
 	"oneimg/backend/utils/secureconfig"
-	"oneimg/backend/utils/webdav"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
 )
@@ -32,6 +25,7 @@ var (
 	ErrDefaultStorage         = errors.New("default storage cannot be modified")
 	ErrStorageInUseAsDefault  = errors.New("storage is the current upload default")
 	ErrStorageDisabled        = errors.New("storage is disabled")
+	ErrStorageConfigChanged   = errors.New("storage configuration changed during upload")
 	ErrStorageCapacity        = errors.New("storage capacity is invalid")
 	ErrPermissionDenied       = errors.New("permission denied")
 	ErrNewEndpointCredentials = errors.New("credentials required for new endpoint")
@@ -57,10 +51,16 @@ type StorageBucketSummary struct {
 	Filesystem *FilesystemMetrics
 }
 
+const (
+	defaultPurgeBatchSize = 200
+	purgeDeleteChunkSize  = 400
+)
+
 type StorageService struct {
 	db                *gorm.DB
 	uploadsPath       string
 	filesystemMetrics func(string) (*FilesystemMetrics, error)
+	purgeBatchSize    int
 }
 
 type StorageInput struct {
@@ -71,7 +71,28 @@ type StorageInput struct {
 }
 
 func NewStorageService(db *gorm.DB) *StorageService {
-	return &StorageService{db: db, uploadsPath: "uploads", filesystemMetrics: readFilesystemMetrics}
+	return &StorageService{
+		db:                db,
+		uploadsPath:       "uploads",
+		filesystemMetrics: readFilesystemMetrics,
+		purgeBatchSize:    defaultPurgeBatchSize,
+	}
+}
+
+func (s *StorageService) effectivePurgeBatchSize() int {
+	if s.purgeBatchSize > 0 {
+		return s.purgeBatchSize
+	}
+	return defaultPurgeBatchSize
+}
+
+func (s *StorageService) WithContext(ctx context.Context) *StorageService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
 }
 
 func (s *StorageService) List() ([]StorageBucketSummary, error) {
@@ -190,7 +211,11 @@ func validateStorageInput(input StorageInput, allowDefault bool) (StorageInput, 
 			}
 			continue
 		}
-		if strings.TrimSpace(secureconfig.GetString(input.Config, key)) == "" {
+		val, err := secureconfig.GetStringValue(input.Config, key)
+		if err != nil {
+			return input, err
+		}
+		if strings.TrimSpace(val) == "" {
 			return input, ErrStorageConfigInvalid
 		}
 	}
@@ -238,7 +263,7 @@ func (s *StorageService) Create(input StorageInput) (models.Buckets, error) {
 	if err != nil {
 		return models.Buckets{}, err
 	}
-	item := models.Buckets{Name: input.Name, Type: input.Type, Capacity: input.CapacityBytes, Config: config}
+	item := models.Buckets{Name: input.Name, Type: input.Type, Capacity: input.CapacityBytes, Config: config, ConfigVersion: 1}
 	if err := s.db.Create(&item).Error; err != nil {
 		return models.Buckets{}, err
 	}
@@ -252,12 +277,18 @@ func (s *StorageService) Update(id int, input StorageInput) (models.Buckets, err
 	if id == 1 {
 		return models.Buckets{}, ErrDefaultStorage
 	}
+	unlockBucket := lockBucket(id, true)
+	defer unlockBucket()
 	var existing models.Buckets
 	if err := s.db.First(&existing, id).Error; err != nil {
 		return existing, err
 	}
 	if input.Type != existing.Type {
 		return existing, ErrStorageTypeInvalid
+	}
+	oldConfig, err := secureconfig.DecryptBucketConfigValues(existing.Config)
+	if err != nil {
+		return existing, err
 	}
 	merged, err := mergeStorageConfig(existing, input.Config)
 	if err != nil {
@@ -271,15 +302,32 @@ func (s *StorageService) Update(id int, input StorageInput) (models.Buckets, err
 	if input.CapacityBytes > 0 && input.CapacityBytes < existing.Usage {
 		return existing, ErrStorageCapacity
 	}
+	identityChanged, err := storageIdentityChanged(existing.Type, oldConfig, input.Config)
+	if err != nil {
+		return existing, err
+	}
 	encrypted, err := secureconfig.EncryptBucketConfigValues(input.Config)
 	if err != nil {
 		return existing, err
 	}
-	changes := models.Buckets{Name: input.Name, Capacity: input.CapacityBytes, Config: encrypted}
-	if err := s.db.Model(&existing).Select("Name", "Capacity", "Config").Updates(&changes).Error; err != nil {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		changes := models.Buckets{Name: input.Name, Capacity: input.CapacityBytes, Config: encrypted}
+		if err := tx.Model(&existing).Select("Name", "Capacity", "Config").Updates(&changes).Error; err != nil {
+			return err
+		}
+		if identityChanged {
+			if err := tx.Model(&models.Buckets{}).Where("id = ?", id).
+				UpdateColumn("config_version", gorm.Expr("config_version + 1")).Error; err != nil {
+				return err
+			}
+		}
+		return tx.First(&existing, id).Error
+	})
+	if err != nil {
 		return existing, err
 	}
-	existing.Name, existing.Capacity, existing.Config = input.Name, input.CapacityBytes, secureconfig.MaskBucketConfigValues(encrypted)
+	s3.InvalidateClient(id)
+	existing.Config = secureconfig.MaskBucketConfigValues(encrypted)
 	return existing, nil
 }
 
@@ -290,6 +338,8 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 	if id == 1 {
 		return models.Buckets{}, ErrDefaultStorage
 	}
+	unlockBucket := lockBucket(id, true)
+	defer unlockBucket()
 	var bucket models.Buckets
 	if err := s.db.First(&bucket, id).Error; err != nil {
 		return bucket, err
@@ -309,12 +359,15 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 	if err != nil {
 		return bucket, err
 	}
+	s3.InvalidateClient(id)
 	bucket.Disabled = disabled
 	return bucket, nil
 }
 
 // Delete 删除存储及其图片记录、标签关联和用户授权。purgeObjects 为 false 时保留远端物理对象。
 func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) error {
+	baseDB := s.db
+	s = s.WithContext(ctx)
 	storageTopology.RLock()
 	defer storageTopology.RUnlock()
 	if id == 1 {
@@ -335,56 +388,192 @@ func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) 
 		return ErrStorageInUseAsDefault
 	}
 	if purgeObjects {
-		images, keys, err := bucketImageKeys(s.db, bucket)
-		if err != nil {
-			return err
-		}
-		unlock := lockObjects(keys)
-		defer unlock()
-		if err := purgeBucketObjects(ctx, s.db, bucket, images); err != nil {
+		if err := s.purgeBucketInBatches(ctx, baseDB, &bucket); err != nil {
 			return err
 		}
 	}
-	return s.deleteBucketRecords(id, bucket)
-}
-
-func bucketImageKeys(db *gorm.DB, bucket models.Buckets) ([]models.Image, []string, error) {
-	var images []models.Image
-	if err := db.Where("bucket_id = ?", bucket.Id).Find(&images).Error; err != nil {
-		return nil, nil, err
+	if err := s.deleteBucketRecords(id, bucket); err != nil {
+		return err
 	}
-	var keys []string
-	for _, image := range images {
-		imageKeys, err := imageObjectKeys(image, bucket)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
-		}
-		keys = append(keys, imageKeys...)
-	}
-	return images, keys, nil
-}
-
-// purgeBucketObjects 删除桶内未被其他记录引用的物理对象；调用方需持有对象锁。
-func purgeBucketObjects(ctx context.Context, db *gorm.DB, bucket models.Buckets, images []models.Image) error {
-	ids := make([]int, 0, len(images))
-	for _, image := range images {
-		ids = append(ids, image.Id)
-	}
-	deleted := map[string]bool{}
-	for _, image := range images {
-		target, err := unreferencedImageObjects(db, image, bucket, ids)
-		if err != nil {
-			return err
-		}
-		target, err = distinctDeletionTarget(target, bucket, deleted)
-		if err != nil {
-			return fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
-		}
-		if err := deleteStoredImage(ctx, target, bucket); err != nil {
-			return fmt.Errorf("%w: %v", ErrStorageDelete, err)
-		}
-	}
+	s3.InvalidateClient(id)
 	return nil
+}
+
+func (s *StorageService) purgeBucketInBatches(ctx context.Context, baseDB *gorm.DB, bucket *models.Buckets) error {
+	batchSize := s.effectivePurgeBatchSize()
+	disabledMarked := bucket.Disabled
+	for {
+		done, err := s.purgeOneBatch(ctx, baseDB, bucket, batchSize, &disabledMarked)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+}
+
+func (s *StorageService) purgeOneBatch(
+	ctx context.Context,
+	baseDB *gorm.DB,
+	bucket *models.Buckets,
+	batchSize int,
+	disabledMarked *bool,
+) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
+	}
+	var images []models.Image
+	if err := s.db.Where("bucket_id = ?", bucket.Id).Order("id ASC").Limit(batchSize).Find(&images).Error; err != nil {
+		return false, err
+	}
+	if len(images) == 0 {
+		return true, nil
+	}
+
+	batchIDs := make([]int, 0, len(images))
+	batchKeys := make([]string, 0, len(images)*3)
+	inBatchRefs := make(map[string]int, len(images)*3)
+	type imgKeys struct {
+		urlKey    string
+		thumbKey  string
+		posterKey string
+	}
+	imageKeyMap := make([]imgKeys, len(images))
+
+	for i, img := range images {
+		batchIDs = append(batchIDs, img.Id)
+		seenOnImage := make(map[string]struct{}, 3)
+		if img.Url != "" {
+			key, err := physicalIdentity(*bucket, img.Url)
+			if err != nil {
+				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+			}
+			imageKeyMap[i].urlKey = key
+			batchKeys = append(batchKeys, key)
+			seenOnImage[key] = struct{}{}
+		}
+		if strings.TrimSpace(img.Thumbnail) != "" {
+			key, err := physicalIdentity(*bucket, img.Thumbnail)
+			if err != nil {
+				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+			}
+			imageKeyMap[i].thumbKey = key
+			batchKeys = append(batchKeys, key)
+			seenOnImage[key] = struct{}{}
+		}
+		if strings.TrimSpace(img.Poster) != "" {
+			key, err := physicalIdentity(*bucket, img.Poster)
+			if err != nil {
+				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+			}
+			imageKeyMap[i].posterKey = key
+			batchKeys = append(batchKeys, key)
+			seenOnImage[key] = struct{}{}
+		}
+		for key := range seenOnImage {
+			inBatchRefs[key]++
+		}
+	}
+
+	if !*disabledMarked {
+		if err := s.db.Model(&models.Buckets{}).Where("id = ?", bucket.Id).Update("disabled", true).Error; err != nil {
+			return false, err
+		}
+		bucket.Disabled = true
+		*disabledMarked = true
+	}
+
+	unlock := lockObjects(batchKeys)
+	defer unlock()
+
+	var allBuckets []models.Buckets
+	if err := s.db.Find(&allBuckets).Error; err != nil {
+		return false, err
+	}
+	externallyReferenced, err := findReferencedPhysicalKeys(s.db, *bucket, images, batchIDs, allBuckets)
+	if err != nil {
+		return false, err
+	}
+
+	purged := make([]models.Image, 0, len(images))
+	for i, img := range images {
+		if err := ctx.Err(); err != nil {
+			if commitErr := commitPurgedImages(baseDB, bucket.Id, purged); commitErr != nil {
+				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
+			}
+			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
+		}
+
+		keys := imageKeyMap[i]
+		seenOnImage := make(map[string]struct{}, 3)
+		if keys.urlKey != "" {
+			seenOnImage[keys.urlKey] = struct{}{}
+		}
+		if keys.thumbKey != "" {
+			seenOnImage[keys.thumbKey] = struct{}{}
+		}
+		if keys.posterKey != "" {
+			seenOnImage[keys.posterKey] = struct{}{}
+		}
+		for key := range seenOnImage {
+			inBatchRefs[key]--
+		}
+
+		target := img
+		if keys.urlKey == "" || externallyReferenced[keys.urlKey] || inBatchRefs[keys.urlKey] > 0 {
+			target.Url = ""
+		}
+		if keys.thumbKey == "" || keys.thumbKey == keys.urlKey || externallyReferenced[keys.thumbKey] || inBatchRefs[keys.thumbKey] > 0 {
+			target.Thumbnail = ""
+		}
+		if keys.posterKey == "" || keys.posterKey == keys.urlKey || keys.posterKey == keys.thumbKey || externallyReferenced[keys.posterKey] || inBatchRefs[keys.posterKey] > 0 {
+			target.Poster = ""
+		}
+
+		if err := deleteStoredImage(ctx, target, *bucket); err != nil {
+			if commitErr := commitPurgedImages(baseDB, bucket.Id, purged); commitErr != nil {
+				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
+			}
+			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
+		}
+		purged = append(purged, img)
+	}
+
+	if err := commitPurgedImages(baseDB, bucket.Id, purged); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+func commitPurgedImages(baseDB *gorm.DB, bucketID int, purged []models.Image) error {
+	if len(purged) == 0 {
+		return nil
+	}
+	purgedIDs := make([]int, 0, len(purged))
+	var freedBytes uint64
+	for _, img := range purged {
+		purgedIDs = append(purgedIDs, img.Id)
+		freedBytes += imageStorageBytes(img)
+	}
+	commitCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return baseDB.WithContext(commitCtx).Transaction(func(tx *gorm.DB) error {
+		for start := 0; start < len(purgedIDs); start += purgeDeleteChunkSize {
+			end := start + purgeDeleteChunkSize
+			if end > len(purgedIDs) {
+				end = len(purgedIDs)
+			}
+			chunk := purgedIDs[start:end]
+			if err := tx.Where("image_id IN ?", chunk).Delete(&models.ImageToTags{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("id IN ?", chunk).Delete(&models.Image{}).Error; err != nil {
+				return err
+			}
+		}
+		return decrementBucketUsage(tx, bucketID, freedBytes)
+	})
 }
 
 func (s *StorageService) deleteBucketRecords(id int, bucket models.Buckets) error {
@@ -426,6 +615,7 @@ func (s *StorageService) deleteBucketRecords(id int, bucket models.Buckets) erro
 }
 
 func (s *StorageService) TestConnection(ctx context.Context, actor models.User, input StorageInput, existingID *int) (string, error) {
+	s = s.WithContext(ctx)
 	canUpdate := models.Can(actor, "storage:update")
 	if (existingID != nil && !canUpdate) || (existingID == nil && !models.Can(actor, "storage:create") && !canUpdate) {
 		return "", ErrPermissionDenied
@@ -458,68 +648,13 @@ func (s *StorageService) TestConnection(ctx context.Context, actor models.User, 
 		return "", err
 	}
 	bucket := models.Buckets{Name: input.Name, Type: input.Type, Capacity: input.CapacityBytes, Config: input.Config}
-	switch bucket.Type {
-	case "default":
-		if err := os.MkdirAll("uploads", 0755); err != nil {
-			return "", err
+	store, err := storage.DefaultFactory.Open(bucket)
+	if err != nil {
+		if errors.Is(err, storage.ErrUnsupportedStorageType) {
+			return "", ErrStorageTypeInvalid
 		}
-		file, err := os.CreateTemp("uploads", ".oneimg-storage-test-*")
-		if err != nil {
-			return "", err
-		}
-		name := file.Name()
-		defer os.Remove(name)
-		if _, err := file.WriteString("oneimg storage test"); err != nil {
-			file.Close()
-			return "", err
-		}
-		if err := file.Close(); err != nil {
-			return "", err
-		}
-		return "local storage is writable", nil
-	case "s3", "r2":
-		client, err := s3.NewS3Client(models.Settings{}, bucket)
-		if err != nil {
-			return "", err
-		}
-		bucketName := utilsBuckets.ConvertToS3Bucket(bucket.Config).S3Bucket
-		if bucket.Type == "r2" {
-			bucketName = utilsBuckets.ConvertToR2Bucket(bucket.Config).R2Bucket
-		}
-		key := ".oneimg-connection-test/" + uuid.NewString() + ".txt"
-		if _, err := client.PutObject(ctx, &awss3.PutObjectInput{Bucket: aws.String(bucketName), Key: aws.String(key), Body: bytes.NewReader([]byte("oneimg storage test"))}); err != nil {
-			return "", err
-		}
-		if _, err := client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(bucketName), Key: aws.String(key)}); err != nil {
-			return "", err
-		}
-		return "object write and delete succeeded", nil
-	case "ftp":
-		config := utilsBuckets.ConvertToFTPBucket(bucket.Config)
-		client := ftp.NewFTPUtil(ftp.FTPConfig{Host: config.FTPHost, Port: config.FTPPort, User: config.FTPUser, Password: config.FTPPass, Timeout: 10})
-		defer client.Close()
-		path := ".oneimg-connection-test-" + uuid.NewString() + ".txt"
-		if err := client.UploadImage(path, []byte("oneimg storage test"), "text/plain"); err != nil {
-			return "", err
-		}
-		if err := client.DeleteImage(path); err != nil {
-			return "", err
-		}
-		return "file write and delete succeeded", nil
-	case "webdav":
-		config := utilsBuckets.ConvertToWebDavBucket(bucket.Config)
-		client := webdav.Client(webdav.Config{BaseURL: config.WebdavURL, Username: config.WebdavUser, Password: config.WebdavPass, Timeout: 10 * time.Second})
-		path := "/.oneimg-connection-test-" + uuid.NewString() + ".txt"
-		if err := client.WebDAVUpload(ctx, path, bytes.NewReader([]byte("oneimg storage test"))); err != nil {
-			return "", err
-		}
-		if err := client.WebDAVDelete(ctx, path); err != nil {
-			return "", err
-		}
-		return "file write and delete succeeded", nil
-	default:
-		return "", ErrStorageTypeInvalid
+		return "", err
 	}
+	defer store.Close()
+	return store.TestConnection(ctx)
 }
-
-var _ = gorm.ErrRecordNotFound

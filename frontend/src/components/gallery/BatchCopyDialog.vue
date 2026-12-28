@@ -32,7 +32,7 @@ const copy = async () => {
   <UiDialog
     v-model:open="open"
     :title="`复制 ${images.length} 条链接`"
-    description="每行一条。「动图式 HTML」会把视频输出为自动播放、循环、静音的 video 标签，图片按普通 HTML 输出。"
+    description="每行一条。「动图式 HTML」会把视频输出为静音循环 video 标签，把带首帧图的动图输出为首帧 + data-animated-src 的 img 标签，普通静图按标准 HTML 输出。"
     icon="ri-file-copy-line"
     wide
   >

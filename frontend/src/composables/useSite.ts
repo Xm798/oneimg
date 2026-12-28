@@ -51,7 +51,9 @@ const applyFavicon = (value: string) => {
 
 let loading: Promise<Readonly<SiteConfig>> | null = null
 
-/** 读取公开的站点信息，整个页面生命周期只请求一次；失败时沿用默认值 */
+let failureNotified = false
+
+/** 读取公开的站点信息，成功后缓存；失败时沿用默认值，下次导航再试，只提示一次 */
 export const loadSiteConfig = () => {
   loading ??= (async () => {
     try {
@@ -72,8 +74,10 @@ export const loadSiteConfig = () => {
       setMetaTag('keywords', site.keywords)
       applyFavicon(site.icon)
     } catch (error) {
+      loading = null
       console.error('获取站点信息失败:', error)
-      toast.error(error instanceof Error ? error.message : '获取站点信息失败：网络异常')
+      if (!failureNotified) toast.error(error instanceof Error ? error.message : '获取站点信息失败：网络异常')
+      failureNotified = true
     }
     return readonly(site)
   })()

@@ -57,7 +57,7 @@ func (s *Server) updateMyAvatar(c *gin.Context) {
 	if err == nil {
 		actor, _ := currentUser(c)
 		var user models.User
-		if user, err = s.services.Avatars.Set(ctx, actor.ID, data); err == nil {
+		if user, err = s.svc(c).Avatars.Set(ctx, actor.ID, data); err == nil {
 			writeData(c, http.StatusOK, toUserDTO(user), nil)
 			return
 		}
@@ -72,18 +72,18 @@ func (s *Server) updateMyAvatar(c *gin.Context) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		writeProblem(c, http.StatusNotFound, "user_not_found", "用户不存在")
 	default:
-		writeProblem(c, http.StatusInternalServerError, "avatar_update_failed", "保存头像失败")
+		writeInternalProblem(c, "avatar_update_failed", "保存头像失败", err)
 	}
 }
 
 func (s *Server) deleteMyAvatar(c *gin.Context) {
 	actor, _ := currentUser(c)
-	user, err := s.services.Avatars.Remove(actor.ID)
+	user, err := s.svc(c).Avatars.Remove(actor.ID)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		writeProblem(c, http.StatusNotFound, "user_not_found", "用户不存在")
 	case err != nil:
-		writeProblem(c, http.StatusInternalServerError, "avatar_update_failed", "移除头像失败")
+		writeInternalProblem(c, "avatar_update_failed", "移除头像失败", err)
 	default:
 		writeData(c, http.StatusOK, toUserDTO(user), nil)
 	}
@@ -107,7 +107,7 @@ func (s *Server) getUserAvatar(c *gin.Context) {
 			return
 		}
 	}
-	file, version, err := s.services.Avatars.Open(id)
+	file, version, err := s.svc(c).Avatars.Open(id)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		writeProblem(c, http.StatusNotFound, "user_not_found", "用户不存在")
@@ -116,13 +116,13 @@ func (s *Server) getUserAvatar(c *gin.Context) {
 		writeProblem(c, http.StatusNotFound, "avatar_not_found", "该用户没有上传头像")
 		return
 	case err != nil:
-		writeProblem(c, http.StatusInternalServerError, "avatar_read_failed", "读取头像失败")
+		writeInternalProblem(c, "avatar_read_failed", "读取头像失败", err)
 		return
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "avatar_read_failed", "读取头像失败")
+		writeInternalProblem(c, "avatar_read_failed", "读取头像失败", err)
 		return
 	}
 	header := c.Writer.Header()

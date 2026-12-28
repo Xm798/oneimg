@@ -18,8 +18,9 @@ services:
       PGID: ${PGID:-1000}
       TZ: ${TZ:-Asia/Shanghai}
       APP_URL: ${APP_URL:-http://localhost:8080}
-      PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
-      PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
+      # 仅在需要通过环境变量覆盖 data/.env 中的 Passkey 配置时取消注释，避免空值覆盖已有配置
+      # PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
+      # PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
       PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-OneImg}
       # 连接已有的 PostgreSQL 16–18 时启用以下两行，见 docs/deployment.md#连接已有-postgresql
       # DB_TYPE: postgres

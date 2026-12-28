@@ -48,7 +48,7 @@ func (s *Server) passkeyLoginOptions(c *gin.Context) {
 	}
 	options, data, err := client.BeginDiscoverableLogin()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_login_options_failed", "无法生成 Passkey 登录挑战")
+		writeInternalProblem(c, "passkey_login_options_failed", "无法生成 Passkey 登录挑战", err)
 		return
 	}
 	if err := savePasskeyCeremony(c, passkeyLoginKey, passkeyCeremony{Session: *data}); err != nil {
@@ -73,7 +73,7 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 		return
 	}
 	user, credential, err := client.FinishPasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
-		return s.services.Passkeys.LoginUser(rawID, userHandle)
+		return s.svc(c).Passkeys.LoginUser(rawID, userHandle)
 	}, ceremony.Session, c.Request)
 	if err != nil || credential == nil {
 		log.Print("Passkey 登录校验失败")
@@ -85,16 +85,16 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录失败")
 		return
 	}
-	if err := s.services.Passkeys.UpdateLoginCredential(passkeyUser.Account.ID, credential); err != nil {
+	if err := s.svc(c).Passkeys.UpdateLoginCredential(passkeyUser.Account.ID, credential); err != nil {
 		writeProblem(c, http.StatusUnauthorized, "passkey_login_failed", "Passkey 登录失败")
 		return
 	}
 	if err := s.establishSession(c, &passkeyUser.Account); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "session_save_failed", "无法保存登录会话")
+		writeInternalProblem(c, "session_save_failed", "无法保存登录会话", err)
 		return
 	}
 	if err := s.issueCSRFCookie(c); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "csrf_token_failed", "无法初始化安全会话")
+		writeInternalProblem(c, "csrf_token_failed", "无法初始化安全会话", err)
 		return
 	}
 	writeData(c, http.StatusOK, toUserDTO(passkeyUser.Account), nil)
@@ -102,9 +102,9 @@ func (s *Server) passkeyLoginVerify(c *gin.Context) {
 
 func (s *Server) listPasskeys(c *gin.Context) {
 	user, _ := currentUser(c)
-	items, err := s.services.Passkeys.List(user.ID)
+	items, err := s.svc(c).Passkeys.List(user.ID)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_list_failed", "读取 Passkey 失败")
+		writeInternalProblem(c, "passkey_list_failed", "读取 Passkey 失败", err)
 		return
 	}
 	result := make([]passkeyDTO, 0, len(items))
@@ -128,13 +128,13 @@ func (s *Server) passkeyRegistrationOptions(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	passkeyUser, name, err := s.services.Passkeys.PrepareRegistration(user.ID, input.Name, input.CurrentPassword)
+	passkeyUser, name, err := s.svc(c).Passkeys.PrepareRegistration(user.ID, input.Name, input.CurrentPassword)
 	if handlePasskeyServiceError(c, err) {
 		return
 	}
 	options, data, err := client.BeginRegistration(passkeyUser, webauthn.WithExclusions(webauthn.Credentials(passkeyUser.Credentials).CredentialDescriptors()))
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_options_failed", "无法生成 Passkey 注册挑战")
+		writeInternalProblem(c, "passkey_options_failed", "无法生成 Passkey 注册挑战", err)
 		return
 	}
 	if err := savePasskeyCeremony(c, passkeyRegistrationKey, passkeyCeremony{Session: *data, UserID: user.ID, Name: name}); err != nil {
@@ -159,9 +159,9 @@ func (s *Server) passkeyRegistrationVerify(c *gin.Context) {
 		writeProblem(c, http.StatusBadRequest, "passkey_registration_expired", "Passkey 注册请求已过期")
 		return
 	}
-	passkeyUser, err := s.services.Passkeys.BuildUser(user.ID)
+	passkeyUser, err := s.svc(c).Passkeys.BuildUser(user.ID)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_registration_failed", "读取 Passkey 失败")
+		writeInternalProblem(c, "passkey_registration_failed", "读取 Passkey 失败", err)
 		return
 	}
 	credential, err := client.FinishRegistration(passkeyUser, ceremony.Session, c.Request)
@@ -169,13 +169,13 @@ func (s *Server) passkeyRegistrationVerify(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "passkey_registration_failed", "Passkey 注册验证失败")
 		return
 	}
-	item, err := s.services.Passkeys.Create(user.ID, ceremony.Name, credential)
+	item, err := s.svc(c).Passkeys.Create(user.ID, ceremony.Name, credential)
 	if err != nil {
 		if errors.Is(err, services.ErrPasskeyLimit) || errors.Is(err, services.ErrPasskeyNameConflict) {
 			writeProblem(c, http.StatusConflict, "passkey_conflict", "Passkey 已存在或已达到数量限制")
 			return
 		}
-		writeProblem(c, http.StatusInternalServerError, "passkey_save_failed", "保存 Passkey 失败")
+		writeInternalProblem(c, "passkey_save_failed", "保存 Passkey 失败", err)
 		return
 	}
 	c.Header("Location", "/api/v1/me/passkeys/"+itoa(int(item.ID)))
@@ -194,7 +194,7 @@ func (s *Server) renamePasskey(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	item, err := s.services.Passkeys.Rename(user.ID, id, input.Name)
+	item, err := s.svc(c).Passkeys.Rename(user.ID, id, input.Name)
 	if errors.Is(err, services.ErrPasskeyNameInvalid) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "设备名称长度必须为 1-50 个字符")
 		return
@@ -208,7 +208,7 @@ func (s *Server) renamePasskey(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_update_failed", "更新 Passkey 失败")
+		writeInternalProblem(c, "passkey_update_failed", "更新 Passkey 失败", err)
 		return
 	}
 	writeData(c, http.StatusOK, toPasskeyDTO(item), nil)
@@ -226,7 +226,7 @@ func (s *Server) revokePasskey(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	err := s.services.Passkeys.Revoke(user.ID, id, input.CurrentPassword)
+	err := s.svc(c).Passkeys.Revoke(user.ID, id, input.CurrentPassword)
 	if errors.Is(err, services.ErrCurrentPassword) {
 		writeProblem(c, http.StatusUnauthorized, "current_password_invalid", "当前密码错误")
 		return
@@ -236,7 +236,7 @@ func (s *Server) revokePasskey(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "passkey_revoke_failed", "撤销 Passkey 失败")
+		writeInternalProblem(c, "passkey_revoke_failed", "撤销 Passkey 失败", err)
 		return
 	}
 	writeNoContent(c)
@@ -258,7 +258,7 @@ func handlePasskeyServiceError(c *gin.Context, err error) bool {
 	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, services.ErrAccountDisabled):
 		writeProblem(c, http.StatusUnauthorized, "invalid_session", "用户不存在或已停用")
 	default:
-		writeProblem(c, http.StatusInternalServerError, "passkey_options_failed", "读取 Passkey 失败")
+		writeInternalProblem(c, "passkey_options_failed", "读取 Passkey 失败", err)
 	}
 	return true
 }
@@ -278,7 +278,7 @@ func writeCeremonySaveError(c *gin.Context, err error, detail string) {
 		writeProblem(c, http.StatusUnauthorized, "invalid_session", "登录会话已失效")
 		return
 	}
-	writeProblem(c, http.StatusInternalServerError, "passkey_session_failed", detail)
+	writeInternalProblem(c, "passkey_session_failed", detail, err)
 }
 
 // consumePasskeyCeremony removes the ceremony from the store without writing a

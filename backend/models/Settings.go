@@ -7,6 +7,7 @@ type Settings struct {
 	OriginalImage    bool   `gorm:"column:original_image;default:false" json:"original_image"`         // 是否保存原图（默认保存）
 	SaveWebp         bool   `gorm:"column:save_webp;default:true" json:"save_webp"`                    // 是否保存webp格式（默认保存）
 	Thumbnail        bool   `gorm:"column:thumbnail;default:true" json:"thumbnail"`                    // 是否生成缩略图（默认生成）
+	AnimatedPoster   bool   `gorm:"column:animated_poster;default:true" json:"animated_poster"`        // 动图是否生成首帧静图（默认生成）
 	StartRegister    bool   `gorm:"column:start_register;default:false" json:"start_register"`         // 是否开放普通用户注册
 	StartAPI         bool   `gorm:"column:start_api;default:false" json:"-"`                           // 仅保留用于破坏性升级清理
 	APIToken         string `gorm:"column:api_token;default:''" json:"-"`                              // 仅保留用于破坏性升级清理

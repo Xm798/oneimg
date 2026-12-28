@@ -37,7 +37,7 @@ COPY main.go ./
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 # 编译后端应用（启用CGO支持webp）
-RUN CGO_ENABLED=1 GOOS=linux go build -a -installsuffix cgo -o main ./main.go
+RUN CGO_ENABLED=1 GOOS=linux go build -trimpath -o main ./main.go
 
 
 # 阶段3：最终运行环境
@@ -56,14 +56,13 @@ WORKDIR /app
 # 从后端构建阶段复制二进制文件
 COPY --from=backend-builder /app/main ./
 
-# 复制前端构建产物
-COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
-
 # 根据 PUID/PGID 修正持久化目录权限并降权启动应用
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # 暴露端口
 EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1
 
 # 运行应用
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

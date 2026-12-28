@@ -110,7 +110,17 @@ func inspectConfig(data []byte) (image.Config, string, bool, error) {
 	if err != nil || (format != "jpeg" && format != "png" && format != "gif") {
 		return image.Config{}, "", false, ErrUnsupportedFormat
 	}
-	return cfg, format, false, validateDimensions(cfg.Width, cfg.Height)
+	if err := validateDimensions(cfg.Width, cfg.Height); err != nil {
+		return image.Config{}, "", false, err
+	}
+	if format == "gif" {
+		animated, err := isAnimatedGIF(data)
+		if err != nil {
+			return image.Config{}, "", false, err
+		}
+		return cfg, format, animated, nil
+	}
+	return cfg, format, false, nil
 }
 
 type riffChunk struct {

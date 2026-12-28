@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -12,12 +13,13 @@ import (
 
 	"gorm.io/gorm"
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/ftp"
 	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/storageobject"
 )
 
-// Endpoint changes must not race a reference snapshot or redirect an in-flight upload's record.
+// Endpoint changes must not race a cross-bucket reference snapshot during deletion.
 var storageTopology sync.RWMutex
 
 type identityLock struct {
@@ -104,68 +106,17 @@ func lockObjects(keys []string) func() {
 	}
 }
 
-func localObjectPath(value string) string {
-	return storageobject.LocalPath(value)
-}
-
 func physicalIdentity(bucket models.Buckets, key string) (string, error) {
-	if bucket.Type == "default" {
-		full, err := filepath.Abs(localObjectPath(key))
-		return "local:" + full, err
-	}
-	get := func(key string) string { return secureconfig.GetString(bucket.Config, key) }
-	if bucket.Type == "s3" || bucket.Type == "r2" {
-		prefix := bucket.Type
-		endpoint, err := normalizedPhysicalEndpoint(get(prefix + "_endpoint"))
-		if err != nil || get(prefix+"_bucket") == "" {
-			return "", errors.New("unknown physical bucket identity")
-		}
-		return "object:" + endpoint + "/" + get(prefix+"_bucket") + "/" + strings.TrimPrefix(key, "/"), nil
-	}
-	if bucket.Type == "webdav" {
-		u, err := url.Parse(get("webdav_url"))
-		if err != nil {
-			return "", err
-		}
-		endpoint, err := normalizedPhysicalEndpoint(u.Scheme + "://" + u.Host)
-		if err != nil {
-			return "", err
-		}
-		return "webdav:" + endpoint + path.Clean("/"+strings.Trim(u.Path, "/")+"/"+strings.ReplaceAll(key, "\\", "/")), nil
-	}
-	if bucket.Type == "ftp" {
-		host := strings.ToLower(get("ftp_host"))
-		port := secureconfig.GetInt(bucket.Config, "ftp_port")
-		if port == 0 {
-			port = 21
-		}
-		if host == "" {
-			return "", errors.New("unknown FTP identity")
-		}
-		// Ignore account identity conservatively: different accounts may expose the same filesystem.
-		return "ftp:" + host + ":" + strconv.Itoa(port) + "/" + ftp.ObjectPath(key), nil
-	}
-	return "", errors.New("unsupported physical identity")
+	return storage.PhysicalIdentity(bucket, key)
 }
 
 func normalizedPhysicalEndpoint(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", errors.New("invalid physical endpoint")
-	}
-	host := strings.ToLower(u.Host)
-	if (u.Scheme == "http" && u.Port() == "80") || (u.Scheme == "https" && u.Port() == "443") {
-		host = strings.ToLower(u.Hostname())
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]"
-		}
-	}
-	return u.Scheme + "://" + host + strings.TrimRight(u.EscapedPath(), "/"), nil
+	return storage.NormalizedPhysicalEndpoint(raw)
 }
 
 func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error) {
 	var keys []string
-	for _, value := range []string{image.Url, image.Thumbnail} {
+	for _, value := range []string{image.Url, image.Thumbnail, image.Poster} {
 		if value == "" {
 			continue
 		}
@@ -178,40 +129,283 @@ func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error
 	return keys, nil
 }
 
+const (
+	refLookupCandidateChunkSize = 400
+	refLookupExcludedSQLMax     = 250
+)
+
+type physicalNamespace struct {
+	family      string
+	endpoint    string
+	bucket      string
+	basePath    string
+	rawBasePath string
+}
+
+func sameStorageFamily(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return (a == "s3" || a == "r2") && (b == "s3" || b == "r2")
+}
+
+func bucketPhysicalNamespace(bucket models.Buckets) (physicalNamespace, error) {
+	if bucket.Type == "default" {
+		return physicalNamespace{family: "default"}, nil
+	}
+	get := func(key string) string { return secureconfig.GetString(bucket.Config, key) }
+	if bucket.Type == "s3" || bucket.Type == "r2" {
+		prefix := bucket.Type
+		endpoint, err := normalizedPhysicalEndpoint(get(prefix + "_endpoint"))
+		bucketName := get(prefix + "_bucket")
+		if err != nil || bucketName == "" {
+			return physicalNamespace{}, errors.New("unknown physical bucket identity")
+		}
+		return physicalNamespace{family: "object", endpoint: endpoint, bucket: bucketName}, nil
+	}
+	if bucket.Type == "webdav" {
+		u, err := url.Parse(get("webdav_url"))
+		if err != nil {
+			return physicalNamespace{}, err
+		}
+		endpoint, err := normalizedPhysicalEndpoint(u.Scheme + "://" + u.Host)
+		if err != nil {
+			return physicalNamespace{}, err
+		}
+		rawBase := strings.Trim(u.Path, "/")
+		return physicalNamespace{
+			family:      "webdav",
+			endpoint:    endpoint,
+			basePath:    path.Clean("/" + rawBase),
+			rawBasePath: rawBase,
+		}, nil
+	}
+	if bucket.Type == "ftp" {
+		host := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(get("ftp_host")), "["), "]"))
+		port := secureconfig.GetInt(bucket.Config, "ftp_port")
+		if port == 0 {
+			port = 21
+		}
+		if host == "" {
+			return physicalNamespace{}, errors.New("unknown FTP identity")
+		}
+		return physicalNamespace{family: "ftp", endpoint: net.JoinHostPort(host, strconv.Itoa(port))}, nil
+	}
+	return physicalNamespace{}, errors.New("unsupported physical identity")
+}
+
+func (n physicalNamespace) sharesNamespace(other physicalNamespace) bool {
+	if n.family != other.family {
+		return false
+	}
+	switch n.family {
+	case "default":
+		return true
+	case "object":
+		return n.endpoint == other.endpoint && n.bucket == other.bucket
+	case "webdav", "ftp":
+		return n.endpoint == other.endpoint
+	default:
+		return false
+	}
+}
+
+func candidateColumnValues(targetNS physicalNamespace, targetRaw string, ownerNS physicalNamespace) []string {
+	var out []string
+	add := func(v string) {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	switch targetNS.family {
+	case "default":
+		rel, err := storageobject.SafeLocalPath(targetRaw)
+		if err == nil {
+			clean := filepath.ToSlash(rel)
+			add(clean)
+			add("/" + clean)
+			if strings.HasPrefix(clean, "data/thumbnails/") {
+				thumbRel := strings.TrimPrefix(clean, "data/")
+				add(thumbRel)
+				add("/" + thumbRel)
+			}
+		}
+		add(targetRaw)
+	case "object":
+		trimmed := strings.TrimPrefix(targetRaw, "/")
+		add(trimmed)
+		add("/" + trimmed)
+		add(targetRaw)
+	case "webdav":
+		targetFull := path.Clean("/" + targetNS.rawBasePath + "/" + strings.ReplaceAll(targetRaw, "\\", "/"))
+		if ownerNS.basePath == "/" {
+			rel := strings.TrimPrefix(targetFull, "/")
+			if rel != "" {
+				add(rel)
+				add("/" + rel)
+			} else {
+				add("/")
+			}
+		} else if strings.HasPrefix(targetFull, ownerNS.basePath+"/") {
+			rel := strings.TrimPrefix(targetFull, ownerNS.basePath+"/")
+			add(rel)
+			add("/" + rel)
+		} else if targetFull == ownerNS.basePath {
+			add("/")
+		}
+		if ownerNS.basePath == targetNS.basePath {
+			add(targetRaw)
+		}
+	case "ftp":
+		objPath := ftp.ObjectPath(targetRaw)
+		add(objPath)
+		add("/" + objPath)
+		add(targetRaw)
+	}
+	return out
+}
+
+// findReferencedPhysicalKeys checks whether any non-excluded image row across all matching buckets
+// still references the physical objects of images in bucket, using bounded indexed queries.
+func findReferencedPhysicalKeys(
+	db *gorm.DB,
+	bucket models.Buckets,
+	images []models.Image,
+	excludedIDs []int,
+	allBuckets []models.Buckets,
+) (map[string]bool, error) {
+	targetKeySet := make(map[string]bool, len(images)*3)
+	targetValues := make([]string, 0, len(images)*3)
+	seenTargetVal := make(map[string]struct{}, len(images)*3)
+	for _, img := range images {
+		for _, value := range []string{img.Url, img.Thumbnail, img.Poster} {
+			if value == "" {
+				continue
+			}
+			key, err := physicalIdentity(bucket, value)
+			if err != nil {
+				return nil, err
+			}
+			targetKeySet[key] = true
+			if _, ok := seenTargetVal[value]; !ok {
+				seenTargetVal[value] = struct{}{}
+				targetValues = append(targetValues, value)
+			}
+		}
+	}
+	referenced := make(map[string]bool)
+	if len(targetKeySet) == 0 {
+		return referenced, nil
+	}
+
+	targetNS, err := bucketPhysicalNamespace(bucket)
+	if err != nil {
+		return nil, err
+	}
+
+	ownerByID := make(map[int]models.Buckets)
+	candidateSet := make(map[string]struct{}, len(targetValues)*4)
+	candidateValues := make([]string, 0, len(targetValues)*4)
+
+	for _, owner := range allBuckets {
+		if !sameStorageFamily(bucket.Type, owner.Type) {
+			continue
+		}
+		ownerNS, nsErr := bucketPhysicalNamespace(owner)
+		if nsErr != nil {
+			var probe models.Image
+			probeErr := db.Select("id").Where("bucket_id = ?", owner.Id).Limit(1).Take(&probe).Error
+			if probeErr == nil {
+				return nil, nsErr
+			}
+			if !errors.Is(probeErr, gorm.ErrRecordNotFound) {
+				return nil, probeErr
+			}
+			continue
+		}
+		if !targetNS.sharesNamespace(ownerNS) {
+			continue
+		}
+		ownerMatched := false
+		for _, rawVal := range targetValues {
+			for _, cand := range candidateColumnValues(targetNS, rawVal, ownerNS) {
+				ownerMatched = true
+				if _, ok := candidateSet[cand]; !ok {
+					candidateSet[cand] = struct{}{}
+					candidateValues = append(candidateValues, cand)
+				}
+			}
+		}
+		if ownerMatched {
+			ownerByID[owner.Id] = owner
+		}
+	}
+
+	if len(ownerByID) == 0 || len(candidateValues) == 0 {
+		return referenced, nil
+	}
+
+	excludedSet := make(map[int]struct{}, len(excludedIDs))
+	for _, id := range excludedIDs {
+		excludedSet[id] = struct{}{}
+	}
+	useSQLExclude := len(excludedIDs) > 0 && len(excludedIDs) <= refLookupExcludedSQLMax
+
+	// Buckets are filtered in Go: a bucket_id condition could make the planner
+	// scan a whole bucket instead of using the selective path indexes.
+	for cStart := 0; cStart < len(candidateValues); cStart += refLookupCandidateChunkSize {
+		cEnd := cStart + refLookupCandidateChunkSize
+		if cEnd > len(candidateValues) {
+			cEnd = len(candidateValues)
+		}
+		candChunk := candidateValues[cStart:cEnd]
+
+		for _, column := range []string{"url", "thumbnail", "poster"} {
+			var rows []models.Image
+			query := db.Select("id", "bucket_id", "url", "thumbnail", "poster").
+				Where(column+" IN ?", candChunk)
+			if useSQLExclude {
+				query = query.Where("id NOT IN ?", excludedIDs)
+			}
+			if err := query.Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				if _, skip := excludedSet[row.Id]; skip {
+					continue
+				}
+				owner, ok := ownerByID[row.BucketId]
+				if !ok {
+					continue
+				}
+				keys, err := imageObjectKeys(row, owner)
+				if err != nil {
+					return nil, err
+				}
+				for _, key := range keys {
+					if targetKeySet[key] {
+						referenced[key] = true
+					}
+				}
+			}
+		}
+	}
+
+	return referenced, nil
+}
+
 // Cross-check both columns and all logical buckets: a legacy key may be shared across owners.
 func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buckets, excluded []int) (models.Image, error) {
-	target := image
-	var records []models.Image
-	if err := db.Where("id NOT IN ?", excluded).Find(&records).Error; err != nil {
-		return target, err
-	}
 	var buckets []models.Buckets
 	if err := db.Find(&buckets).Error; err != nil {
-		return target, err
+		return image, err
 	}
-	byID := map[int]models.Buckets{}
-	for _, item := range buckets {
-		byID[item.Id] = item
+	referenced, err := findReferencedPhysicalKeys(db, bucket, []models.Image{image}, excluded, buckets)
+	if err != nil {
+		return image, err
 	}
-	live := map[string]bool{}
-	for _, record := range records {
-		owner, ok := byID[record.BucketId]
-		if !ok {
-			continue
-		}
-		objectStorage := func(kind string) bool { return kind == "s3" || kind == "r2" }
-		if owner.Type != bucket.Type && !(objectStorage(owner.Type) && objectStorage(bucket.Type)) {
-			continue
-		}
-		keys, err := imageObjectKeys(record, owner)
-		if err != nil {
-			return target, err
-		}
-		for _, key := range keys {
-			live[key] = true
-		}
-	}
-	for _, field := range []*string{&target.Url, &target.Thumbnail} {
+	target := image
+	for _, field := range []*string{&target.Url, &target.Thumbnail, &target.Poster} {
 		if *field == "" {
 			continue
 		}
@@ -219,7 +413,7 @@ func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buc
 		if err != nil {
 			return target, err
 		}
-		if live[key] {
+		if referenced[key] {
 			*field = ""
 		}
 	}
@@ -227,7 +421,7 @@ func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buc
 }
 
 func distinctDeletionTarget(image models.Image, bucket models.Buckets, seen map[string]bool) (models.Image, error) {
-	for _, field := range []*string{&image.Url, &image.Thumbnail} {
+	for _, field := range []*string{&image.Url, &image.Thumbnail, &image.Poster} {
 		if *field == "" {
 			continue
 		}

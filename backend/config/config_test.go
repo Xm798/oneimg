@@ -117,3 +117,76 @@ func TestNewConfigDoesNotInventEphemeralConfigSecret(t *testing.T) {
 		t.Fatal("missing CONFIG_SECRET was replaced by an ephemeral secret")
 	}
 }
+
+func TestEnsureEnvPathHandlesDirectoriesSafely(t *testing.T) {
+	t.Run("missing path", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), ".env")
+		exists, err := ensureEnvPath(target)
+		if err != nil || exists {
+			t.Fatalf("ensureEnvPath(missing) = (%v, %v), want (false, nil)", exists, err)
+		}
+	})
+
+	t.Run("regular file", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), ".env")
+		if err := os.WriteFile(target, []byte("SERVER_PORT=8080\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		exists, err := ensureEnvPath(target)
+		if err != nil || !exists {
+			t.Fatalf("ensureEnvPath(file) = (%v, %v), want (true, nil)", exists, err)
+		}
+	})
+
+	t.Run("empty directory is removed", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), ".env")
+		if err := os.Mkdir(target, 0755); err != nil {
+			t.Fatal(err)
+		}
+		exists, err := ensureEnvPath(target)
+		if err != nil || exists {
+			t.Fatalf("ensureEnvPath(empty dir) = (%v, %v), want (false, nil)", exists, err)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("empty directory still exists: %v", err)
+		}
+	})
+
+	t.Run("non-empty directory fails and preserves contents", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), ".env")
+		if err := os.Mkdir(target, 0755); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(target, "keep.txt")
+		if err := os.WriteFile(sentinel, []byte("important"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		exists, err := ensureEnvPath(target)
+		if err == nil || exists {
+			t.Fatalf("ensureEnvPath(non-empty dir) = (%v, %v), want (false, error)", exists, err)
+		}
+		data, readErr := os.ReadFile(sentinel)
+		if readErr != nil || string(data) != "important" {
+			t.Fatalf("sentinel file was modified or removed: data=%q err=%v", string(data), readErr)
+		}
+	})
+
+	t.Run("symlink to directory fails and preserves symlink", func(t *testing.T) {
+		root := t.TempDir()
+		realDir := filepath.Join(root, "realdir")
+		if err := os.Mkdir(realDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, ".env")
+		if err := os.Symlink(realDir, link); err != nil {
+			t.Fatal(err)
+		}
+		exists, err := ensureEnvPath(link)
+		if err == nil || exists {
+			t.Fatalf("ensureEnvPath(symlink dir) = (%v, %v), want (false, error)", exists, err)
+		}
+		if _, statErr := os.Lstat(link); statErr != nil {
+			t.Fatalf("symlink was removed: %v", statErr)
+		}
+	})
+}

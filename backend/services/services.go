@@ -1,9 +1,11 @@
 package services
 
 import (
+	"context"
+	"path/filepath"
+
 	"oneimg/backend/config"
 	"oneimg/backend/database"
-	"path/filepath"
 )
 
 type Services struct {
@@ -41,4 +43,23 @@ func New(db *database.Database, cfg *config.Config) *Services {
 	result.Uploads = NewUploadService(db.DB)
 	result.Imports = NewRemoteImporter(ImportConfig{})
 	return result
+}
+
+func (s *Services) WithContext(ctx context.Context) *Services {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Accounts = s.Accounts.WithContext(ctx)
+	cp.Passkeys = s.Passkeys.WithContext(ctx)
+	cp.Tokens = s.Tokens.WithContext(ctx)
+	cp.Tags = s.Tags.WithContext(ctx)
+	cp.Images = s.Images.WithContext(ctx)
+	cp.Avatars = s.Avatars.WithContext(ctx)
+	cp.Users = s.Users.WithContext(ctx)
+	cp.Settings = s.Settings.WithContext(ctx)
+	cp.Stats = s.Stats.WithContext(ctx)
+	cp.Storage = s.Storage.WithContext(ctx)
+	cp.Uploads = s.Uploads.WithContext(ctx)
+	return &cp
 }

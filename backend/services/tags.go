@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"unicode/utf8"
@@ -19,6 +20,15 @@ var (
 type TagService struct{ db *gorm.DB }
 
 func NewTagService(db *gorm.DB) *TagService { return &TagService{db: db} }
+
+func (s *TagService) WithContext(ctx context.Context) *TagService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
+}
 
 func validateTagName(name string) (string, error) {
 	name = strings.TrimSpace(name)

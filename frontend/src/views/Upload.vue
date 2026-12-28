@@ -305,7 +305,7 @@ watch(completedBatches, () => { void loadStats() })
               :aria-label="`预览 ${item.name}`"
               @click="preview(item.image, done.map(entry => entry.image!))"
             >
-              <MediaThumb :src="item.image.thumbnail || item.image.url" :alt="item.name" :video="isVideo(item.image)" class="h-full w-full" />
+              <MediaThumb :src="item.image.thumbnail || item.image.poster || item.image.url" :alt="item.name" :video="isVideo(item.image)" class="h-full w-full" />
               <i class="ri-zoom-in-line absolute inset-0 grid place-items-center bg-black/40 text-lg text-white opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
             </button>
             <MediaThumb v-else :src="item.previewUrl" :alt="item.name" :video="item.kind === 'video'" class="upload-thumb" />
@@ -376,7 +376,7 @@ watch(completedBatches, () => { void loadStats() })
         <div v-if="recent.length" class="grid grid-cols-3 gap-2">
           <div v-for="image in recent" :key="image.id" class="upload-recent group">
             <button type="button" class="block h-full w-full focus-visible:outline-none" :aria-label="`预览 ${image.original_file_name || image.file_name}`" @click="preview(image, recent)">
-              <MediaThumb :src="image.thumbnail || image.url" :alt="image.original_file_name || image.file_name" :video="isVideo(image)" class="h-full w-full transition-transform duration-300 group-hover:scale-[1.06]" />
+              <MediaThumb :src="image.thumbnail || image.poster || image.url" :alt="image.original_file_name || image.file_name" :video="isVideo(image)" class="h-full w-full transition-transform duration-300 group-hover:scale-[1.06]" />
             </button>
             <div class="upload-recent-ov">
               <button type="button" :aria-label="`复制 ${image.original_file_name || image.file_name} 的链接`" @click="copyRecent(image)">

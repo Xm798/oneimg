@@ -9,6 +9,7 @@
     "openapi:check": "pnpm run openapi:generate && git diff --exit-code -- src/api/generated",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
+    "test:unit": "node tests/unit/run.mjs",
     "test:security": "playwright test",
     "preview": "vite preview"
   },

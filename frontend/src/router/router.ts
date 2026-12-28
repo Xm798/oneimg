@@ -76,7 +76,9 @@ const noticeTransientFailure = () => {
   toast.error('暂时无法确认登录状态，请稍后重试')
 }
 
-router.beforeEach(async (to) => {
+let verifiedUsername: string | undefined
+
+router.beforeEach(async (to, from) => {
   await loadSiteConfig()
   document.title = getPageTitle(to)
 
@@ -87,6 +89,10 @@ router.beforeEach(async (to) => {
     clearSession()
     return loginRedirect(to)
   }
+
+  // 只改查询参数（如图库筛选、翻页）时沿用进入页面时的确认结果
+  if (to.path === from.path && verifiedUsername === userInfo.username) return accessTarget(to, userInfo)
+  verifiedUsername = undefined
 
   let me: User
   try {
@@ -108,12 +114,14 @@ router.beforeEach(async (to) => {
   const current: SessionUser = {
     ...userInfo,
     id: me.id ?? userInfo.id,
+    avatar_url: me.avatar_url ?? null,
     role: me.role,
     permission: me.permission || { codes: [], bucket_ids: [] },
     password_change_required: me.password_change_required,
     bootstrap_verification_required: me.bootstrap_verification_required,
   }
   setSessionUser(current)
+  verifiedUsername = me.username
   return accessTarget(to, current)
 })
 

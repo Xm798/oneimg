@@ -1,4 +1,13 @@
-export type MediaRecord = { mime_type?: string; url?: string; file_name?: string; original_file_name?: string }
+export type MediaRecord = {
+  mime_type?: string
+  url?: string
+  poster?: string
+  is_animated?: boolean
+  width?: number
+  height?: number
+  file_name?: string
+  original_file_name?: string
+}
 export function safeMediaURL(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.trim().startsWith('//')) return ''
   try {
@@ -22,9 +31,17 @@ export function mediaLink(media: MediaRecord, format: string, url = media.url ||
   const video = isVideo(media)
   if (format === 'html' || format === 'gif') {
     if (video) return `<video src="${html(url)}" ${format === 'gif' ? 'autoplay loop muted' : 'controls'} playsinline></video>`
+    const poster = format === 'gif' ? safeMediaURL(media.poster) : ''
+    if (poster) {
+      const dims = media.width && media.height ? ` width="${media.width}" height="${media.height}"` : ''
+      return `<img src="${html(poster)}" data-animated-src="${html(url)}"${dims} alt="${html(name)}">`
+    }
     return `<img src="${html(url)}" alt="${html(name)}">`
   }
-  if (format === 'markdown') return `${video ? '' : '!'}[${markdown(name)}](<${url.replace(/[<>\s\\]/g, char => encodeURIComponent(char))}>)`
+  if (format === 'markdown') {
+    const destination = url.replace(/[<>\s\\]/g, char => encodeURIComponent(char))
+    return `${video ? '' : '!'}[${markdown(name)}](${/[()]/.test(destination) ? `<${destination}>` : destination})`
+  }
   if (format === 'bbcode') return video ? `[url=${url}]${name}[/url]` : `[img]${url}[/img]`
   return url
 }

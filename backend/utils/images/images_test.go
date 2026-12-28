@@ -297,6 +297,7 @@ func TestProcessImageAppliesJPEGOrientationBeforeWebPEncoding(t *testing.T) {
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
 		SaveWebp:         true,
+		Thumbnail:        true,
 		MainImageQuality: 10,
 	}, 1)
 	if err != nil {
@@ -329,24 +330,35 @@ func TestProcessImageAppliesJPEGOrientationBeforeWebPEncoding(t *testing.T) {
 
 func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testing.T) {
 	svc := &ImageService{}
-	fileBytes := addJPEGOrientation(t, testJPEGBytes(t, 600, 400), 8)
+	baseJPEG := testJPEGBytes(t, 600, 400)
+	fileBytes := addJPEGOrientation(t, baseJPEG, 8)
 	header := testHeader("oriented.jpg", "image/jpeg", len(fileBytes))
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
 		OriginalImage: true,
 		SaveWebp:      true,
+		Thumbnail:     true,
 	}, 1)
 	if err != nil {
 		t.Fatalf("ProcessImage() error = %v", err)
 	}
-	if !bytes.Equal(processed.CompressedBytes, fileBytes) {
-		t.Fatal("ProcessImage() should preserve original JPEG bytes")
-	}
 	if !bytes.Contains(processed.CompressedBytes, []byte("Exif\x00\x00")) {
-		t.Fatal("preserved original JPEG should retain EXIF")
+		t.Fatal("preserved rotated original JPEG should retain minimal orientation EXIF")
 	}
+	wantImg, err := imaging.Decode(bytes.NewReader(fileBytes), imaging.AutoOrientation(true))
+	if err != nil {
+		t.Fatalf("decode original oriented JPEG: %v", err)
+	}
+	gotImg, err := imaging.Decode(bytes.NewReader(processed.CompressedBytes), imaging.AutoOrientation(true))
+	if err != nil {
+		t.Fatalf("decode processed oriented JPEG: %v", err)
+	}
+	assertImagesEqual(t, gotImg, wantImg)
 	if processed.Width != 400 || processed.Height != 600 {
 		t.Fatalf("ProcessImage() size = %dx%d, want visual size 400x600", processed.Width, processed.Height)
+	}
+	if processed.ContentHash != HashBytes(processed.CompressedBytes) {
+		t.Fatal("ProcessImage() content hash should match stripped bytes")
 	}
 	thumbnail, err := webp.Decode(bytes.NewReader(processed.ThumbnailBytes))
 	if err != nil {
@@ -354,6 +366,24 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 	}
 	if got := thumbnail.Bounds().Size(); got.X != 200 || got.Y != 300 {
 		t.Fatalf("thumbnail size = %dx%d, want 200x300", got.X, got.Y)
+	}
+
+	// A clean JPEG without rotation (or Orientation=1) must not retain any Exif header at all.
+	cleanOrient1 := addJPEGOrientation(t, baseJPEG, 1)
+	cleanProcessed, err := svc.ProcessImage(
+		readSeekCloser{bytes.NewReader(cleanOrient1)},
+		testHeader("clean.jpg", "image/jpeg", len(cleanOrient1)),
+		models.Settings{OriginalImage: true},
+		1,
+	)
+	if err != nil {
+		t.Fatalf("ProcessImage(orientation=1) error = %v", err)
+	}
+	if bytes.Contains(cleanProcessed.CompressedBytes, []byte("Exif\x00\x00")) {
+		t.Fatal("orientation=1 JPEG should not retain Exif header")
+	}
+	if !bytes.Equal(cleanProcessed.CompressedBytes, baseJPEG) {
+		t.Fatal("orientation=1 JPEG should match clean base JPEG losslessly")
 	}
 }
 
@@ -601,6 +631,7 @@ func TestProcessImagePNGGeneratesWebPThumbnail(t *testing.T) {
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
 		SaveWebp:         true,
+		Thumbnail:        true,
 		MainImageQuality: 85,
 	}, 1)
 	if err != nil {
@@ -619,7 +650,7 @@ func TestProcessImageGIFGeneratesWebPThumbnail(t *testing.T) {
 	fileBytes := testGIFBytes(t)
 	header := testHeader("sample.gif", "image/gif", len(fileBytes))
 
-	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{}, 1)
+	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{Thumbnail: true}, 1)
 	if err != nil {
 		t.Fatalf("ProcessImage() error = %v", err)
 	}
@@ -628,6 +659,30 @@ func TestProcessImageGIFGeneratesWebPThumbnail(t *testing.T) {
 	}
 	if _, err := webp.Decode(bytes.NewReader(processed.ThumbnailBytes)); err != nil {
 		t.Fatalf("gif thumbnail should be webp: %v", err)
+	}
+}
+
+func TestProcessImageSkipsThumbnailWhenDisabledAndDropsOriginalBytes(t *testing.T) {
+	svc := &ImageService{}
+	fileBytes, _ := testLargePNGBytes(t)
+	header := testHeader("sample.png", "image/png", len(fileBytes))
+
+	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
+		SaveWebp:         true,
+		Thumbnail:        false,
+		MainImageQuality: 10,
+	}, 1)
+	if err != nil {
+		t.Fatalf("ProcessImage() error = %v", err)
+	}
+	if len(processed.ThumbnailBytes) != 0 {
+		t.Fatalf("ThumbnailBytes = %d bytes, want 0 when setting.Thumbnail is false", len(processed.ThumbnailBytes))
+	}
+	if processed.OriginalSize != int64(len(fileBytes)) {
+		t.Fatalf("OriginalSize = %d, want %d", processed.OriginalSize, len(fileBytes))
+	}
+	if len(processed.OriginalBytes) != 0 {
+		t.Fatalf("OriginalBytes should not be retained, got %d bytes", len(processed.OriginalBytes))
 	}
 }
 

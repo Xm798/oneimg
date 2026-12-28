@@ -4,23 +4,50 @@ export const SUPER_ADMIN_ID = 1
 export const ROLE_ADMIN = 1
 export const ROLE_USER = 3
 
-export const getStoredUser = () => {
+export interface PermissionSubject {
+  readonly id?: number | string | null
+  readonly ID?: number | string | null
+  readonly role?: number | string | null
+  readonly Role?: number | string | null
+  readonly permission?: { readonly codes?: readonly string[]; readonly Codes?: readonly string[] } | null
+  readonly Permission?: { readonly codes?: readonly string[]; readonly Codes?: readonly string[] } | null
+}
+
+export interface StoredUser {
+  id?: number
+  ID?: number
+  username?: string
+  avatar_url?: string | null
+  role?: number
+  Role?: number
+  password_change_required?: boolean
+  bootstrap_verification_required?: boolean
+  permission?: { codes?: string[]; Codes?: string[]; bucket_ids?: number[] }
+  Permission?: { codes?: string[]; Codes?: string[]; bucket_ids?: number[] }
+}
+
+export interface OwnedMedia {
+  readonly user_id?: number | string | null
+}
+
+export const getStoredUser = (): StoredUser => {
   try {
-    return JSON.parse(localStorage.getItem('userInfo') || '{}')
+    const parsed: unknown = JSON.parse(localStorage.getItem('userInfo') || '{}')
+    return parsed && typeof parsed === 'object' ? (parsed as StoredUser) : {}
   } catch {
     return {}
   }
 }
 
-export const getPermissionCodes = (user = getStoredUser()) => {
-  const permission = user?.permission || user?.Permission || {}
-  return permission.codes || permission.Codes || []
+export const getPermissionCodes = (user: PermissionSubject | null | undefined = getStoredUser()): readonly string[] => {
+  const permission = user?.permission || user?.Permission
+  return permission?.codes || permission?.Codes || []
 }
 
-export const isSuperAdmin = (user = getStoredUser()) => Number(user?.id ?? user?.ID) === SUPER_ADMIN_ID
+export const isSuperAdmin = (user: PermissionSubject | null | undefined = getStoredUser()): boolean => Number(user?.id ?? user?.ID) === SUPER_ADMIN_ID
 
 /** Mirrors models.EffectiveCodes: "*" expands to every code and unknown codes grant nothing. */
-export const effectiveCodes = (user = getStoredUser()): string[] => {
+export const effectiveCodes = (user: PermissionSubject | null | undefined = getStoredUser()): string[] => {
   if (isSuperAdmin(user)) return [...ALL_CODES]
   if (Number(user?.role ?? user?.Role) !== ROLE_ADMIN) return []
   const codes = getPermissionCodes(user)
@@ -28,10 +55,10 @@ export const effectiveCodes = (user = getStoredUser()): string[] => {
   return ALL_CODES.filter(code => codes.includes(code))
 }
 
-export const hasPermission = (code, user = getStoredUser()) => effectiveCodes(user).includes(code)
+export const hasPermission = (code: string, user: PermissionSubject | null | undefined = getStoredUser()): boolean => effectiveCodes(user).includes(code)
 
 /** Mirrors models.Covers: plain users and admins holding a strict subset of the actor's codes. */
-export const canManage = (target, user = getStoredUser()) => {
+export const canManage = (target: PermissionSubject | null | undefined, user: PermissionSubject | null | undefined = getStoredUser()): boolean => {
   const targetId = Number(target?.id)
   if (targetId === SUPER_ADMIN_ID || targetId === Number(user?.id)) return false
   if (isSuperAdmin(user) || Number(target?.role) !== ROLE_ADMIN) return true
@@ -40,10 +67,10 @@ export const canManage = (target, user = getStoredUser()) => {
   return codes.length < held.length && codes.every(code => held.includes(code))
 }
 
-export const hasAnyPermission = (codes, user = getStoredUser()) => codes.some(code => hasPermission(code, user))
+export const hasAnyPermission = (codes: readonly string[], user: PermissionSubject | null | undefined = getStoredUser()): boolean => codes.some(code => hasPermission(code, user))
 
 /** 与后端 CanAccessImage 一致：超级管理员的文件只有本人能管理，他人的文件需要对应权限码 */
-export const canManageImage = (image, permission, user = getStoredUser()) => {
+export const canManageImage = (image: OwnedMedia | null | undefined, permission: string, user: PermissionSubject | null | undefined = getStoredUser()): boolean => {
   if (!image) return false
   if (isSuperAdmin(user)) return true
   if (Number(image.user_id) === SUPER_ADMIN_ID) return false

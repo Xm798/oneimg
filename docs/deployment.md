@@ -20,10 +20,10 @@ PUID=1000
 PGID=1000
 TZ=Asia/Shanghai
 APP_URL=https://oneimg.example.com
-PASSKEY_RP_ID=oneimg.example.com
-PASSKEY_ORIGINS=https://oneimg.example.com
 PASSKEY_RP_NAME=OneImg
 ```
+
+`PASSKEY_RP_ID` 和 `PASSKEY_ORIGINS` 默认从 `APP_URL` 推导，需要单独设置时写入 `data/.env`，或取消模板中对应两行的注释后再写入此文件。
 
 修改后执行 `docker compose up -d` 重建容器，用 `docker compose logs --tail 100 oneimg` 查看启动日志。停止服务使用 `docker compose down`，不会删除绑定挂载的 `data`、`uploads` 和命名卷；不要在需要保留数据时执行 `docker compose down -v` 或额外清理目录。
 
@@ -78,7 +78,7 @@ docker run -d \
 
 头像、初始管理员密码和恢复码由 `STATE_DIR` 承载。SQLite 未设置此项时仍使用数据库所在目录；PostgreSQL 默认 `./data`。缩略图仍在 `data/thumbnails`，本地媒体仍在 `uploads`，设置 `STATE_DIR` 不会移动这些文件或改变 URL，也不改变 `.env` 的查找位置。使用 PostgreSQL 仍须持久化应用配置、状态与媒体。
 
-容器默认以 root 执行入口脚本，每次启动会递归调整 `/app/data`、`/app/uploads` 的属主，再以 `PUID:PGID` 运行应用，默认 `1000:1000`。Linux 上可用以下命令确认需要使用的属主：
+容器默认以 root 执行入口脚本，每次启动会把 `/app/data`、`/app/uploads` 中属主不匹配的文件改为 `PUID:PGID`，再以该身份运行应用，默认 `1000:1000`。Linux 上可用以下命令确认需要使用的属主：
 
 ```bash
 id -u
@@ -101,7 +101,7 @@ multipart 上传和远程导入都先把文件写入系统临时目录（容器�
 | 容器环境变量 | 容器中的应用 / 入口脚本 | 仅 `docker run -e`、Compose `environment` 等显式传入的值可见 |
 | 持久化应用配置 `data/.env` | OneImg | 首次启动自动生成，保存应用默认配置和稳定密钥 |
 
-Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、三个 `PASSKEY_*` 变量，以及数据库连接用的 `POSTGRES_PASSWORD` / `DATABASE_URL` 使用插值。将 `TRUSTED_PROXIES`、`IMAGE_MAX_PIXELS` 或 `IMAGE_MAX_DIMENSION` 只写进项目根目录的 `.env` **不会生效**；使用模板时，应修改宿主机持久化目录中的 `data/.env`。
+Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（取消注释后还有 `PASSKEY_RP_ID`、`PASSKEY_ORIGINS`），以及数据库连接用的 `POSTGRES_PASSWORD` / `DATABASE_URL` 使用插值。将 `TRUSTED_PROXIES`、`IMAGE_MAX_PIXELS` 或 `IMAGE_MAX_DIMENSION` 只写进项目根目录的 `.env` **不会生效**；使用模板时，应修改宿主机持久化目录中的 `data/.env`。
 
 应用选择配置文件的顺序是：`ONEIMG_ENV_FILE` 指定的路径 → 工作目录中已存在的 `.env` → `data/.env`。这是选择一个文件，不是依次合并三个文件。标准镜像工作目录为 `/app`，通常使用 `/app/data/.env`；直接运行源码时要特别注意根目录 `.env` 可能被当成应用配置。
 
@@ -147,7 +147,9 @@ SQLite 为默认数据库，无需额外配置。v4.5.0 起可选择 PostgreSQL 
 | `DB_CONN_MAX_LIFETIME` | `30m` | 正持续时间 |
 | `DB_CONN_MAX_IDLE_TIME` | `5m` | 正持续时间 |
 
-SQLite 连接策略保持原有行为。PostgreSQL URL 的 `connect_timeout` 默认 5 秒，支持 1–300 秒；初次连接检查也受此限制。连接失败或结构迁移失败会停止启动，不能通过自动创建 SQLite 绕过失败。已有业务对象但没有受支持迁移标记的 PostgreSQL schema 会被拒绝，应按[停机迁移](upgrading.md#sqlite-迁移到-postgresql)重新准备空目标。
+SQLite 每个数据库文件只支持单个应用进程访问，默认启用 WAL 模式，运行时会在 `data.db` 同目录生成 `data.db-wal` 和 `data.db-shm` 伴随文件；数据库目录必须位于本地文件系统，不支持 NFS、SMB 等网络文件系统。不要让多个 OneImg 实例或外部写入进程同时打开同一个 SQLite 文件；备份 SQLite 时应先停止应用，或使用 `sqlite3 data.db ".backup ..."` / `VACUUM INTO` 创建一致副本，切勿在应用运行期间只复制单个 `data.db`。
+
+PostgreSQL URL 的 `connect_timeout` 默认 5 秒，支持 1–300 秒；初次连接检查也受此限制。连接失败或结构迁移失败会停止启动，不能通过自动创建 SQLite 绕过失败。已有业务对象但没有受支持迁移标记的 PostgreSQL schema 会被拒绝，应按[停机迁移](upgrading.md#sqlite-迁移到-postgresql)重新准备空目标。
 
 PostgreSQL 会话时区固定 UTC；统计日、周、月、年边界使用应用时区，因此切换时保留原 `TZ`。已有 SQLite 部署不能只修改 `DB_TYPE` 后启动，应先完成迁移。
 
@@ -225,7 +227,7 @@ Docker 里的代理来源不一定是宿主机的 `127.0.0.1`，应按实际拓�
 
 例如 `https://oneimg.example.com:8443` 是 Origin，RP ID 仍为 `oneimg.example.com`。`http://localhost:8080` 只适合本机测试，其 Passkey 不能直接迁移到生产域名。
 
-新部署无需手工生成密钥。已有部署如果确实缺少 `CONFIG_SECRET`，先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
+新部署无需手工生成密钥。从 v4.5.1 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v451-之后版本的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
 
 ```bash
 openssl rand -base64 32

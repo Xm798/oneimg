@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -125,5 +126,28 @@ func TestLogoutUnderFullAnonCap(t *testing.T) {
 	}
 	if w := send(router, http.MethodGet, "/api/v1/me", "", cookies...); w.Code != http.StatusUnauthorized {
 		t.Fatal("session survived logout", w.Code)
+	}
+}
+
+func TestCanceledRequestKeepsSession(t *testing.T) {
+	router, _ := passkeyRouter(t)
+	login := send(router, http.MethodPost, "/api/v1/auth/login", `{"username":"tester","password":"correct-password"}`)
+	session := sessionCookies(login)
+	if login.Code != http.StatusOK || len(session) != 1 {
+		t.Fatal(login.Code, login.Header())
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	canceled := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/me", nil)
+	req.AddCookie(session[0])
+	router.ServeHTTP(canceled, req)
+	if canceled.Code != http.StatusInternalServerError || len(sessionCookies(canceled)) != 0 {
+		t.Fatal(canceled.Code, canceled.Header())
+	}
+
+	if w := send(router, http.MethodGet, "/api/v1/me", "", session[0]); w.Code != http.StatusOK {
+		t.Fatal("session ended with the canceled request", w.Code, w.Body.String())
 	}
 }

@@ -80,6 +80,14 @@ export type Image = {
     id: number;
     url: string;
     thumbnail: string;
+    /**
+     * 动图首帧静态 WebP 地址，非动图或未生成时为空字符串
+     */
+    poster: string;
+    /**
+     * 是否为多帧动图（GIF / Animated WebP）
+     */
+    is_animated: boolean;
     file_name: string;
     original_file_name: string;
     original_file_size: number;
@@ -171,6 +179,14 @@ export type StorageConfig = {
      *
      */
     public_domain?: string;
+    /**
+     * S3 签名使用的区域，省略时为 us-east-1
+     */
+    s3_region?: string;
+    /**
+     * R2 签名使用的区域，省略时为 auto
+     */
+    r2_region?: string;
     [key: string]: unknown;
 };
 
@@ -274,6 +290,16 @@ export type BatchImageTagsRequest = {
 };
 
 export type StorageRequest = {
+    name: string;
+    type: 'default' | 's3' | 'r2' | 'ftp' | 'webdav';
+    /**
+     * OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error
+     */
+    capacity_bytes: number;
+    config: StorageConfig;
+};
+
+export type StorageConnectionTestRequest = {
     id?: number;
     name: string;
     type: 'default' | 's3' | 'r2' | 'ftp' | 'webdav';
@@ -312,6 +338,10 @@ export type SettingsPatch = {
     original_image?: boolean;
     save_webp?: boolean;
     thumbnail?: boolean;
+    /**
+     * 动图（GIF / 动画 WebP）上传时是否在主图同目录生成首帧静态 WebP
+     */
+    animated_poster?: boolean;
     registration_enabled?: boolean;
     save_original_name?: boolean;
     /**
@@ -397,6 +427,8 @@ export type Tag2 = {
 };
 
 export type Storage = StorageRequest;
+
+export type StorageConnectionTest = StorageConnectionTestRequest;
 
 export type GetPublicConfigData = {
     body?: never;
@@ -1570,7 +1602,7 @@ export type EnableStorageBucketResponses = {
 export type EnableStorageBucketResponse = EnableStorageBucketResponses[keyof EnableStorageBucketResponses];
 
 export type TestStorageConnectionData = {
-    body: Storage;
+    body: StorageConnectionTest;
     path?: never;
     query?: never;
     url: '/storage-connection-tests';

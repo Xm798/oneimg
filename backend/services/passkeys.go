@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -31,6 +32,16 @@ type PasskeyService struct {
 
 func NewPasskeyService(db *gorm.DB, accounts *AccountService) *PasskeyService {
 	return &PasskeyService{db: db, accounts: accounts}
+}
+
+func (s *PasskeyService) WithContext(ctx context.Context) *PasskeyService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	cp.accounts = s.accounts.WithContext(ctx)
+	return &cp
 }
 
 func (s *PasskeyService) List(userID int) ([]models.PasskeyCredential, error) {

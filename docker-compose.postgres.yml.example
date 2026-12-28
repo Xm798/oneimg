@@ -27,8 +27,9 @@ services:
       # 密码直接拼入 URL，应只含字母和数字，例如 openssl rand -hex 32 的输出。
       DATABASE_URL: postgresql://oneimg:${POSTGRES_PASSWORD:?在 .env 中设置 POSTGRES_PASSWORD}@postgres:5432/oneimg?sslmode=disable
       STATE_DIR: /app/data
-      PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
-      PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
+      # 仅在需要通过环境变量覆盖 data/.env 中的 Passkey 配置时取消注释，避免空值覆盖已有配置
+      # PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
+      # PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
       PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-OneImg}
     logging:
       driver: json-file

@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rootDir": "../..",
+    "outDir": "../../node_modules/.cache/unit-tests",
+    "types": ["vite/client"]
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.d.ts",
+    "../../src/api/client.ts",
+    "../../src/api/generated/**/*.ts",
+    "../../src/components/auth/auth.ts"
+  ]
+}

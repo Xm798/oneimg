@@ -4,20 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
-	"time"
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
-	"oneimg/backend/utils/ftp"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/publicurl"
-	"oneimg/backend/utils/s3"
-	"oneimg/backend/utils/webdav"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"gorm.io/gorm"
 )
 
@@ -48,6 +41,15 @@ type ImageRecord struct {
 }
 
 func NewImageService(db *gorm.DB) *ImageService { return &ImageService{db: db} }
+
+func (s *ImageService) WithContext(ctx context.Context) *ImageService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	return &cp
+}
 
 func (s *ImageService) List(input ImageListQuery) ([]ImageRecord, int64, error) {
 	sortFields := map[string]string{"created_at": "images.created_at", "file_size": "images.file_size", "filename": "images.file_name", "id": "images.id"}
@@ -171,6 +173,9 @@ func (s *ImageService) GetMany(ids []int) ([]models.Image, error) {
 }
 
 func (s *ImageService) attachMetadata(images []models.Image) ([]ImageRecord, error) {
+	if len(images) == 0 {
+		return []ImageRecord{}, nil
+	}
 	ids := make([]int, 0, len(images))
 	userIDs := make([]int, 0, len(images))
 	bucketIDs := make([]int, 0, len(images))
@@ -228,6 +233,7 @@ func (s *ImageService) attachMetadata(images []models.Image) ([]ImageRecord, err
 		domain := domainByBucket[image.BucketId]
 		image.Url = publicurl.BuildCDNForStorage(setting, image.Storage, publicurl.BuildForStorage(image.Storage, domain, image.Url))
 		image.Thumbnail = publicurl.BuildCDNForStorage(setting, image.Storage, publicurl.BuildForStorage(image.Storage, domain, image.Thumbnail))
+		image.Poster = publicurl.BuildCDNForStorage(setting, image.Storage, publicurl.BuildForStorage(image.Storage, domain, image.Poster))
 		itemTags := tagsByImage[image.Id]
 		if itemTags == nil {
 			itemTags = []models.Tags{}
@@ -248,6 +254,7 @@ func CanAccessImage(user models.User, image models.Image, permission string) boo
 }
 
 func (s *ImageService) Delete(ctx context.Context, id int) error {
+	s = s.WithContext(ctx)
 	storageTopology.RLock()
 	defer storageTopology.RUnlock()
 	var image models.Image
@@ -278,7 +285,7 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 		return err
 	}
 	if err := deleteStoredImage(ctx, target, bucket); err != nil {
-		return fmt.Errorf("%w: %v", ErrStorageDelete, err)
+		return fmt.Errorf("%w: %w", ErrStorageDelete, err)
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("image_id = ?", image.Id).Delete(&models.ImageToTags{}).Error; err != nil {
@@ -292,51 +299,31 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 }
 
 func deleteStoredImage(ctx context.Context, image models.Image, bucket models.Buckets) error {
-	deletePair := func(deleteOne func(string) error) error {
-		if image.Url != "" {
-			if err := deleteOne(image.Url); err != nil {
-				return err
-			}
-		}
-		if strings.TrimSpace(image.Thumbnail) != "" && image.Thumbnail != image.Url {
-			return deleteOne(image.Thumbnail)
-		}
+	if image.Url == "" && strings.TrimSpace(image.Thumbnail) == "" && strings.TrimSpace(image.Poster) == "" {
 		return nil
 	}
-	switch image.Storage {
-	case "default":
-		return deletePair(func(value string) error {
-			clean := localObjectPath(value)
-			err := os.Remove(clean)
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		})
-	case "s3", "r2":
-		var setting models.Settings
-		client, err := s3.NewS3Client(setting, bucket)
-		if err != nil {
-			return err
-		}
-		bucketName := utilsBuckets.ConvertToS3Bucket(bucket.Config).S3Bucket
-		if image.Storage == "r2" {
-			bucketName = utilsBuckets.ConvertToR2Bucket(bucket.Config).R2Bucket
-		}
-		return deletePair(func(value string) error {
-			_, err := client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(bucketName), Key: aws.String(strings.TrimPrefix(value, "/"))})
-			return err
-		})
-	case "webdav":
-		config := utilsBuckets.ConvertToWebDavBucket(bucket.Config)
-		client := webdav.Client(webdav.Config{BaseURL: config.WebdavURL, Username: config.WebdavUser, Password: config.WebdavPass, Timeout: 30 * time.Second})
-		return deletePair(func(value string) error { return client.WebDAVDelete(ctx, value) })
-	case "ftp":
-		config := utilsBuckets.ConvertToFTPBucket(bucket.Config)
-		client := ftp.NewFTPUtil(ftp.FTPConfig{Host: config.FTPHost, Port: config.FTPPort, User: config.FTPUser, Password: config.FTPPass, Timeout: 30})
-		defer client.Close()
-		return deletePair(client.DeleteImage)
-	default:
-		return fmt.Errorf("unsupported storage type %q", image.Storage)
+	targetBucket := bucket
+	if image.Storage != "" {
+		targetBucket.Type = image.Storage
 	}
+	store, err := storage.DefaultFactory.Open(targetBucket)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	if image.Url != "" {
+		if err := storage.DeleteIdempotent(ctx, store, image.Url); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(image.Thumbnail) != "" && image.Thumbnail != image.Url {
+		if err := storage.DeleteIdempotent(ctx, store, image.Thumbnail); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(image.Poster) != "" && image.Poster != image.Url && image.Poster != image.Thumbnail {
+		return storage.DeleteIdempotent(ctx, store, image.Poster)
+	}
+	return nil
 }

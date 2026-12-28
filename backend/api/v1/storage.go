@@ -9,6 +9,7 @@ import (
 
 	"oneimg/backend/models"
 	"oneimg/backend/services"
+	"oneimg/backend/utils/secureconfig"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -63,9 +64,9 @@ func toUploadStorageDTO(item models.Buckets) storageDTO {
 }
 
 func (s *Server) listStorage(c *gin.Context) {
-	items, err := s.services.Storage.List()
+	items, err := s.svc(c).Storage.List()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "storage_list_failed", "读取存储桶失败")
+		writeInternalProblem(c, "storage_list_failed", "读取存储桶失败", err)
 		return
 	}
 	result := make([]storageDTO, 0, len(items))
@@ -80,7 +81,7 @@ func (s *Server) getStorage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := s.services.Storage.Get(id)
+	item, err := s.svc(c).Storage.Get(id)
 	if handleStorageError(c, err) {
 		return
 	}
@@ -92,11 +93,11 @@ func (s *Server) createStorage(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	item, err := s.services.Storage.Create(services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config})
+	item, err := s.svc(c).Storage.Create(services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config})
 	if handleStorageError(c, err) {
 		return
 	}
-	summary, err := s.services.Storage.Get(item.Id)
+	summary, err := s.svc(c).Storage.Get(item.Id)
 	if handleStorageError(c, err) {
 		return
 	}
@@ -113,11 +114,11 @@ func (s *Server) updateStorage(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	item, err := s.services.Storage.Update(id, services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config})
+	item, err := s.svc(c).Storage.Update(id, services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config})
 	if handleStorageError(c, err) {
 		return
 	}
-	summary, err := s.services.Storage.Get(item.Id)
+	summary, err := s.svc(c).Storage.Get(item.Id)
 	if handleStorageError(c, err) {
 		return
 	}
@@ -139,9 +140,9 @@ func (s *Server) deleteStorage(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "purge_objects 只能是 true 或 false")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
-	if err := s.services.Storage.Delete(ctx, id, purgeObjects); handleStorageError(c, err) {
+	if err := s.svc(c).Storage.Delete(ctx, id, purgeObjects); handleStorageError(c, err) {
 		return
 	}
 	writeNoContent(c)
@@ -156,10 +157,10 @@ func (s *Server) setStorageDisabled(c *gin.Context, disabled bool) {
 	if !ok {
 		return
 	}
-	if _, err := s.services.Storage.SetDisabled(id, disabled); handleStorageError(c, err) {
+	if _, err := s.svc(c).Storage.SetDisabled(id, disabled); handleStorageError(c, err) {
 		return
 	}
-	summary, err := s.services.Storage.Get(id)
+	summary, err := s.svc(c).Storage.Get(id)
 	if handleStorageError(c, err) {
 		return
 	}
@@ -180,13 +181,17 @@ func (s *Server) testStorageConnection(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
 	actor, _ := currentUser(c)
-	detail, err := s.services.Storage.TestConnection(ctx, *actor, services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config}, input.ID)
+	detail, err := s.svc(c).Storage.TestConnection(ctx, *actor, services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config}, input.ID)
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.Header("Retry-After", "5")
 		writeProblem(c, http.StatusGatewayTimeout, "storage_connection_timeout", "存储连接测试超时")
 		return
 	}
 	if err != nil {
+		if errors.Is(err, secureconfig.ErrConfigSecretRequired) {
+			writeProblem(c, http.StatusServiceUnavailable, "config_secret_required", "服务器未配置 CONFIG_SECRET，无法加解密存储凭据")
+			return
+		}
 		if errors.Is(err, services.ErrPermissionDenied) {
 			writeProblem(c, http.StatusForbidden, "permission_denied", "没有测试已有存储的权限")
 			return
@@ -213,9 +218,9 @@ func (s *Server) testStorageConnection(c *gin.Context) {
 
 func (s *Server) uploadOptions(c *gin.Context) {
 	user, _ := currentUser(c)
-	setting, buckets, err := s.services.Storage.UploadOptions(*user)
+	setting, buckets, err := s.svc(c).Storage.UploadOptions(*user)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "upload_options_failed", "读取上传选项失败")
+		writeInternalProblem(c, "upload_options_failed", "读取上传选项失败", err)
 		return
 	}
 	items := make([]storageDTO, 0, len(buckets))
@@ -241,6 +246,8 @@ func handleStorageError(c *gin.Context, err error) bool {
 	}
 	var domainErr *services.StorageDomainError
 	switch {
+	case errors.Is(err, secureconfig.ErrConfigSecretRequired):
+		writeProblem(c, http.StatusServiceUnavailable, "config_secret_required", "服务器未配置 CONFIG_SECRET，无法加解密存储凭据")
 	case errors.As(err, &domainErr):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", domainErr.Message,
 			FieldProblem{Field: "config.public_domain", Code: "invalid", Message: domainErr.Message})
@@ -254,12 +261,14 @@ func handleStorageError(c *gin.Context, err error) bool {
 		writeProblem(c, http.StatusConflict, "storage_is_upload_default", "该存储是当前系统默认存储，请先在存储页切换默认存储后再删除或停用")
 	case errors.Is(err, services.ErrStorageTypeInvalid), errors.Is(err, services.ErrStorageConfigInvalid), errors.Is(err, services.ErrStorageCapacity):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "存储配置无效")
+	case errors.Is(err, context.DeadlineExceeded):
+		writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "存储清理超时，已完成批次的清理结果已保存，可重试删除操作继续完成")
 	case errors.Is(err, services.ErrStorageDelete):
-		writeProblem(c, http.StatusBadGateway, "storage_delete_failed", "物理文件删除失败，存储桶和数据库记录已保留")
+		writeProblem(c, http.StatusBadGateway, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作")
 	case errors.Is(err, gorm.ErrDuplicatedKey):
 		writeProblem(c, http.StatusConflict, "storage_name_conflict", "存储桶名称已存在")
 	default:
-		writeProblem(c, http.StatusInternalServerError, "storage_operation_failed", "存储操作失败")
+		writeInternalProblem(c, "storage_operation_failed", "存储操作失败", err)
 	}
 	return true
 }

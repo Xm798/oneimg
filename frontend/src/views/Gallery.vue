@@ -51,6 +51,7 @@ const filterFromQuery = (query: LocationQuery): GalleryFilter => ({
   sort: pick<GallerySort>(first(query.sort), ['new', 'old', 'big', 'name'], 'new'),
 })
 const filter = reactive<GalleryFilter>(filterFromQuery(route.query))
+const committedQ = ref(filter.q.trim())
 const page = ref(positiveInt(first(route.query.page)) ?? 1)
 
 const toQuery = () => {
@@ -60,7 +61,7 @@ const toQuery = () => {
   if (filter.untagged) query.untagged = '1'
   if (filter.storage) query.storage = String(filter.storage)
   if (isAdmin.value && filter.role !== 'all') query.role = filter.role
-  if (filter.q.trim()) query.q = filter.q.trim()
+  if (committedQ.value) query.q = committedQ.value
   if (filter.sort !== 'new') query.sort = filter.sort
   if (page.value > 1) query.page = String(page.value)
   return query
@@ -85,7 +86,7 @@ const loadImages = async () => {
   if (filter.untagged) params.set('untagged', 'true')
   if (filter.storage) params.set('bucket_id', String(filter.storage))
   if (isAdmin.value && filter.role !== 'all') params.set('uploader_role', filter.role === 'admin' ? '1' : '3')
-  if (filter.q.trim()) params.set('q', filter.q.trim())
+  if (committedQ.value) params.set('q', committedQ.value)
   try {
     const result = await api.listImagesPage(params.toString())
     if (seq !== requestSeq) return
@@ -105,25 +106,31 @@ const loadImages = async () => {
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
-// 筛选变化回到第一页；搜索词稍等再请求
-watch(() => [filter.type, filter.tags.join(','), filter.untagged, filter.storage, filter.role, filter.sort], () => {
+const syncQuery = () => {
+  void router.replace({ query: toQuery() })
+}
+// 筛选变化回到第一页；搜索词防抖后一并同步地址栏与列表
+watch(() => [filter.type, filter.tags.join(','), filter.untagged, filter.storage, filter.role, filter.sort, committedQ.value], () => {
   if (page.value !== 1) page.value = 1
-  else void loadImages()
+  else {
+    syncQuery()
+    void loadImages()
+  }
 })
-watch(() => filter.q, () => {
+watch(() => filter.q, value => {
   clearTimeout(searchTimer)
+  const next = value.trim()
+  if (next === committedQ.value) return
   searchTimer = setTimeout(() => {
-    if (page.value !== 1) page.value = 1
-    else void loadImages()
+    searchTimer = undefined
+    committedQ.value = next
   }, 300)
 })
 watch(page, () => {
+  syncQuery()
   void loadImages()
   window.scrollTo({ top: 0, behavior: 'smooth' })
 })
-watch([() => ({ ...filter, tags: [...filter.tags] }), page], () => {
-  void router.replace({ query: toQuery() })
-}, { deep: true })
 
 /* ---------- 存储 ---------- */
 const storages = ref<MediaStorage[]>([])
@@ -158,7 +165,12 @@ const groups = computed(() => {
 const name = (image: Image) => image.original_file_name || image.file_name || '文件'
 const subtitle = (image: Image) => `${formatBytes(image.file_size)} · ${isVideo(image) ? (image.mime_type.split('/')[1] || '').toUpperCase() : `${image.width}×${image.height}`}`
 const hasFilters = computed(() => filter.type !== 'all' || filter.tags.length > 0 || filter.untagged || !!filter.storage || filter.role !== 'all' || !!filter.q.trim())
-const clearFilters = () => Object.assign(filter, { type: 'all', tags: [], untagged: false, storage: null, role: 'all', q: '' })
+const clearFilters = () => {
+  clearTimeout(searchTimer)
+  searchTimer = undefined
+  committedQ.value = ''
+  Object.assign(filter, { type: 'all', tags: [], untagged: false, storage: null, role: 'all', q: '' })
+}
 const removeTagFilter = (id: number) => { filter.tags = filter.tags.filter(item => item !== id) }
 
 /* ---------- 复制 ---------- */
@@ -362,7 +374,7 @@ onBeforeUnmount(() => {
                     @dblclick="openViewer(image)"
                     @keydown.space.prevent="toggleSelected(image.id)"
                   >
-                    <MediaThumb :src="image.thumbnail || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
+                    <MediaThumb :src="image.thumbnail || image.poster || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
                   </button>
                   <button
                     type="button"
@@ -376,6 +388,9 @@ onBeforeUnmount(() => {
                   </button>
                   <span v-if="isVideo(image)" class="pointer-events-none absolute right-2 top-2 inline-flex h-[22px] items-center gap-[3px] rounded-[7px] bg-black/55 px-[7px] text-[11px] font-semibold text-white backdrop-blur-[6px]">
                     <i class="ri-play-fill" aria-hidden="true" />{{ (image.mime_type.split('/')[1] || '').toUpperCase() }}
+                  </span>
+                  <span v-else-if="image.is_animated" class="pointer-events-none absolute right-2 top-2 inline-flex h-[22px] items-center rounded-[7px] bg-black/55 px-[7px] text-[11px] font-semibold text-white backdrop-blur-[6px]">
+                    动图
                   </span>
                   <div class="tile-quick absolute bottom-2 right-2 z-[2] flex gap-1">
                     <button type="button" class="tile-quick-btn w-7 !px-0" :aria-label="`放大查看 ${name(image)}`" title="放大查看" @click="openViewer(image)"><i class="ri-zoom-in-line" aria-hidden="true" /></button>
@@ -429,7 +444,7 @@ onBeforeUnmount(() => {
                 <td>
                   <div class="flex min-w-0 items-center gap-3">
                     <button type="button" class="h-10 w-10 flex-none overflow-hidden rounded-lg border border-oi-line" :aria-label="`放大查看 ${name(image)}`" @click="openViewer(image)">
-                      <MediaThumb :src="image.thumbnail || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full" />
+                      <MediaThumb :src="image.thumbnail || image.poster || image.url" :alt="name(image)" :video="isVideo(image)" class="h-full w-full" />
                     </button>
                     <button type="button" class="min-w-0 text-left" :aria-label="`查看详情 ${name(image)}`" @click="inspect(image)">
                       <span class="block max-w-[260px] truncate font-[540] text-oi-ink">{{ name(image) }}</span>

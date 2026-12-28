@@ -243,6 +243,8 @@ export const listPersonalTokens = <ThrowOnError extends boolean = false>(options
 
 /**
  * 创建个人访问令牌
+ *
+ * 服务器未配置 CONFIG_SECRET 时返回 503 config_secret_required。
  */
 export const createPersonalToken = <ThrowOnError extends boolean = false>(options: Options<CreatePersonalTokenData, ThrowOnError>): RequestResult<CreatePersonalTokenResponses, CreatePersonalTokenErrors, ThrowOnError> => (options.client ?? client).post<CreatePersonalTokenResponses, CreatePersonalTokenErrors, ThrowOnError>({
     security: [{
@@ -321,7 +323,7 @@ export const listImages = <ThrowOnError extends boolean = false>(options?: Optio
  * 新增图片只接受真实 JPEG/PNG/GIF/WebP，拒绝 SVG 及伪装内容。
  * 默认图像预算为 40000000 像素、单边 16384；服务器可降低预算。
  * 忙碌时文件返回 image_processing_busy，客户端应稍后手动重试，不无限自动重试。
- * 目标存储已停用时整批返回 409 storage_disabled。
+ * 目标存储已停用时整批返回 409 storage_disabled；存储桶容量已满时单文件返回 storage_capacity_exceeded，上传期间存储配置被修改或存储桶被删除时单文件返回 storage_config_changed，可重新上传。
  *
  */
 export const uploadImages = <ThrowOnError extends boolean = false>(options: Options<UploadImagesData, ThrowOnError>): RequestResult<UploadImagesResponses, UploadImagesErrors, ThrowOnError> => (options.client ?? client).post<UploadImagesResponses, UploadImagesErrors, ThrowOnError>({
@@ -368,7 +370,7 @@ export const getImage = <ThrowOnError extends boolean = false>(options: Options<
 /**
  * 导入远程图片
  *
- * 先检查 URL、目标存储和标签，再下载远端图片。无效格式或超出图像预算返回 422；目标存储已停用返回 409 storage_disabled；同一用户同时进行的导入过多返回 429 import_concurrency_exceeded；导入容量已满返回 503 import_busy，处理繁忙返回 503 image_processing_busy，两者都带 Retry-After，客户端应稍后重试；远端停滞、过慢或超时返回 504 remote_image_too_slow，其他远端失败返回 502 remote_image_download_failed。
+ * 先检查 URL、目标存储和标签，再下载远端图片。无效格式或超出图像预算返回 422；目标存储已停用返回 409 storage_disabled，存储桶容量已满返回 409 storage_capacity_exceeded，上传期间存储配置被修改或存储桶被删除返回 409 storage_config_changed；同一用户同时进行的导入过多返回 429 import_concurrency_exceeded；导入容量已满返回 503 import_busy，处理繁忙返回 503 image_processing_busy，两者都带 Retry-After，客户端应稍后重试；远端停滞、过慢或超时返回 504 remote_image_too_slow，其他远端失败返回 502 remote_image_download_failed。
  */
 export const importImage = <ThrowOnError extends boolean = false>(options: Options<ImportImageData, ThrowOnError>): RequestResult<ImportImageResponses, ImportImageErrors, ThrowOnError> => (options.client ?? client).post<ImportImageResponses, ImportImageErrors, ThrowOnError>({
     security: [{
@@ -504,6 +506,8 @@ export const listStorageBuckets = <ThrowOnError extends boolean = false>(options
 
 /**
  * 创建存储桶
+ *
+ * 服务器未配置 CONFIG_SECRET 时无法加密凭据，返回 503 config_secret_required；更新和连接测试相同。
  */
 export const createStorageBucket = <ThrowOnError extends boolean = false>(options: Options<CreateStorageBucketData, ThrowOnError>): RequestResult<CreateStorageBucketResponses, CreateStorageBucketErrors, ThrowOnError> => (options.client ?? client).post<CreateStorageBucketResponses, CreateStorageBucketErrors, ThrowOnError>({
     security: [{
@@ -526,7 +530,7 @@ export const createStorageBucket = <ThrowOnError extends boolean = false>(option
  * 默认保留远端物理文件；仅当 purge_objects=true 时才删除其中未被其他记录引用的物理文件。
  * 只想停止新上传、保留外链时应使用停用接口。
  * id 为 1 的本地存储返回 403 default_storage_protected；当前系统默认存储返回 409 storage_is_upload_default，需先切换默认存储。
- * 物理文件删除失败返回 502 storage_delete_failed，存储桶和数据库记录保留。
+ * 物理文件删除失败返回 502 storage_delete_failed，清理超时返回 504 storage_delete_timeout；已完成批次的清理结果已保存，存储桶和剩余记录保留，可重试删除。
  *
  */
 export const deleteStorageBucket = <ThrowOnError extends boolean = false>(options: Options<DeleteStorageBucketData, ThrowOnError>): RequestResult<DeleteStorageBucketResponses, DeleteStorageBucketErrors, ThrowOnError> => (options.client ?? client).delete<DeleteStorageBucketResponses, DeleteStorageBucketErrors, ThrowOnError>({

@@ -113,7 +113,7 @@ func TestMediaErrorsHideInternals(t *testing.T) {
 		}
 	}
 	line := logs.String()
-	for _, want := range []string{"req-7f3a", "media_s3_client_init", "backend=s3", "bucket_id=3"} {
+	for _, want := range []string{"req-7f3a", "media_store_open", "backend=s3", "bucket_id=3"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("log lacks %q: %q", want, line)
 		}

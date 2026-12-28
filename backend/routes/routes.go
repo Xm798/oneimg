@@ -1,11 +1,15 @@
 package routes
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	apiV1 "oneimg/backend/api/v1"
@@ -61,10 +65,60 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 		panic("加载前端文件失败：" + err.Error())
 	}
 	assetsFS, _ := fs.Sub(distFS, "assets")
-	r.StaticFS("/assets", http.FS(assetsFS))
+	assetsFileServer := http.StripPrefix("/assets", http.FileServer(noDirFS{fs: http.FS(assetsFS)}))
+	assetsHandler := func(c *gin.Context) {
+		assetsFileServer.ServeHTTP(c.Writer, c.Request)
+	}
+	r.GET("/assets/*filepath", assetsHandler)
+	r.HEAD("/assets/*filepath", assetsHandler)
 
-	// 静态资源
-	r.StaticFile("/favicon.ico", "./frontend/dist/favicon.ico")
+	// 静态资源与健康检查
+	faviconHandler := func(c *gin.Context) {
+		content, err := fs.ReadFile(distFS, "favicon.ico")
+		if err != nil {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		if c.Request.Method == http.MethodHead {
+			c.Header("Content-Type", "image/x-icon")
+			c.Header("Content-Length", strconv.Itoa(len(content)))
+			c.Status(http.StatusOK)
+			return
+		}
+		c.Data(http.StatusOK, "image/x-icon", content)
+	}
+	r.GET("/favicon.ico", faviconHandler)
+	r.HEAD("/favicon.ico", faviconHandler)
+
+	healthHandler := func(c *gin.Context) {
+		writeHealth := func(status int, state string) {
+			c.Header("Cache-Control", "no-store")
+			if c.Request.Method == http.MethodHead {
+				c.Header("Content-Type", "application/json; charset=utf-8")
+				c.Status(status)
+				return
+			}
+			c.JSON(status, gin.H{"status": state})
+		}
+		if system == nil || system.Database == nil || system.Database.DB == nil {
+			writeHealth(http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		sqlDB, err := system.Database.DB.DB()
+		if err != nil {
+			writeHealth(http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		defer cancel()
+		if err := sqlDB.PingContext(ctx); err != nil {
+			writeHealth(http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		writeHealth(http.StatusOK, "ok")
+	}
+	r.GET("/healthz", healthHandler)
+	r.HEAD("/healthz", healthHandler)
 
 	v1Server.Register(r)
 	r.GET("/api/openapi.yaml", func(c *gin.Context) {
@@ -75,18 +129,24 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 		}
 		c.Data(http.StatusOK, "application/yaml; charset=utf-8", content)
 	})
-	r.GET("/api/openapi.json", func(c *gin.Context) {
+	openAPIJSON := sync.OnceValues(func() ([]byte, error) {
 		content, err := fs.ReadFile(frontendFS, "api/openapi.yaml")
 		if err != nil {
+			return nil, err
+		}
+		return yaml.YAMLToJSON(content)
+	})
+	r.GET("/api/openapi.json", func(c *gin.Context) {
+		content, err := openAPIJSON()
+		if errors.Is(err, fs.ErrNotExist) {
 			v1Server.NotFound(c)
 			return
 		}
-		jsonContent, err := yaml.YAMLToJSON(content)
 		if err != nil {
 			c.String(http.StatusInternalServerError, "OpenAPI 文档转换失败")
 			return
 		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", jsonContent)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", content)
 	})
 	r.GET("/api/docs", serveAPIDocs)
 	r.NoMethod(v1Server.MethodNotAllowed)
@@ -94,7 +154,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	// 前端SPA路由与图片代理逻辑集成
 	r.NoRoute(func(c *gin.Context) {
 		// 1. API路径返回404
-		if strings.HasPrefix(c.Request.URL.Path, "/api") {
+		if isAPIPath(c.Request.URL.Path) {
 			v1Server.NotFound(c)
 			return
 		}
@@ -121,6 +181,31 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	})
 
 	return r
+}
+
+func isAPIPath(path string) bool {
+	return path == "/api" || strings.HasPrefix(path, "/api/")
+}
+
+type noDirFS struct {
+	fs http.FileSystem
+}
+
+func (n noDirFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
 }
 
 func allowedBrowserOrigin(origin, appURL string) bool {

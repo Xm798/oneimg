@@ -24,7 +24,7 @@ func securityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		switch {
-		case strings.HasPrefix(path, "/api"):
+		case isAPIPath(path):
 			pageSecurityHeaders(c.Writer.Header())
 		case strings.HasPrefix(path, "/assets/") || path == "/favicon.ico":
 			c.Header("X-Content-Type-Options", "nosniff")

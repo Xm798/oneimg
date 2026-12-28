@@ -11,6 +11,8 @@ import (
 	"oneimg/backend/config"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
+	"oneimg/backend/utils/buckets"
+	"oneimg/backend/utils/secureconfig"
 )
 
 func TestStorageTestAuthorizationAndCredentialBoundary(t *testing.T) {
@@ -65,5 +67,78 @@ func TestStorageTestAuthorizationAndCredentialBoundary(t *testing.T) {
 	}
 	if requests.Load() != before {
 		t.Fatal("invalid destination reached network")
+	}
+}
+
+func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
+	original := config.App
+	t.Cleanup(func() { config.App = original })
+
+	db := newServiceTestDB(t)
+	config.App = &config.Config{ConfigSecret: "original-secret"}
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	if err := db.Create(&models.Buckets{Id: 1, Name: "default", Type: "default"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SyncSequences(db, nil); err != nil {
+		t.Fatal(err)
+	}
+	service := NewStorageService(db)
+	bucket, err := service.Create(StorageInput{
+		Name: "dav", Type: "webdav",
+		Config: map[string]any{"webdav_url": upstream.URL, "webdav_user": "alice", "webdav_pass": "real-pass"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored models.Buckets
+	if err := db.First(&stored, bucket.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty CONFIG_SECRET rejects storage create and decryption without falling back to SessionSecret.
+	config.App = &config.Config{ConfigSecret: "", SessionSecret: "session-secret"}
+	if _, err := service.Create(StorageInput{
+		Name: "dav-empty", Type: "webdav",
+		Config: map[string]any{"webdav_url": upstream.URL, "webdav_user": "alice", "webdav_pass": "real-pass"},
+	}); !errors.Is(err, secureconfig.ErrConfigSecretRequired) {
+		t.Fatalf("Create with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
+	}
+	if _, err := buckets.ConvertToWebDavBucket(stored.Config); !errors.Is(err, secureconfig.ErrConfigSecretRequired) {
+		t.Fatalf("ConvertToWebDavBucket with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
+	}
+
+	// Wrong CONFIG_SECRET must fail TestConnection, ConvertTo*, and deleteStoredImage with ZERO upstream requests.
+	config.App = &config.Config{ConfigSecret: "wrong-secret"}
+	actor := models.User{ID: models.SuperAdminID, Role: models.RoleAdmin}
+	if _, err := service.TestConnection(context.Background(), actor, StorageInput{}, &stored.Id); err == nil {
+		t.Fatal("TestConnection succeeded with wrong CONFIG_SECRET")
+	}
+	if err := deleteStoredImage(context.Background(), models.Image{Url: "/a.png", Storage: "webdav"}, stored); err == nil {
+		t.Fatal("deleteStoredImage succeeded with wrong CONFIG_SECRET")
+	}
+	if _, err := buckets.ConvertToS3Bucket(map[string]any{
+		"s3_endpoint": upstream.URL, "s3_bucket": "b", "s3_access_key": "enc:v1:corrupted", "s3_secret_key": "enc:v1:corrupted",
+	}); err == nil {
+		t.Fatal("ConvertToS3Bucket accepted corrupted ciphertext")
+	}
+	if _, err := buckets.ConvertToR2Bucket(map[string]any{
+		"r2_endpoint": upstream.URL, "r2_bucket": "b", "r2_access_key": "enc:v1:corrupted", "r2_secret_key": "enc:v1:corrupted",
+	}); err == nil {
+		t.Fatal("ConvertToR2Bucket accepted corrupted ciphertext")
+	}
+	if _, err := buckets.ConvertToFTPBucket(map[string]any{
+		"ftp_host": "127.0.0.1", "ftp_port": 21, "ftp_user": "enc:v1:corrupted", "ftp_pass": "enc:v1:corrupted",
+	}); err == nil {
+		t.Fatal("ConvertToFTPBucket accepted corrupted ciphertext")
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("decrypt failure sent %d requests to upstream", requests.Load())
 	}
 }

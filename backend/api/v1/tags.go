@@ -19,9 +19,9 @@ type tagUsageDTO struct {
 
 func (s *Server) listTags(c *gin.Context) {
 	user, _ := currentUser(c)
-	items, err := s.services.Tags.ListWithUsage(*user)
+	items, err := s.svc(c).Tags.ListWithUsage(*user)
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "tag_list_failed", "读取标签失败")
+		writeInternalProblem(c, "tag_list_failed", "读取标签失败", err)
 		return
 	}
 	result := make([]tagUsageDTO, 0, len(items))
@@ -38,7 +38,7 @@ func (s *Server) createTag(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	item, err := s.services.Tags.Create(input.Name)
+	item, err := s.svc(c).Tags.Create(input.Name)
 	if handleTagError(c, err) {
 		return
 	}
@@ -57,7 +57,7 @@ func (s *Server) updateTag(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	item, err := s.services.Tags.Update(id, input.Name)
+	item, err := s.svc(c).Tags.Update(id, input.Name)
 	if handleTagError(c, err) {
 		return
 	}
@@ -69,7 +69,7 @@ func (s *Server) deleteTag(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := s.services.Tags.Delete(id); handleTagError(c, err) {
+	if err := s.svc(c).Tags.Delete(id); handleTagError(c, err) {
 		return
 	}
 	writeNoContent(c)
@@ -87,7 +87,7 @@ func handleTagError(c *gin.Context, err error) bool {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		writeProblem(c, http.StatusNotFound, "tag_not_found", "标签不存在")
 	default:
-		writeProblem(c, http.StatusInternalServerError, "tag_operation_failed", "标签操作失败")
+		writeInternalProblem(c, "tag_operation_failed", "标签操作失败", err)
 	}
 	return true
 }

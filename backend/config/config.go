@@ -64,20 +64,36 @@ func envFilePath() string {
 
 // 检查.env文件/目录状态
 func EnvExists() bool {
-	envPath := envFilePath()
+	exists, err := ensureEnvPath(envFilePath())
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	return exists
+}
+
+func ensureEnvPath(envPath string) (bool, error) {
 	info, err := os.Stat(envPath)
 	if os.IsNotExist(err) {
-		return false
+		return false, nil
 	}
-	// 如果存在但不是文件，先删除目录
-	if err == nil && info.IsDir() {
-		log.Printf("发现%s是目录，正在删除...", envPath)
-		if err := os.RemoveAll(envPath); err != nil {
-			log.Fatalf("删除.env目录失败：%v", err)
+	if err != nil {
+		return false, fmt.Errorf("检查配置文件 %s 失败: %w", envPath, err)
+	}
+	if info.IsDir() {
+		linfo, lerr := os.Lstat(envPath)
+		if lerr != nil {
+			return false, fmt.Errorf("检查配置文件 %s 失败: %w", envPath, lerr)
 		}
-		return false
+		if !linfo.IsDir() {
+			return false, fmt.Errorf("配置路径 %s 指向目录，拒绝删除", envPath)
+		}
+		log.Printf("发现 %s 是空目录候选，正在尝试删除...", envPath)
+		if err := os.Remove(envPath); err != nil {
+			return false, fmt.Errorf("配置路径 %s 是非空或无法删除的目录，请修正配置路径后重试: %w", envPath, err)
+		}
+		return false, nil
 	}
-	return true
+	return true, nil
 }
 
 // 创建默认.env文件

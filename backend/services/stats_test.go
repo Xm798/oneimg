@@ -100,6 +100,11 @@ func TestDashboardMatchesLegacy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, record := range got.RecentImages {
+			if record.Image.CreatedAt.IsZero() {
+				t.Fatalf("%s recent images include undated row %d ahead of dated ones", user.Username, record.Image.Id)
+			}
+		}
 		if want, got := normalizeDashboard(want), normalizeDashboard(got); !reflect.DeepEqual(want, got) {
 			t.Fatalf("%s dashboard differs\nwant %+v\ngot  %+v", user.Username, want, got)
 		}

@@ -47,7 +47,7 @@ func TestRemoteSVGMIMEProtectsNonSVGExtension(t *testing.T) {
 			case "s3":
 				proxyS3File(c, "legacy.png", "image/png", 0, models.Buckets{Type: "s3", Config: map[string]any{"s3_bucket": "test"}}, client)
 			case "r2":
-				proxyR2File(c, "legacy.png", "image/png", 0, models.Buckets{Type: "r2", Config: map[string]any{"r2_bucket": "test"}}, client)
+				proxyS3File(c, "legacy.png", "image/png", 0, models.Buckets{Type: "r2", Config: map[string]any{"r2_bucket": "test"}}, client)
 			case "webdav":
 				proxyWebDAVFile(c, "legacy.png", "image/png", 0, models.Buckets{Type: "webdav", Config: map[string]any{"webdav_url": upstream.URL}})
 			}

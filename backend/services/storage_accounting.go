@@ -93,20 +93,36 @@ func localStoredBytes(image models.Image, uploadsRoot, dataRoot string) (int64, 
 		return 0, false
 	}
 	total := mainInfo.Size()
-	if strings.TrimSpace(image.Thumbnail) == "" {
-		return total, true
+	if strings.TrimSpace(image.Thumbnail) != "" {
+		thumbnailRoot := filepath.Join(dataRoot, "thumbnails")
+		thumbnailPath, ok := storedPath(thumbnailRoot, image.Thumbnail, "thumbnails")
+		if !ok {
+			return 0, false
+		}
+		thumbnailInfo, err := os.Stat(thumbnailPath)
+		if err != nil || !thumbnailInfo.Mode().IsRegular() {
+			return 0, false
+		}
+		total, err = database.StorageBytes(total, thumbnailInfo.Size())
+		if err != nil {
+			return 0, false
+		}
 	}
-	thumbnailRoot := filepath.Join(dataRoot, "thumbnails")
-	thumbnailPath, ok := storedPath(thumbnailRoot, image.Thumbnail, "thumbnails")
-	if !ok {
-		return 0, false
+	if strings.TrimSpace(image.Poster) != "" {
+		posterPath, ok := storedPath(uploadsRoot, image.Poster, "uploads")
+		if !ok {
+			return 0, false
+		}
+		posterInfo, err := os.Stat(posterPath)
+		if err != nil || !posterInfo.Mode().IsRegular() {
+			return 0, false
+		}
+		total, err = database.StorageBytes(total, posterInfo.Size())
+		if err != nil {
+			return 0, false
+		}
 	}
-	thumbnailInfo, err := os.Stat(thumbnailPath)
-	if err != nil || !thumbnailInfo.Mode().IsRegular() {
-		return 0, false
-	}
-	total, err = database.StorageBytes(total, thumbnailInfo.Size())
-	return total, err == nil
+	return total, true
 }
 
 func storedPath(root, value, prefix string) (string, bool) {

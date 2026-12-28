@@ -21,45 +21,71 @@ func TestMediaLookupQueryPlanUsesIndex(t *testing.T) {
 	db := testdb.New(t).DB
 	rows := make([]models.Image, 0, 2000)
 	for i := range 2000 {
-		rows = append(rows, models.Image{Url: fmt.Sprintf("/uploads/2026/01/%d.png", i), Thumbnail: fmt.Sprintf("/thumbnails/2026/01/%d.webp", i), FileName: "x.png"})
+		rows = append(rows, models.Image{Url: fmt.Sprintf("/uploads/2026/01/%d.png", i), Thumbnail: fmt.Sprintf("/thumbnails/2026/01/%d.webp", i), Poster: fmt.Sprintf("/uploads/2026/01/%d.poster.webp", i), FileName: "x.png"})
 	}
 	if err := db.CreateInBatches(rows, 500).Error; err != nil {
 		t.Fatal(err)
 	}
-	statement := mediaLookup(db.Session(&gorm.Session{DryRun: true}), "/uploads/2026/01/7.png").Find(&models.Image{}).Statement
-	var plan []string
-	err := db.Transaction(func(tx *gorm.DB) error {
+
+	// A path that matches nothing runs the url, thumbnail and poster queries in turn.
+	type query struct {
+		sql  string
+		vars []any
+	}
+	var queries []query
+	recorder := db.Session(&gorm.Session{NewDB: true})
+	if err := recorder.Callback().Query().After("gorm:query").Register("test:record_lookup", func(tx *gorm.DB) {
+		queries = append(queries, query{tx.Statement.SQL.String(), tx.Statement.Vars})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := lookupImageByPath(recorder, "/uploads/2026/01/missing.png"); err != nil || found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if err := recorder.Callback().Query().Remove("test:record_lookup"); err != nil {
+		t.Fatal(err)
+	}
+	indexes := []string{"idx_images_url", "idx_images_thumbnail", "idx_images_poster"}
+	if len(queries) != len(indexes) {
+		t.Fatalf("lookup ran %d queries, want %d", len(queries), len(indexes))
+	}
+
+	explain := func(tx *gorm.DB, q query) (plan []string, err error) {
 		if tx.Dialector.Name() == "sqlite" {
 			var rows []struct{ Detail string }
-			if err := tx.Raw("EXPLAIN QUERY PLAN "+statement.SQL.String(), statement.Vars...).Scan(&rows).Error; err != nil {
-				return err
-			}
+			err = tx.Raw("EXPLAIN QUERY PLAN "+q.sql, q.vars...).Scan(&rows).Error
 			for _, row := range rows {
 				plan = append(plan, row.Detail)
 			}
-			return nil
+			return plan, err
 		}
-		if err := tx.Exec("ANALYZE images").Error; err != nil {
-			return err
+		err = tx.Raw("EXPLAIN "+q.sql, q.vars...).Scan(&plan).Error
+		return plan, err
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("ANALYZE images").Error; err != nil {
+				return err
+			}
+			// Tiny tables always favour a seq scan; disabling it asks only whether an index plan exists.
+			if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
+				return err
+			}
 		}
-		// Tiny tables always favour a seq scan; disabling it asks only whether an index plan exists.
-		if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
-			return err
+		for i, q := range queries {
+			plan, err := explain(tx, q)
+			if err != nil {
+				return err
+			}
+			if text := strings.Join(plan, "\n"); !strings.Contains(text, indexes[i]) {
+				t.Errorf("lookup %d does not use %s:\n%s", i, indexes[i], text)
+			}
 		}
-		return tx.Raw("EXPLAIN "+statement.SQL.String(), statement.Vars...).Scan(&plan).Error
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(plan, "\n")
-	fullScan := strings.Contains(text, "Seq Scan")
-	for _, line := range plan {
-		fullScan = fullScan || strings.HasPrefix(strings.TrimSpace(line), "SCAN images")
-	}
-	if fullScan || !strings.Contains(text, "idx_images_url") || !strings.Contains(text, "idx_images_thumbnail") {
-		t.Fatalf("media lookup does not use both indexes:\n%s", text)
-	}
-	t.Logf("%s plan:\n%s", db.Dialector.Name(), text)
 }
 
 func TestImageProxyResolvesHistoricalPaths(t *testing.T) {
@@ -75,11 +101,11 @@ func TestImageProxyResolvesHistoricalPaths(t *testing.T) {
 	if err := db.DB.Create(&models.Buckets{Id: 1, Name: "local", Type: "default"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	image := models.Image{Url: "/uploads/2024/05/legacy.png", Thumbnail: "/thumbnails/2024/05/legacy.webp", FileName: "legacy.png", MimeType: "image/png", Storage: "default", BucketId: 1}
+	image := models.Image{Url: "/uploads/2024/05/legacy.png", Thumbnail: "/thumbnails/2024/05/legacy.webp", Poster: "/uploads/2024/05/legacy.poster.webp", FileName: "legacy.png", MimeType: "image/png", Storage: "default", BucketId: 1}
 	if err := db.DB.Create(&image).Error; err != nil {
 		t.Fatal(err)
 	}
-	for path, body := range map[string]string{"uploads/2024/05/legacy.png": "original", "data/thumbnails/2024/05/legacy.webp": "thumbnail"} {
+	for path, body := range map[string]string{"uploads/2024/05/legacy.png": "original", "data/thumbnails/2024/05/legacy.webp": "thumbnail", "uploads/2024/05/legacy.poster.webp": "poster"} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -93,6 +119,7 @@ func TestImageProxyResolvesHistoricalPaths(t *testing.T) {
 	}{
 		{image.Url, "original", "image/png", true},
 		{image.Thumbnail, "thumbnail", "image/webp", true},
+		{image.Poster, "poster", "image/webp", true},
 		{"/uploads/2024/05/missing.png", "", "", false},
 	} {
 		recorder := httptest.NewRecorder()

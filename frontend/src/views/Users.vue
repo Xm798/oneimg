@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { api, errorMessage, isStaleError, type ManagedUser } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import { confirm, toast, UiAvatar, UiButton, UiDialog, UiMenu, UiMenuItem, UiMenuSeparator, UiSegmented } from '@/components/ui'
@@ -25,10 +25,12 @@ const canDelete = computed(() => can('user:delete'))
 const hasMoreActions = computed(() => canReset.value || canRevokePasskeys.value || canDelete.value)
 
 /* ---------- 筛选（同步到地址栏） ---------- */
-const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const first = (value: LocationQuery[string]) => (Array.isArray(value) ? value[0] : value) ?? ''
+const positiveInt = (value: string) => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : null }
+const query = ref(first(route.query.q))
 const searchInput = ref(query.value)
-const role = ref(['1', '3'].includes(String(route.query.role)) ? String(route.query.role) : 'all')
-const page = ref(Math.max(1, Number(route.query.page) || 1))
+const role = ref(['1', '3'].includes(first(route.query.role)) ? first(route.query.role) : 'all')
+const page = ref(positiveInt(first(route.query.page)) ?? 1)
 const roleOptions = [
   { value: 'all', label: '全部' },
   { value: '1', label: '管理员' },

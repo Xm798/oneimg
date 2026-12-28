@@ -48,9 +48,9 @@ func toUserDTO(user models.User) userDTO {
 }
 
 func (s *Server) publicConfig(c *gin.Context) {
-	setting, err := s.services.Settings.Get()
+	setting, err := s.svc(c).Settings.Get()
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "settings_unavailable", "无法读取公开配置")
+		writeInternalProblem(c, "settings_unavailable", "无法读取公开配置", err)
 		return
 	}
 	writeData(c, http.StatusOK, gin.H{
@@ -83,7 +83,7 @@ func (s *Server) login(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "用户名和密码不能为空")
 		return
 	}
-	user, err := s.services.Accounts.Authenticate(input.Username, input.Password)
+	user, err := s.svc(c).Accounts.Authenticate(input.Username, input.Password)
 	if errors.Is(err, services.ErrInvalidCredentials) {
 		writeProblem(c, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误")
 		return
@@ -93,15 +93,15 @@ func (s *Server) login(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeProblem(c, http.StatusInternalServerError, "account_read_failed", "无法读取账户")
+		writeInternalProblem(c, "account_read_failed", "无法读取账户", err)
 		return
 	}
 	if err := s.establishSession(c, &user); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "session_save_failed", "无法保存登录会话")
+		writeInternalProblem(c, "session_save_failed", "无法保存登录会话", err)
 		return
 	}
 	if err := s.issueCSRFCookie(c); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "csrf_token_failed", "无法初始化安全会话")
+		writeInternalProblem(c, "csrf_token_failed", "无法初始化安全会话", err)
 		return
 	}
 	writeData(c, http.StatusOK, toUserDTO(user), nil)
@@ -115,7 +115,7 @@ func (s *Server) register(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	user, err := s.services.Accounts.Register(input.Username, input.Password)
+	user, err := s.svc(c).Accounts.Register(input.Username, input.Password)
 	switch {
 	case errors.Is(err, services.ErrRegistrationDisabled):
 		writeProblem(c, http.StatusForbidden, "registration_disabled", "当前未开放注册")
@@ -130,7 +130,7 @@ func (s *Server) register(c *gin.Context) {
 		writeProblem(c, http.StatusConflict, "username_conflict", "用户名已存在")
 		return
 	case err != nil:
-		writeProblem(c, http.StatusInternalServerError, "account_create_failed", "无法创建账户")
+		writeInternalProblem(c, "account_create_failed", "无法创建账户", err)
 		return
 	}
 	c.Header("Location", "/api/v1/users/"+itoa(user.ID))
@@ -142,7 +142,7 @@ func (s *Server) logout(c *gin.Context) {
 	session.Clear()
 	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), SameSite: http.SameSiteStrictMode})
 	if err := session.Save(); err != nil {
-		writeProblem(c, http.StatusInternalServerError, "session_clear_failed", "无法退出登录")
+		writeInternalProblem(c, "session_clear_failed", "无法退出登录", err)
 		return
 	}
 	c.SetSameSite(http.SameSiteStrictMode)
@@ -179,7 +179,7 @@ func (s *Server) updateMe(c *gin.Context) {
 	if !bindJSON(c, &input) {
 		return
 	}
-	updated, err := s.services.Accounts.Update(principal.User.ID, input.CurrentPassword, input.Username, input.Password, input.BootstrapCode, principal.User.AuthVersion)
+	updated, err := s.svc(c).Accounts.Update(principal.User.ID, input.CurrentPassword, input.Username, input.Password, input.BootstrapCode, principal.User.AuthVersion)
 	switch {
 	case errors.Is(err, services.ErrAuthVersion):
 		writeProblem(c, http.StatusUnauthorized, "invalid_session", "登录会话已失效")
@@ -212,7 +212,7 @@ func (s *Server) updateMe(c *gin.Context) {
 		writeProblem(c, http.StatusNotFound, "user_not_found", "用户不存在")
 		return
 	case err != nil:
-		writeProblem(c, http.StatusInternalServerError, "account_update_failed", "无法更新账户")
+		writeInternalProblem(c, "account_update_failed", "无法更新账户", err)
 		return
 	}
 	session := sessions.Default(c)

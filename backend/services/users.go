@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -77,6 +78,16 @@ func NewUserService(db *gorm.DB) *UserService {
 
 func (s *UserService) SetAuditor(auditor UserAuditor) { s.audit = auditor }
 
+func (s *UserService) WithContext(ctx context.Context) *UserService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.db = s.db.WithContext(ctx)
+	cp.avatars = s.avatars.WithContext(ctx)
+	return &cp
+}
+
 func (s *UserService) List(input UserListQuery) ([]UserRecord, int64, error) {
 	query := s.db.Model(&models.User{})
 	if input.ID != nil {
@@ -147,7 +158,8 @@ func validateAccount(username, password string, role int) (string, error) {
 
 // lockUsersForUpdate orders by id so every writer of users, including bucket
 // deletion, takes PostgreSQL row locks in the same order. SQLite has no row
-// locks: a conflicting writer makes the transaction fail with SQLITE_BUSY.
+// locks: its write transactions run one at a time, and one that waits longer
+// than the busy timeout fails with SQLITE_BUSY.
 func lockUsersForUpdate(tx *gorm.DB) *gorm.DB {
 	query := tx.Order("id")
 	if tx.Dialector.Name() == "postgres" {
