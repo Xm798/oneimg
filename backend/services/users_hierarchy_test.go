@@ -258,7 +258,7 @@ func TestBucketDeleteWaitsForAConcurrentRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- NewStorageService(db).deleteBucketRecords(bucket.Id, bucket) }()
+	go func() { done <- NewStorageService(db).deleteBucketRecords(bucket) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int64
@@ -302,7 +302,7 @@ func TestBucketDeleteKeepsRevokedCodes(t *testing.T) {
 	if _, err := NewUserService(db).SetPermissions(root, target.ID, models.Permission{Codes: []string{"tag:create"}, Buckets: []int{bucket.Id}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewStorageService(db).deleteBucketRecords(bucket.Id, bucket); err != nil {
+	if err := NewStorageService(db).deleteBucketRecords(bucket); err != nil {
 		t.Fatal(err)
 	}
 	stored := storedUser(t, db, target.ID)

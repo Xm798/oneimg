@@ -27,6 +27,7 @@ var (
 	ErrStorageInUseAsDefault  = errors.New("storage is the current upload default")
 	ErrStorageDisabled        = errors.New("storage is disabled")
 	ErrStorageConfigChanged   = errors.New("storage configuration changed during upload")
+	ErrPurgeInterrupted       = errors.New("storage was enabled or moved during its purge")
 	ErrStorageConnection      = errors.New("storage connection failed")
 	ErrStorageCapacity        = errors.New("storage capacity is invalid")
 	ErrPermissionDenied       = errors.New("permission denied")
@@ -54,7 +55,8 @@ type StorageBucketSummary struct {
 }
 
 const (
-	defaultPurgeBatchSize = 200
+	// Other bucket changes and deletions can wait for a whole batch.
+	defaultPurgeBatchSize = 50
 	purgeDeleteChunkSize  = 400
 	detachedCommitTimeout = 15 * time.Second
 )
@@ -370,6 +372,16 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 // Delete 删除存储及其图片记录、标签关联和用户授权。purgeObjects 为 false 时保留远端物理对象。
 func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) error {
 	s = s.WithContext(ctx)
+	if purgeObjects {
+		return s.purgeBucket(ctx, id)
+	}
+	return s.withDeletableBucket(id, s.deleteBucketRecords)
+}
+
+// withDeletableBucket runs fn on the current state of a bucket while no upload
+// can commit to it and no bucket can change its location. It takes the topology
+// lock before the bucket lock, as every other holder of both does.
+func (s *StorageService) withDeletableBucket(id int, fn func(bucket models.Buckets) error) error {
 	storageTopology.RLock()
 	defer storageTopology.RUnlock()
 	if id == 1 {
@@ -389,49 +401,63 @@ func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) 
 	if defaultRefs > 0 {
 		return ErrStorageInUseAsDefault
 	}
-	if purgeObjects {
-		if err := s.purgeBucketInBatches(ctx, &bucket); err != nil {
-			return err
-		}
-	}
-	if err := s.deleteBucketRecords(id, bucket); err != nil {
-		return err
-	}
-	s3.InvalidateClient(id)
-	return nil
+	return fn(bucket)
 }
 
-func (s *StorageService) purgeBucketInBatches(ctx context.Context, bucket *models.Buckets) error {
-	for {
-		done, err := s.purgeOneBatch(ctx, bucket)
+// purgeBucket deletes the objects and records of a bucket in batches and then
+// the bucket. A purge can take minutes, so it holds the locks for one batch at a
+// time: a waiting bucket edit would otherwise stall the deletions of all buckets.
+func (s *StorageService) purgeBucket(ctx context.Context, id int) error {
+	var started models.Buckets
+	err := s.withDeletableBucket(id, func(bucket models.Buckets) error {
+		started = bucket
+		// Disabling refuses new uploads, so the batches reach an end.
+		return s.db.Model(&models.Buckets{}).Where("id = ?", id).Update("disabled", true).Error
+	})
+	if err != nil {
+		return err
+	}
+	resume := func(fn func(bucket models.Buckets) error) error {
+		return s.withDeletableBucket(id, func(bucket models.Buckets) error {
+			if !bucket.Disabled || bucket.ConfigVersion != started.ConfigVersion {
+				return fmt.Errorf("%w: %w", ErrStorageDelete, ErrPurgeInterrupted)
+			}
+			return fn(bucket)
+		})
+	}
+	for lastID, done := 0, false; !done; {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w: %w", ErrStorageDelete, err)
+		}
+		err := resume(func(bucket models.Buckets) (err error) {
+			lastID, done, err = s.purgeBatch(ctx, bucket, lastID)
+			return err
+		})
 		if err != nil {
 			return err
 		}
-		if done {
-			return nil
-		}
 	}
+	return resume(s.deleteBucketRecords)
 }
 
-// purgeOneBatch deletes the next images of bucket and reports whether none are left.
-func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Buckets) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
-	}
+// purgeBatch deletes the next images of bucket after afterID. It returns the last
+// image that it handled and whether none are left.
+func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, afterID int) (lastID int, done bool, err error) {
 	var images []models.Image
-	if err := s.db.Where("bucket_id = ?", bucket.Id).Order("id ASC").Limit(s.purgeBatchSize).Find(&images).Error; err != nil {
-		return false, err
+	if err := s.db.Where("bucket_id = ? AND id > ?", bucket.Id, afterID).Order("id ASC").Limit(s.purgeBatchSize).Find(&images).Error; err != nil {
+		return afterID, false, err
 	}
 	if len(images) == 0 {
-		return true, nil
+		return afterID, true, nil
 	}
+	lastID = images[len(images)-1].Id
 
 	batchKeys := make([]string, 0, len(images)*3)
 	lastUse := make(map[string]int, len(images)*3)
 	for i, img := range images {
-		keys, err := imageObjectKeys(img, *bucket)
+		keys, err := imageObjectKeys(img, bucket)
 		if err != nil {
-			return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+			return afterID, false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
 		}
 		batchKeys = append(batchKeys, keys...)
 		for _, key := range keys {
@@ -439,22 +465,15 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 		}
 	}
 
-	if !bucket.Disabled {
-		if err := s.db.Model(&models.Buckets{}).Where("id = ?", bucket.Id).Update("disabled", true).Error; err != nil {
-			return false, err
-		}
-		bucket.Disabled = true
-	}
-
 	unlock := lockObjects(batchKeys)
 	defer unlock()
 
-	references, err := findObjectReferences(s.db, *bucket, images)
+	references, err := findObjectReferences(s.db, bucket, images)
 	if err != nil {
-		return false, err
+		return afterID, false, err
 	}
 	if blocker, blocked := references.blocker(batchKeys); blocked {
-		return false, fmt.Errorf("%w: record %d may use the same object", ErrStorageDelete, blocker)
+		return afterID, false, fmt.Errorf("%w: record %d may use the same object", ErrStorageDelete, blocker)
 	}
 
 	stores := bucketStores{}
@@ -467,14 +486,14 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 		}
 		// An object shared within the batch goes with its last record, so that a
 		// purge that stops halfway leaves no record without its object.
-		target, err := deletionTarget(img, *bucket, func(key string) bool {
+		target, err := deletionTarget(img, bucket, func(key string) bool {
 			return references.used[key] || lastUse[key] > i
 		})
 		if err != nil {
 			stopErr = err
 			break
 		}
-		if stopErr = stores.deleteImage(ctx, target, *bucket); stopErr != nil {
+		if stopErr = stores.deleteImage(ctx, target, bucket); stopErr != nil {
 			break
 		}
 		purged = append(purged, img)
@@ -483,11 +502,11 @@ func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Bucke
 	commitErr := commitDeletedImages(s.db, bucket.Id, purged)
 	switch {
 	case stopErr != nil && commitErr != nil:
-		return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, stopErr, commitErr)
+		return afterID, false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, stopErr, commitErr)
 	case stopErr != nil:
-		return false, fmt.Errorf("%w: %w", ErrStorageDelete, stopErr)
+		return afterID, false, fmt.Errorf("%w: %w", ErrStorageDelete, stopErr)
 	}
-	return false, commitErr
+	return lastID, false, commitErr
 }
 
 // commitDetached runs fn in a transaction that outlives the caller's request,
@@ -525,8 +544,9 @@ func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) erro
 	})
 }
 
-func (s *StorageService) deleteBucketRecords(id int, bucket models.Buckets) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+func (s *StorageService) deleteBucketRecords(bucket models.Buckets) error {
+	id := bucket.Id
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("image_id IN (SELECT id FROM images WHERE bucket_id = ?)", id).Delete(&models.ImageToTags{}).Error; err != nil {
 			return err
 		}
@@ -561,6 +581,11 @@ func (s *StorageService) deleteBucketRecords(id int, bucket models.Buckets) erro
 		}
 		return tx.Delete(&bucket).Error
 	})
+	if err != nil {
+		return err
+	}
+	s3.InvalidateClient(id)
+	return nil
 }
 
 func (s *StorageService) TestConnection(ctx context.Context, actor models.User, input StorageInput, existingID *int) (string, error) {

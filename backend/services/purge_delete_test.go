@@ -311,7 +311,7 @@ func TestBatchedBucketPurgeLargeCountDefaultBatchSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const total = 600 // 3 batches with default purgeBatchSize=200
+	const total = 600 // several batches of the default size
 	images := make([]models.Image, 0, total)
 	for i := 1; i <= total; i++ {
 		size := int64(10)
