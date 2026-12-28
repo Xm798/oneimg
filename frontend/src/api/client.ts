@@ -123,13 +123,45 @@ function csrfToken(): string | undefined {
   return value ? decodeURIComponent(value) : undefined
 }
 
+// Login issues a fresh CSRF cookie and logout drops it, so together with the local
+// counter it tells which login session a request was sent under, across tabs too.
+let sessionEpoch = 0
+const sessionStamp = () => `${sessionEpoch}:${csrfToken() ?? ''}`
+export const endSession = () => { sessionEpoch++ }
+
+let sessionExpiredHandler: (() => void) | undefined
+export const onSessionExpired = (handler: () => void) => { sessionExpiredHandler = handler }
+
+/** Other 401 codes reject a password or passkey and leave the session intact. */
+const SESSION_EXPIRED_CODES = ['authentication_required', 'invalid_session']
+
+function reportUnauthorized(payload: unknown, sentUnder: string | undefined) {
+  const code = (payload as Problem | null)?.code
+  if (!code || !SESSION_EXPIRED_CODES.includes(code) || sentUnder !== sessionStamp()) return
+  endSession()
+  sessionExpiredHandler?.()
+}
+
+const sentUnder = new WeakMap<Request, string>()
+
 generatedClient.setConfig({ baseUrl: `${baseURL}/api/v1`, credentials: 'include' })
 generatedClient.interceptors.request.use(request => {
+  sentUnder.set(request, sessionStamp())
   if (['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) return request
   const token = csrfToken()
   if (!token) return request
   request.headers.set('X-OneImg-CSRF', token)
   return request
+})
+
+// The router guard handles GET /me with the page being opened as the return address,
+// and a 401 from logout is what the user asked for.
+generatedClient.interceptors.response.use(async (response, request) => {
+  if (response.status !== 401) return response
+  const { pathname } = new URL(request.url)
+  if (pathname.endsWith('/auth/logout') || (request.method === 'GET' && pathname.endsWith('/me'))) return response
+  reportUnauthorized(await response.clone().json().catch(() => null), sentUnder.get(request))
+  return response
 })
 
 export { generatedClient }
@@ -230,6 +262,7 @@ export const api = {
 function uploadWithProgress<T>(url: string, body: FormData, onProgress?: (value: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
+    const stamp = sessionStamp()
     xhr.open('POST', url)
     xhr.withCredentials = true
     const token = csrfToken()
@@ -240,6 +273,7 @@ function uploadWithProgress<T>(url: string, body: FormData, onProgress?: (value:
     xhr.onload = () => {
       let payload: unknown = null
       try { payload = JSON.parse(xhr.responseText || 'null') } catch {}
+      if (xhr.status === 401) reportUnauthorized(payload, stamp)
       if (xhr.status < 200 || xhr.status >= 300) {
         // 反向代理的请求体上限低于应用限制时，413 由代理返回，没有可用的 detail
         if (!payload && xhr.status === 413) payload = { detail: '上传文件过大，超出服务器限制' }

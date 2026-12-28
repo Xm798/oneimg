@@ -1,4 +1,4 @@
-import { api, ApiError, type User } from "@/api/client.ts"
+import { api, ApiError, onSessionExpired, type User } from "@/api/client.ts"
 import { createRouter, createWebHistory, type RouteComponent, type RouteLocationNormalized, type RouteMeta, type RouteRecordRaw } from 'vue-router'
 import { canAccessRoute, setSessionUser, clearSession, type SessionUser } from '@/composables/useSession'
 import { loadSiteConfig, useSite } from '@/composables/useSite'
@@ -123,6 +123,13 @@ router.beforeEach(async (to, from) => {
   setSessionUser(current)
   verifiedUsername = me.username
   return accessTarget(to, current)
+})
+
+onSessionExpired(() => {
+  const current = router.currentRoute.value
+  if (current.meta.public) return
+  clearSession()
+  router.replace(loginRedirect(current))
 })
 
 // 被取消的导航（如设置页「留在本页」）也会调用 afterEach，这时不改标题

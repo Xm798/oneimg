@@ -1,4 +1,5 @@
 import { computed, readonly, ref, type DeepReadonly } from 'vue'
+import { endSession } from '@/api/client.ts'
 import { getStoredUser, hasAnyPermission, isSuperAdmin, ROLE_ADMIN } from '@/utils/permissions.ts'
 
 export interface SessionUser {
@@ -23,6 +24,7 @@ export const setSessionUser = (value: SessionUser) => {
 }
 
 export const clearSession = () => {
+  endSession()
   user.value = {}
   localStorage.removeItem(STORAGE_KEY)
 }

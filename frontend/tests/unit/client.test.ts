@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
   api,
   ApiError,
+  endSession,
   errorMessage,
   fieldErrors,
   generatedClient,
+  onSessionExpired,
   parseRetryAfter,
   resolveApiURL,
   TransportError,
@@ -350,5 +352,91 @@ describe('generated SDK integration', () => {
       { method: 'POST', path: '/api/v1/storage-buckets/7/enable', search: '' },
       { method: 'GET', path: '/api/v1/settings', search: '?groups=upload' },
     ])
+  })
+})
+
+describe('session expiry', () => {
+  const originalFetch = globalThis.fetch
+  const originalBaseUrl = generatedClient.getConfig().baseUrl
+  const globals = globalThis as { document?: { cookie: string }; XMLHttpRequest?: unknown }
+  let expired = 0
+
+  beforeEach(() => {
+    generatedClient.setConfig({ baseUrl: 'http://localhost/api/v1' })
+    globals.document = { cookie: 'oneimg-csrf=first' }
+    expired = 0
+    onSessionExpired(() => { expired++ })
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    generatedClient.setConfig({ baseUrl: originalBaseUrl })
+    onSessionExpired(() => {})
+    delete globals.document
+    delete globals.XMLHttpRequest
+  })
+
+  const unauthorized = (code: string) =>
+    new Response(JSON.stringify(makeProblem({ status: 401, code })), { status: 401, headers: { 'Content-Type': 'application/problem+json' } })
+
+  const respondWith = (code: string, beforeResponse = () => {}) => {
+    globalThis.fetch = (async () => {
+      beforeResponse()
+      return unauthorized(code)
+    }) as typeof fetch
+  }
+
+  it('reports an ended session and leaves the error for the caller', async () => {
+    for (const code of ['authentication_required', 'invalid_session']) {
+      respondWith(code)
+      await assert.rejects(() => api.listTags(), (error: unknown) => error instanceof ApiError && error.problem.code === code)
+    }
+    assert.equal(expired, 2)
+  })
+
+  it('reports once when several requests of one session fail together', async () => {
+    respondWith('invalid_session')
+    await Promise.allSettled([api.listTags(), api.listBuckets(), api.dashboardStats()])
+    assert.equal(expired, 1)
+  })
+
+  it('ignores 401s that reject a credential', async () => {
+    for (const code of ['invalid_credentials', 'current_password_invalid', 'passkey_login_failed']) {
+      respondWith(code)
+      await assert.rejects(() => api.login({ username: 'alice', password: 'wrong' }))
+    }
+    assert.equal(expired, 0)
+  })
+
+  it('leaves GET /me and logout to their callers', async () => {
+    respondWith('invalid_session')
+    await assert.rejects(() => api.me())
+    await assert.rejects(() => api.logout())
+    assert.equal(expired, 0)
+    await assert.rejects(() => api.updateMe({}))
+    assert.equal(expired, 1)
+  })
+
+  it('ignores a response to a request sent under a previous session', async () => {
+    respondWith('invalid_session', endSession)
+    await assert.rejects(() => api.listTags())
+    respondWith('invalid_session', () => { globals.document = { cookie: 'oneimg-csrf=second' } })
+    await assert.rejects(() => api.listTags())
+    assert.equal(expired, 0)
+  })
+
+  it('covers the XHR upload', async () => {
+    globals.XMLHttpRequest = class {
+      upload = {}
+      status = 401
+      responseText = JSON.stringify(makeProblem({ status: 401, code: 'invalid_session' }))
+      onload = () => {}
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader() { return null }
+      send() { queueMicrotask(() => this.onload()) }
+    }
+    await assert.rejects(() => api.uploadImages(new FormData()), ApiError)
+    assert.equal(expired, 1)
   })
 })
