@@ -726,7 +726,8 @@ func TestStripMetadataRejectsMalformedInputsFailClosed(t *testing.T) {
 		{name: "webp truncated", format: "webp", data: baseWebP[:len(baseWebP)-2]},
 		{name: "webp vp8x only", format: "webp", data: testWebPVP8XBytes(16, 16)},
 		{name: "gif bad header", format: "gif", data: []byte("GIF99a1234567890")},
-		{name: "gif missing trailer", format: "gif", data: baseGIF[:len(baseGIF)-1]},
+		{name: "gif truncated image data", format: "gif", data: baseGIF[:len(baseGIF)-2]},
+		{name: "gif without image", format: "gif", data: []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;")},
 		{name: "gif truncated", format: "gif", data: baseGIF[:20]},
 	}
 
@@ -887,6 +888,7 @@ func TestProcessImageStripsMetadataAcrossAllRetentionPaths(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.setting.StripMetadata = true
 			processed, err := svc.ProcessImage(
 				readSeekCloser{bytes.NewReader(tt.data)},
 				testHeader(tt.fileName, tt.mime, len(tt.data)),
@@ -909,6 +911,15 @@ func TestProcessImageStripsMetadataAcrossAllRetentionPaths(t *testing.T) {
 				if bytes.Contains(processed.CompressedBytes, secret) {
 					t.Fatalf("ProcessedBytes leaked secret %q", secret)
 				}
+			}
+
+			tt.setting.StripMetadata = false
+			kept, err := svc.ProcessImage(bytes.NewReader(tt.data), testHeader(tt.fileName, tt.mime, len(tt.data)), tt.setting, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(kept.CompressedBytes, tt.data) || kept.ContentHash != HashBytes(tt.data) {
+				t.Fatal("stored bytes differ from the upload with metadata stripping off")
 			}
 		})
 	}

@@ -570,6 +570,8 @@ func uploadError(err error) (string, string, int) {
 	switch {
 	case errors.Is(err, images.ErrDimensionsExceeded):
 		return "image_dimensions_exceeded", "图片尺寸超过服务器处理预算（默认 4000 万像素，单边 16384）", http.StatusUnprocessableEntity
+	case errors.Is(err, images.ErrMetadataUnreadable):
+		return "image_metadata_unreadable", "无法移除图片中的元数据，文件未保存；请用图片软件重新导出后再上传", http.StatusUnprocessableEntity
 	case errors.Is(err, images.ErrUnsupportedFormat), errors.Is(err, services.ErrImportNotImage):
 		return "unsupported_image_format", "不是有效的受支持栅格图片，SVG 不允许上传", http.StatusUnprocessableEntity
 	case errors.Is(err, images.ErrProcessingBusy):

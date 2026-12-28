@@ -336,6 +336,7 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 
 	processed, err := svc.ProcessImage(readSeekCloser{bytes.NewReader(fileBytes)}, header, models.Settings{
 		OriginalImage: true,
+		StripMetadata: true,
 		SaveWebp:      true,
 		Thumbnail:     true,
 	}, 1)
@@ -373,7 +374,7 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 	cleanProcessed, err := svc.ProcessImage(
 		readSeekCloser{bytes.NewReader(cleanOrient1)},
 		testHeader("clean.jpg", "image/jpeg", len(cleanOrient1)),
-		models.Settings{OriginalImage: true},
+		models.Settings{OriginalImage: true, StripMetadata: true},
 		1,
 	)
 	if err != nil {

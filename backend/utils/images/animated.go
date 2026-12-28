@@ -45,7 +45,11 @@ func (s *ImageService) decodeFirstFrame(data []byte, format string, canvasW, can
 	case "gif":
 		return decodeGIFFirstFrame(data, canvasW, canvasH)
 	case "webp":
-		return decodeAnimatedWebPFirstFrame(data, canvasW, canvasH)
+		frame, err := decodeAnimatedWebPFirstFrame(data, canvasW, canvasH)
+		if err != nil {
+			return nil, err
+		}
+		return applyOrientation(frame, imageOrientation(data, format)), nil
 	default:
 		return nil, ErrUnsupportedFormat
 	}
@@ -150,69 +154,4 @@ func putUint24(dst []byte, v int) {
 	dst[0] = byte(v)
 	dst[1] = byte(v >> 8)
 	dst[2] = byte(v >> 16)
-}
-
-// isAnimatedGIF scans GIF block headers without decoding LZW pixels and returns true when >= 2 image frames exist.
-func isAnimatedGIF(data []byte) (bool, error) {
-	if len(data) < 13 {
-		return false, ErrUnsupportedFormat
-	}
-	header := string(data[:6])
-	if header != "GIF87a" && header != "GIF89a" {
-		return false, ErrUnsupportedFormat
-	}
-	gctSize := 0
-	if data[10]&0x80 != 0 {
-		gctSize = 3 * (1 << ((data[10] & 0x07) + 1))
-	}
-	if 13+gctSize > len(data) {
-		return false, ErrUnsupportedFormat
-	}
-	pos := 13 + gctSize
-	frames := 0
-	for pos < len(data) {
-		switch data[pos] {
-		case 0x3b:
-			if frames == 0 {
-				return false, ErrUnsupportedFormat
-			}
-			return frames > 1, nil
-		case 0x2c:
-			if pos+10 > len(data) {
-				return false, ErrUnsupportedFormat
-			}
-			lctSize := 0
-			if data[pos+9]&0x80 != 0 {
-				lctSize = 3 * (1 << ((data[pos+9] & 0x07) + 1))
-			}
-			lzwPos := pos + 10 + lctSize
-			if lzwPos >= len(data) {
-				return false, ErrUnsupportedFormat
-			}
-			nextPos, ok := skipGIFSubBlocks(data, lzwPos+1)
-			if !ok {
-				return false, ErrUnsupportedFormat
-			}
-			frames++
-			if frames > 1 {
-				return true, nil
-			}
-			pos = nextPos
-		case 0x21:
-			if pos+2 > len(data) {
-				return false, ErrUnsupportedFormat
-			}
-			nextPos, ok := skipGIFSubBlocks(data, pos+2)
-			if !ok {
-				return false, ErrUnsupportedFormat
-			}
-			pos = nextPos
-		default:
-			return false, ErrUnsupportedFormat
-		}
-	}
-	if frames == 0 {
-		return false, ErrUnsupportedFormat
-	}
-	return frames > 1, nil
 }

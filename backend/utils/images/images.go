@@ -104,6 +104,7 @@ func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []b
 		if err != nil {
 			return nil, err
 		}
+		info.Width, info.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 		info.ThumbnailBytes, err = s.generateThumbnail(frame, format, info.MimeType)
 		return info, err
 	}
@@ -141,14 +142,16 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 	}
 	processed := &ProcessedImage{OriginalSize: int64(len(data)), Width: cfg.Width, Height: cfg.Height, Format: format, MimeType: mime, IsAnimated: animated}
 	if animated {
-		stripped, err := StripMetadata(data, format)
+		if imageOrientation(data, format) >= 5 {
+			processed.Width, processed.Height = cfg.Height, cfg.Width
+		}
+		processed.CompressedBytes, err = preservedBytes(data, format, setting)
 		if err != nil {
 			return nil, err
 		}
-		processed.CompressedBytes = stripped
 		data = nil
 		if setting.AnimatedPoster || setting.Thumbnail {
-			frame, err := s.decodeFirstFrame(stripped, format, cfg.Width, cfg.Height)
+			frame, err := s.decodeFirstFrame(processed.CompressedBytes, format, cfg.Width, cfg.Height)
 			if err != nil {
 				return nil, err
 			}
@@ -216,43 +219,20 @@ func (s *ImageService) processMainImage(
 ) ([]byte, string, string, error) {
 	finalMimeType := normalizeMimeType(format, mimeType)
 
-	// 保存原图优先级最高：不转格式、不压缩，无损剥离敏感元数据。
-	if setting.OriginalImage {
-		stripped, err := StripMetadata(fileBytes, format)
-		if err != nil {
-			return nil, "", "", err
-		}
-		return stripped, format, finalMimeType, nil
-	}
+	kept, keepErr := preservedBytes(fileBytes, format, setting)
 
-	// 命中跳过格式时，主图保持原格式并无损剥离敏感元数据；缩略图仍按后续流程单独生成。
-	if s.shouldSkipCompression(format, finalMimeType, setting.SkipCompressFormat) {
-		stripped, err := StripMetadata(fileBytes, format)
-		if err != nil {
-			return nil, "", "", err
-		}
-		return stripped, format, finalMimeType, nil
-	}
-
-	// 未开启 WebP 时保持原格式并无损剥离敏感元数据；缩略图仍由独立流程生成。
-	if !setting.SaveWebp {
-		stripped, err := StripMetadata(fileBytes, format)
-		if err != nil {
-			return nil, "", "", err
-		}
-		return stripped, format, finalMimeType, nil
+	// 保存原图优先级最高；命中跳过格式或未开启 WebP 时同样保持原格式。缩略图由独立流程生成。
+	if setting.OriginalImage || !setting.SaveWebp || s.shouldSkipCompression(format, finalMimeType, setting.SkipCompressFormat) {
+		return kept, format, finalMimeType, keepErr
 	}
 
 	webpData, err := s.convertToWebP(img, normalizeMainImageQuality(setting.MainImageQuality))
 	if err != nil {
 		return nil, "", "", fmt.Errorf("convert to webp: %w", err)
 	}
-	stripped, err := StripMetadata(fileBytes, format)
-	if err != nil {
-		return nil, "", "", err
-	}
-	if !shouldUseWebP(stripped, webpData) {
-		return stripped, format, finalMimeType, nil
+	// Re-encoding drops all metadata, so it also covers images that cannot be stripped losslessly.
+	if keepErr == nil && !shouldUseWebP(kept, webpData) {
+		return kept, format, finalMimeType, nil
 	}
 	return webpData, "webp", "image/webp", nil
 }
@@ -424,17 +404,6 @@ func normalizeMainImageQuality(quality int) int {
 	return quality
 }
 
-func decodeAutoOrientedJPEG(reader *bytes.Reader) (image.Image, error) {
-	// imaging.Decode auto-detects formats, so confirm JPEG first to preserve format reporting.
-	if _, err := jpeg.DecodeConfig(reader); err != nil {
-		return nil, err
-	}
-	if _, err := reader.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("reset jpeg reader: %w", err)
-	}
-	return imaging.Decode(reader, imaging.AutoOrientation(true))
-}
-
 // decodeImage inspects dimensions before choosing exactly one full decoder.
 func (s *ImageService) decodeImage(reader io.Reader, _ string) (image.Image, string, error) {
 	var data []byte
@@ -467,7 +436,7 @@ func (s *ImageService) decodeBytes(data []byte) (image.Image, string, error) {
 	var img image.Image
 	switch format {
 	case "jpeg":
-		img, err = decodeAutoOrientedJPEG(bytes.NewReader(data))
+		img, err = jpeg.Decode(bytes.NewReader(data))
 	case "png":
 		img, err = png.Decode(bytes.NewReader(data))
 	case "gif":
@@ -480,7 +449,7 @@ func (s *ImageService) decodeBytes(data []byte) (image.Image, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: invalid raster encoding", ErrUnsupportedFormat)
 	}
-	return img, format, nil
+	return applyOrientation(img, imageOrientation(data, format)), format, nil
 }
 
 func validWebPBitstream(chunk riffChunk) bool {
