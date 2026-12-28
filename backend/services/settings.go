@@ -30,32 +30,33 @@ func fieldError(field, message string) error {
 
 type SettingsService struct{ db *gorm.DB }
 
+// SettingsPatch lists the fields to change by their API names; nil leaves a field alone.
 type SettingsPatch struct {
-	OriginalImage       *bool
-	SaveWebP            *bool
-	Thumbnail           *bool
-	AnimatedPoster      *bool
-	StripMetadata       *bool
-	RegistrationEnabled *bool
-	SaveOriginalName    *bool
-	DefaultStorage      *int
-	MaxFileSize         *int
-	VideoUploadEnabled  *bool
-	MaxVideoFileSize    *int
-	AllowedTypes        *string
-	MainImageQuality    *int
-	SkipCompressFormats *string
-	DefaultPath         *string
-	FileName            *string
-	CDNDomain           *string
-	RefererWhiteEnable  *bool
-	RefererWhiteList    *string
-	SEOTitle            *string
-	SEODescription      *string
-	SEOKeywords         *string
-	SEOICP              *string
-	PublicSecurity      *string
-	SEOIcon             *string
+	OriginalImage       *bool   `json:"original_image,omitempty"`
+	SaveWebP            *bool   `json:"save_webp,omitempty"`
+	Thumbnail           *bool   `json:"thumbnail,omitempty"`
+	AnimatedPoster      *bool   `json:"animated_poster,omitempty"`
+	StripMetadata       *bool   `json:"strip_metadata,omitempty"`
+	RegistrationEnabled *bool   `json:"registration_enabled,omitempty"`
+	SaveOriginalName    *bool   `json:"save_original_name,omitempty"`
+	DefaultStorage      *int    `json:"default_storage,omitempty"`
+	MaxFileSize         *int    `json:"max_file_size,omitempty"`
+	VideoUploadEnabled  *bool   `json:"video_upload_enabled,omitempty"`
+	MaxVideoFileSize    *int    `json:"max_video_file_size,omitempty"`
+	AllowedTypes        *string `json:"allowed_types,omitempty"`
+	MainImageQuality    *int    `json:"main_image_quality,omitempty"`
+	SkipCompressFormats *string `json:"skip_compress_formats,omitempty"`
+	DefaultPath         *string `json:"default_path,omitempty"`
+	FileName            *string `json:"file_name,omitempty"`
+	CDNDomain           *string `json:"cdn_domain,omitempty"`
+	RefererWhiteEnable  *bool   `json:"referer_white_enable,omitempty"`
+	RefererWhiteList    *string `json:"referer_white_list,omitempty"`
+	SEOTitle            *string `json:"seo_title,omitempty"`
+	SEODescription      *string `json:"seo_description,omitempty"`
+	SEOKeywords         *string `json:"seo_keywords,omitempty"`
+	SEOICP              *string `json:"seo_icp,omitempty"`
+	PublicSecurity      *string `json:"public_security,omitempty"`
+	SEOIcon             *string `json:"seo_icon,omitempty"`
 }
 
 func NewSettingsService(db *gorm.DB) *SettingsService { return &SettingsService{db: db} }

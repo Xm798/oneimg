@@ -1,8 +1,12 @@
 package v1
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"oneimg/backend/models"
@@ -11,44 +15,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var settingGroupPermission = map[string]string{
-	"upload": "setting:upload", "image": "setting:image", "security": "setting:security", "seo": "setting:seo",
+type settingGroup struct {
+	name       string
+	permission string
+	keys       []string
 }
 
-var settingGroupKeys = map[string][]string{
-	"upload":   {"default_storage", "default_path", "file_name", "max_file_size", "video_upload_enabled", "max_video_file_size", "allowed_types", "save_original_name", "cdn_domain"},
-	"image":    {"original_image", "save_webp", "thumbnail", "animated_poster", "strip_metadata", "main_image_quality", "skip_compress_formats"},
-	"security": {"registration_enabled", "referer_white_enable", "referer_white_list"},
-	"seo":      {"seo_title", "seo_description", "seo_keywords", "seo_icp", "public_security", "seo_icon"},
+// settingGroups decides which permission each setting needs, for reads and writes.
+var settingGroups = []settingGroup{
+	{"upload", "setting:upload", []string{"default_storage", "default_path", "file_name", "max_file_size", "video_upload_enabled", "max_video_file_size", "allowed_types", "save_original_name", "cdn_domain"}},
+	{"image", "setting:image", []string{"original_image", "save_webp", "thumbnail", "animated_poster", "strip_metadata", "main_image_quality", "skip_compress_formats"}},
+	{"security", "setting:security", []string{"registration_enabled", "referer_white_enable", "referer_white_list"}},
+	{"seo", "setting:seo", []string{"seo_title", "seo_description", "seo_keywords", "seo_icp", "public_security", "seo_icon"}},
 }
 
 type settingsPatchRequest struct {
-	VideoUploadEnabled  *bool   `json:"video_upload_enabled"`
-	MaxVideoFileSize    *int    `json:"max_video_file_size"`
-	OriginalImage       *bool   `json:"original_image"`
-	SaveWebP            *bool   `json:"save_webp"`
-	Thumbnail           *bool   `json:"thumbnail"`
-	AnimatedPoster      *bool   `json:"animated_poster"`
-	StripMetadata       *bool   `json:"strip_metadata"`
-	RegistrationEnabled *bool   `json:"registration_enabled"`
-	SaveOriginalName    *bool   `json:"save_original_name"`
-	DefaultStorage      *int    `json:"default_storage"`
-	MaxFileSize         *int    `json:"max_file_size"`
-	AllowedTypes        *string `json:"allowed_types"`
-	MainImageQuality    *int    `json:"main_image_quality"`
-	SkipCompressFormats *string `json:"skip_compress_formats"`
-	DefaultPath         *string `json:"default_path"`
-	FileName            *string `json:"file_name"`
-	PublicImageDomain   *string `json:"public_image_domain"` // 已移到 S3/R2 存储配置，只用于返回明确错误
-	CDNDomain           *string `json:"cdn_domain"`
-	RefererWhiteEnable  *bool   `json:"referer_white_enable"`
-	RefererWhiteList    *string `json:"referer_white_list"`
-	SEOTitle            *string `json:"seo_title"`
-	SEODescription      *string `json:"seo_description"`
-	SEOKeywords         *string `json:"seo_keywords"`
-	SEOICP              *string `json:"seo_icp"`
-	PublicSecurity      *string `json:"public_security"`
-	SEOIcon             *string `json:"seo_icon"`
+	services.SettingsPatch
+	PublicImageDomain *string `json:"public_image_domain"` // 已移到 S3/R2 存储配置，只用于返回明确错误
 }
 
 func (s *Server) getSettings(c *gin.Context) {
@@ -77,28 +60,22 @@ func (s *Server) patchSettings(c *gin.Context) {
 		return
 	}
 	user, _ := currentUser(c)
-	groups := input.groups()
+	groups, err := patchedSettingGroups(input.SettingsPatch)
+	if err != nil {
+		writeInternalProblem(c, "settings_update_failed", "更新设置失败", err)
+		return
+	}
 	if len(groups) == 0 {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "至少需要更新一个设置字段")
 		return
 	}
 	for _, group := range groups {
-		if !canAccessSettingGroup(*user, group) {
-			writeProblem(c, http.StatusForbidden, "permission_denied", "缺少设置分组权限: "+group)
+		if !models.Can(*user, group.permission) {
+			writeProblem(c, http.StatusForbidden, "permission_denied", "缺少设置分组权限: "+group.name)
 			return
 		}
 	}
-	item, err := s.svc(c).Settings.Update(services.SettingsPatch{
-		OriginalImage: input.OriginalImage, SaveWebP: input.SaveWebP, Thumbnail: input.Thumbnail, AnimatedPoster: input.AnimatedPoster, StripMetadata: input.StripMetadata,
-		RegistrationEnabled: input.RegistrationEnabled, SaveOriginalName: input.SaveOriginalName,
-		VideoUploadEnabled: input.VideoUploadEnabled, MaxVideoFileSize: input.MaxVideoFileSize,
-		DefaultStorage: input.DefaultStorage, MaxFileSize: input.MaxFileSize, AllowedTypes: input.AllowedTypes,
-		MainImageQuality: input.MainImageQuality, SkipCompressFormats: input.SkipCompressFormats,
-		DefaultPath: input.DefaultPath, FileName: input.FileName, CDNDomain: input.CDNDomain,
-		RefererWhiteEnable: input.RefererWhiteEnable, RefererWhiteList: input.RefererWhiteList,
-		SEOTitle: input.SEOTitle, SEODescription: input.SEODescription, SEOKeywords: input.SEOKeywords,
-		SEOICP: input.SEOICP, PublicSecurity: input.PublicSecurity, SEOIcon: input.SEOIcon,
-	})
+	item, err := s.svc(c).Settings.Update(input.SettingsPatch)
 	if errors.Is(err, services.ErrStorageDisabled) {
 		message := "已停用的存储不能设为系统默认存储"
 		writeProblem(c, http.StatusUnprocessableEntity, "storage_disabled", message,
@@ -122,25 +99,25 @@ func (s *Server) patchSettings(c *gin.Context) {
 	writeData(c, http.StatusOK, settingsForGroups(item, groups), nil)
 }
 
-func requestedSettingGroups(c *gin.Context, user models.User) ([]string, bool) {
-	raw := strings.TrimSpace(c.Query("groups"))
-	requested := []string{"upload", "image", "security", "seo"}
-	if raw != "" {
-		requested = strings.Split(raw, ",")
+func requestedSettingGroups(c *gin.Context, user models.User) ([]settingGroup, bool) {
+	requested := settingGroups
+	if raw := strings.TrimSpace(c.Query("groups")); raw != "" {
+		requested = nil
+		for _, name := range strings.Split(raw, ",") {
+			name = strings.TrimSpace(name)
+			i := slices.IndexFunc(settingGroups, func(group settingGroup) bool { return group.name == name })
+			if i < 0 {
+				writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "未知设置分组: "+name)
+				return nil, false
+			}
+			requested = append(requested, settingGroups[i])
+		}
 	}
-	result := make([]string, 0, len(requested))
+	result := make([]settingGroup, 0, len(requested))
 	seen := map[string]bool{}
 	for _, group := range requested {
-		group = strings.TrimSpace(group)
-		if _, exists := settingGroupPermission[group]; !exists {
-			writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "未知设置分组: "+group)
-			return nil, false
-		}
-		if !canAccessSettingGroup(user, group) {
-			continue
-		}
-		if !seen[group] {
-			seen[group] = true
+		if models.Can(user, group.permission) && !seen[group.name] {
+			seen[group.name] = true
 			result = append(result, group)
 		}
 	}
@@ -151,42 +128,46 @@ func requestedSettingGroups(c *gin.Context, user models.User) ([]string, bool) {
 	return result, true
 }
 
-func canAccessSettingGroup(user models.User, group string) bool {
-	return models.Can(user, settingGroupPermission[group])
-}
-
-func (r settingsPatchRequest) groups() []string {
-	seen := map[string]bool{}
-	result := []string{}
-	add := func(group string) {
-		if !seen[group] {
-			seen[group] = true
+// patchedSettingGroups returns the groups whose permission the patch needs.
+func patchedSettingGroups(patch services.SettingsPatch) ([]settingGroup, error) {
+	encoded, err := json.Marshal(patch)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return nil, err
+	}
+	var result []settingGroup
+	for _, group := range settingGroups {
+		matched := false
+		for _, key := range group.keys {
+			if _, ok := fields[key]; ok {
+				matched = true
+				delete(fields, key)
+			}
+		}
+		if matched {
 			result = append(result, group)
 		}
 	}
-	if r.VideoUploadEnabled != nil || r.MaxVideoFileSize != nil || r.DefaultStorage != nil || r.MaxFileSize != nil || r.AllowedTypes != nil || r.SaveOriginalName != nil || r.DefaultPath != nil || r.FileName != nil || r.CDNDomain != nil {
-		add("upload")
+	if len(fields) > 0 {
+		return nil, fmt.Errorf("settings without a permission group: %v", slices.Collect(maps.Keys(fields)))
 	}
-	if r.OriginalImage != nil || r.SaveWebP != nil || r.Thumbnail != nil || r.AnimatedPoster != nil || r.StripMetadata != nil || r.MainImageQuality != nil || r.SkipCompressFormats != nil {
-		add("image")
-	}
-	if r.RegistrationEnabled != nil || r.RefererWhiteEnable != nil || r.RefererWhiteList != nil {
-		add("security")
-	}
-	if r.SEOTitle != nil || r.SEODescription != nil || r.SEOKeywords != nil || r.SEOICP != nil || r.PublicSecurity != nil || r.SEOIcon != nil {
-		add("seo")
-	}
-	return result
+	return result, nil
 }
 
-func settingsForGroups(item models.Settings, groups []string) map[string]any {
+func settingsForGroups(item models.Settings, groups []settingGroup) map[string]any {
 	all := settingsMap(item)
-	result := map[string]any{"groups": groups}
+	names := make([]string, 0, len(groups))
+	result := map[string]any{}
 	for _, group := range groups {
-		for _, key := range settingGroupKeys[group] {
+		names = append(names, group.name)
+		for _, key := range group.keys {
 			result[key] = all[key]
 		}
 	}
+	result["groups"] = names
 	return result
 }
 
