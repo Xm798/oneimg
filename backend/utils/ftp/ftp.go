@@ -316,7 +316,7 @@ func (f *FTPUtil) exists(client *ftp.ServerConn, remotePath string) (bool, error
 		return false, err
 	}
 	// Servers also refuse SIZE for existing files, or do not implement it.
-	exists, err := f.listed(client, remotePath)
+	exists, err := f.listed(client, remotePath, true)
 	if err != nil {
 		return false, fmt.Errorf("cannot establish FTP object absence: %w", err)
 	}
@@ -328,8 +328,9 @@ var errListingInconclusive = errors.New("the directory listing is empty, unreada
 // listed reports whether remotePath exists according to the listings of the
 // directories above it. Servers can answer LIST of an unreadable or missing
 // directory with an empty success, so a name counts as absent only when a listing
-// shows other entries in its place.
-func (f *FTPUtil) listed(client *ftp.ServerConn, remotePath string) (bool, error) {
+// shows other entries in its place. In the empty directory of a file itself, a probe
+// can be that entry.
+func (f *FTPUtil) listed(client *ftp.ServerConn, remotePath string, isFile bool) (bool, error) {
 	dir, name := path.Dir(remotePath), path.Base(remotePath)
 	listing, listErr := f.list(client, dir)
 	var reply *textproto.Error
@@ -346,12 +347,12 @@ func (f *FTPUtil) listed(client *ftp.ServerConn, remotePath string) (bool, error
 		if dir == "." {
 			return false, errListingInconclusive
 		}
-		if exists, err := f.listed(client, dir); !exists || err != nil {
+		if exists, err := f.listed(client, dir, false); !exists || err != nil {
 			return false, err
 		}
-		// An empty top-level directory can be the mount point of a missing volume,
-		// where a new file would prove nothing about the old ones.
-		if listErr != nil || !strings.Contains(dir, "/") {
+		// An empty directory at the top or above the file's own can be the mount point
+		// of a missing volume, where a new file would prove nothing about the old ones.
+		if listErr != nil || !isFile || !strings.Contains(dir, "/") {
 			return false, errListingInconclusive
 		}
 	}
