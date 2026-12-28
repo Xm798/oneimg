@@ -51,7 +51,7 @@ export type SdkResult<T = unknown> = {
 
 export class ApiError extends Error {
   problem: Problem
-  /** 服务器通过 Retry-After 建议等待的秒数 */
+  /** Seconds, from the Retry-After header */
   retryAfter?: number
   constructor(problem: Problem, retryAfter?: number) {
     super(problem?.detail || 'API request failed')
@@ -94,7 +94,6 @@ export function parseRetryAfter(value: string | null): number | undefined {
   return undefined
 }
 
-/** 接口错误的提示文字：429 说明限流等待时间，其他带 Retry-After 的保留服务器 detail 并附重试提示 */
 export const errorMessage = (error: unknown, fallback: string) => {
   if (error instanceof TransportError) return transportMessages[error.kind] ?? fallback
   if (!(error instanceof ApiError)) return fallback
@@ -114,7 +113,7 @@ export const fieldErrors = (error: unknown): Record<string, string> => {
 
 const baseURL = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
-/** 错误响应可能不是 JSON（如代理返回的 HTML），这时只保留状态码 */
+/** Proxies may answer with HTML, which leaves only the status code. */
 const responseError = (status: number, payload: unknown, retryAfterHeader: string | null) =>
   new ApiError({ status, ...(payload && typeof payload === 'object' ? payload : {}) } as Problem, parseRetryAfter(retryAfterHeader))
 
@@ -259,7 +258,7 @@ function uploadWithProgress<T>(url: string, body: FormData, onProgress?: (value:
       try { payload = JSON.parse(xhr.responseText || 'null') } catch {}
       if (xhr.status === 401) reportUnauthorized(payload, stamp)
       if (xhr.status < 200 || xhr.status >= 300) {
-        // 反向代理的请求体上限低于应用限制时，413 由代理返回，没有可用的 detail
+        // A reverse proxy with a lower body limit than the app answers 413 without a problem body.
         if (!payload && xhr.status === 413) payload = { detail: '上传文件过大，超出服务器限制' }
         return reject(responseError(xhr.status, payload, xhr.getResponseHeader('Retry-After')))
       }

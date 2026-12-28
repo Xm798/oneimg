@@ -61,8 +61,8 @@ type ProcessedImage struct {
 	OriginalSize    int64  // 原始文件字节数
 	CompressedBytes []byte // 处理后的字节
 	ThumbnailBytes  []byte // 缩略图字节
-	PosterBytes     []byte // 动图首帧静态 WebP 字节
-	IsAnimated      bool   // 是否为多帧动图（GIF / Animated WebP）
+	PosterBytes     []byte // Still first frame of an animation, as WebP
+	IsAnimated      bool   // More than one frame
 	Width           int    // 图片宽度
 	Height          int    // 图片高度
 	Format          string // 最终格式
@@ -219,7 +219,7 @@ func (s *ImageService) processMainImage(
 
 	kept, keepErr := preservedBytes(fileBytes, format, cfg, false, setting)
 
-	// 保存原图优先级最高；命中跳过格式或未开启 WebP 时同样保持原格式。缩略图由独立流程生成。
+	// OriginalImage takes precedence over SaveWebp.
 	if setting.OriginalImage || !setting.SaveWebp || s.shouldSkipCompression(format, finalMimeType, setting.SkipCompressFormat) {
 		return kept, format, finalMimeType, keepErr
 	}

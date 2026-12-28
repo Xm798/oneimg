@@ -57,7 +57,6 @@ func TestPassword72ByteLimitAPI(t *testing.T) {
 		return w
 	}
 
-	// Register: 73 bytes -> 422 validation_error (not 500), 72 bytes -> 201.
 	w := postJSON("/api/v1/auth/register", `{"username":"reg73","password":"`+pass73+`"}`, "")
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"validation_error"`) {
 		t.Fatalf("register 73 bytes = %d %s", w.Code, w.Body.String())
@@ -71,7 +70,6 @@ func TestPassword72ByteLimitAPI(t *testing.T) {
 		t.Fatalf("register 72 bytes = %d %s", w.Code, w.Body.String())
 	}
 
-	// Admin create user: 73 bytes -> 422, 72 bytes -> 201.
 	w = postJSON("/api/v1/users", `{"username":"usr73","password":"`+pass73+`","role":3}`, adminToken.Plain)
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"validation_error"`) {
 		t.Fatalf("create user 73 bytes = %d %s", w.Code, w.Body.String())
@@ -81,7 +79,6 @@ func TestPassword72ByteLimitAPI(t *testing.T) {
 		t.Fatalf("create user 72 bytes = %d %s", w.Code, w.Body.String())
 	}
 
-	// Account update (/api/v1/me): login as reg72, try 73 bytes -> 422, then 72 UTF-8 bytes -> 200.
 	loginResp := postJSON("/api/v1/auth/login", `{"username":"reg72","password":"`+pass72+`"}`, "")
 	if loginResp.Code != http.StatusOK {
 		t.Fatalf("login reg72 = %d %s", loginResp.Code, loginResp.Body.String())

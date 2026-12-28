@@ -140,7 +140,6 @@ func TestProcessImageAnimatedWebPGeneratesPosterAndThumbnail(t *testing.T) {
 		t.Fatalf("thumbnail webp decode failed: %v", err)
 	}
 
-	// Only thumbnail, no poster
 	thumbOnly, err := svc.ProcessImage(
 		bytes.NewReader(data),
 		testHeader("animated.webp", "image/webp", len(data)),

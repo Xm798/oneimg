@@ -77,7 +77,6 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	r.GET("/assets/*filepath", assetsHandler)
 	r.HEAD("/assets/*filepath", assetsHandler)
 
-	// 静态资源与健康检查
 	faviconHandler := func(c *gin.Context) {
 		content, err := fs.ReadFile(distFS, "favicon.ico")
 		if err != nil {

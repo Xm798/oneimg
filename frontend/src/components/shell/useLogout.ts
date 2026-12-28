@@ -22,7 +22,7 @@ export const useLogout = () => {
     pending.value = true
     try {
       await api.logout().catch(error => {
-        // 401 说明会话已经失效，同样按已退出处理
+        // 401 means the session has already ended.
         if (!(error instanceof ApiError && error.problem.status === 401)) throw error
       })
       clearSession()

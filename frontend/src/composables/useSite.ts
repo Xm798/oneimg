@@ -53,7 +53,7 @@ let loading: Promise<Readonly<SiteConfig>> | null = null
 
 let failureNotified = false
 
-/** 读取公开的站点信息，成功后缓存；失败时沿用默认值，下次导航再试，只提示一次 */
+/** Caches the first success. A failure keeps the defaults, retries on the next navigation and notifies once. */
 export const loadSiteConfig = () => {
   loading ??= (async () => {
     try {

@@ -95,83 +95,85 @@ func TestUploadErrorMapsStorageDisabledAndConfigChanged(t *testing.T) {
 }
 
 func TestUploadImagesAndImportImageReturnStorageCapacityExceeded(t *testing.T) {
-	server, user := setupTestServer(t, 1) // 1 byte capacity guarantees overflow on any valid PNG
+	server, user := setupTestServer(t, 1)
 	pngData := testPNGBytes(t, 8, 8)
 
-	// 1. Multipart upload (/api/v1/images)
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreatePart(textproto.MIMEHeader{
-		"Content-Disposition": {`form-data; name="images"; filename="over.png"`},
-		"Content-Type":        {"image/png"},
+	t.Run("multipart upload", func(t *testing.T) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		part, err := writer.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="images"; filename="over.png"`},
+			"Content-Type":        {"image/png"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(pngData); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/images", bytes.NewReader(body.Bytes()))
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+		server.uploadImages(c)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("uploadImages status = %d, body = %s", recorder.Code, recorder.Body.String())
+		}
+		var batch struct {
+			Data struct {
+				Files []struct {
+					Success bool `json:"success"`
+					Error   *struct {
+						Code   string `json:"code"`
+						Detail string `json:"detail"`
+					} `json:"error"`
+				} `json:"files"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &batch); err != nil {
+			t.Fatal(err)
+		}
+		if len(batch.Data.Files) != 1 || batch.Data.Files[0].Success || batch.Data.Files[0].Error == nil || batch.Data.Files[0].Error.Code != "storage_capacity_exceeded" {
+			t.Fatalf("uploadImages response = %s, want error code storage_capacity_exceeded", recorder.Body.String())
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(pngData); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
 
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/images", bytes.NewReader(body.Bytes()))
-	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-	setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
-	server.uploadImages(c)
+	t.Run("remote import", func(t *testing.T) {
+		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngData)
+		}))
+		defer remote.Close()
+		spoolDir := t.TempDir()
+		t.Setenv("TMPDIR", spoolDir)
+		server.services.Imports = services.NewRemoteImporter(services.ImportConfig{Policy: func(addr netip.Addr) bool { return addr.Unmap().IsLoopback() }})
+		impRecorder := httptest.NewRecorder()
+		impCtx, _ := gin.CreateTestContext(impRecorder)
+		impCtx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/image-imports", strings.NewReader(`{"url":"`+remote.URL+`/remote.png"}`))
+		impCtx.Request.Header.Set("Content-Type", "application/json")
+		setPrincipal(impCtx, &Principal{User: &user, AuthMethod: "session"})
+		server.importImage(impCtx)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("uploadImages status = %d, body = %s", recorder.Code, recorder.Body.String())
-	}
-	var batch struct {
-		Data struct {
-			Files []struct {
-				Success bool `json:"success"`
-				Error   *struct {
-					Code   string `json:"code"`
-					Detail string `json:"detail"`
-				} `json:"error"`
-			} `json:"files"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &batch); err != nil {
-		t.Fatal(err)
-	}
-	if len(batch.Data.Files) != 1 || batch.Data.Files[0].Success || batch.Data.Files[0].Error == nil || batch.Data.Files[0].Error.Code != "storage_capacity_exceeded" {
-		t.Fatalf("uploadImages response = %s, want error code storage_capacity_exceeded", recorder.Body.String())
-	}
-
-	// 2. Remote import (/api/v1/image-imports)
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(pngData)
-	}))
-	defer remote.Close()
-	spoolDir := t.TempDir()
-	t.Setenv("TMPDIR", spoolDir)
-	server.services.Imports = services.NewRemoteImporter(services.ImportConfig{Policy: func(addr netip.Addr) bool { return addr.Unmap().IsLoopback() }})
-	impRecorder := httptest.NewRecorder()
-	impCtx, _ := gin.CreateTestContext(impRecorder)
-	impCtx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/image-imports", strings.NewReader(`{"url":"`+remote.URL+`/remote.png"}`))
-	impCtx.Request.Header.Set("Content-Type", "application/json")
-	setPrincipal(impCtx, &Principal{User: &user, AuthMethod: "session"})
-	server.importImage(impCtx)
-
-	if impRecorder.Code != http.StatusConflict {
-		t.Fatalf("importImage status = %d, want 409, body = %s", impRecorder.Code, impRecorder.Body.String())
-	}
-	var problem struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(impRecorder.Body.Bytes(), &problem); err != nil {
-		t.Fatal(err)
-	}
-	if problem.Code != "storage_capacity_exceeded" {
-		t.Fatalf("importImage code = %q, want storage_capacity_exceeded", problem.Code)
-	}
-	if left, err := os.ReadDir(spoolDir); err != nil || len(left) != 0 {
-		t.Fatalf("importImage left temp files after a capacity error: %v, %v", left, err)
-	}
+		if impRecorder.Code != http.StatusConflict {
+			t.Fatalf("importImage status = %d, want 409, body = %s", impRecorder.Code, impRecorder.Body.String())
+		}
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(impRecorder.Body.Bytes(), &problem); err != nil {
+			t.Fatal(err)
+		}
+		if problem.Code != "storage_capacity_exceeded" {
+			t.Fatalf("importImage code = %q, want storage_capacity_exceeded", problem.Code)
+		}
+		if left, err := os.ReadDir(spoolDir); err != nil || len(left) != 0 {
+			t.Fatalf("importImage left temp files after a capacity error: %v, %v", left, err)
+		}
+	})
 }

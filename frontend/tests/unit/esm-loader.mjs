@@ -16,9 +16,7 @@ registerHooks({
       for (const candidate of [`${specifier}.js`, `${specifier}/index.js`]) {
         try {
           return nextResolve(candidate, context)
-        } catch {
-          // Try next candidate
-        }
+        } catch {}
       }
       throw error
     }

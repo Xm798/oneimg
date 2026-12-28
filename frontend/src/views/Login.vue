@@ -18,7 +18,7 @@ const passkeyAvailable = ref(false)
 const passkeySupported = ref(false)
 const passwordInput = ref<InstanceType<typeof UiPasswordInput> | null>(null)
 
-// 整页跳转以重新加载应用外壳
+// A full page load rebuilds the app shell for the new session.
 const finish = (user: User) => {
   setSessionUser(toSessionUser(user))
   window.location.replace(safeRedirect(route.query.redirect))

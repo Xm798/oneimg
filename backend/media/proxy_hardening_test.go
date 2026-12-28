@@ -424,13 +424,11 @@ func TestImageProxyErrorSafetyAndRefererEnforcement(t *testing.T) {
 		return w
 	}
 
-	// X-Forwarded-Host must NOT bypass Referer whitelist.
 	blocked := call("/uploads/missing-bucket.png", "https://attacker.example/leak", "attacker.example")
 	if blocked.Code != http.StatusForbidden {
 		t.Fatalf("blocked status = %d, body = %s", blocked.Code, blocked.Body.String())
 	}
 
-	// Uppercase whitelist entry allows referer and reaches the missing bucket.
 	missingBucket := call("/uploads/missing-bucket.png", "https://trusted.example/page", "")
 	if missingBucket.Code != http.StatusInternalServerError {
 		t.Fatalf("missing bucket status = %d, body = %s", missingBucket.Code, missingBucket.Body.String())
@@ -446,7 +444,6 @@ func TestImageProxyErrorSafetyAndRefererEnforcement(t *testing.T) {
 		t.Fatalf("missing bucket cached long-term: %q", missingBucket.Header().Get("Cache-Control"))
 	}
 
-	// R2 client init failure must return 500 without leaking raw decrypt/cipher error strings.
 	r2Fail := call("/uploads/broken-r2.png", "https://trusted.example/page", "")
 	if r2Fail.Code != http.StatusInternalServerError {
 		t.Fatalf("r2 fail status = %d, body = %s", r2Fail.Code, r2Fail.Body.String())
@@ -458,13 +455,11 @@ func TestImageProxyErrorSafetyAndRefererEnforcement(t *testing.T) {
 		t.Fatalf("r2 fail cached long-term: %q", r2Fail.Header().Get("Cache-Control"))
 	}
 
-	// Unsupported storage returns 500 without leaking raw storage type string.
 	unsupported := call("/uploads/unknown.png", "https://trusted.example/page", "")
 	if unsupported.Code != http.StatusInternalServerError || strings.Contains(unsupported.Body.String(), "mystery") {
 		t.Fatalf("unsupported status = %d, body = %s", unsupported.Code, unsupported.Body.String())
 	}
 
-	// Dropped buckets table returns 500 without raw DB error.
 	if err := db.DB.Migrator().DropTable(&models.Buckets{}); err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +468,6 @@ func TestImageProxyErrorSafetyAndRefererEnforcement(t *testing.T) {
 		t.Fatalf("bucket DB error status = %d, body = %s", bucketDBErr.Code, bucketDBErr.Body.String())
 	}
 
-	// Dropped settings table returns 500 without raw DB error.
 	if err := db.DB.Migrator().DropTable(&models.Settings{}); err != nil {
 		t.Fatal(err)
 	}

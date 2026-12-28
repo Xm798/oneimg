@@ -12,7 +12,7 @@ const props = withDefaults(defineProps<{
   wide?: boolean
   /** 右上角显示关闭按钮；Esc 和点遮罩始终可以关闭 */
   closeButton?: boolean
-  /** 盖在全屏查看器（z-180）之上，全局确认弹窗用；提示条仍在它上面（z-200） */
+  /** Places the dialog above the full-screen viewer (z-180) and below toasts (z-200) */
   elevated?: boolean
 }>(), { tone: 'default', wide: false, closeButton: false, elevated: false })
 

@@ -90,7 +90,7 @@ router.beforeEach(async (to, from) => {
     return loginRedirect(to)
   }
 
-  // 只改查询参数（如图库筛选、翻页）时沿用进入页面时的确认结果
+  // Query-only changes, such as gallery filters and paging, reuse the check made on entering the page.
   if (to.path === from.path && verifiedUsername === userInfo.username) return accessTarget(to, userInfo)
   verifiedUsername = undefined
 

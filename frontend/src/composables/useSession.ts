@@ -27,7 +27,6 @@ export const toSessionUser = (value: User): SessionUser => ({
   bootstrap_verification_required: value.bootstrap_verification_required,
 })
 
-/** 登录成功后，以及路由守卫每次校验 /me 之后调用 */
 export const setSessionUser = (value: SessionUser) => {
   user.value = value
   localStorage.setItem(STORAGE_KEY, JSON.stringify(value))

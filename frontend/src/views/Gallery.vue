@@ -108,7 +108,6 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 const syncQuery = () => {
   void router.replace({ query: toQuery() })
 }
-// 筛选变化回到第一页；搜索词防抖后一并同步地址栏与列表
 watch(() => [filter.type, filter.tags.join(','), filter.untagged, filter.storage, filter.role, filter.sort, committedQ.value], () => {
   if (page.value !== 1) page.value = 1
   else {

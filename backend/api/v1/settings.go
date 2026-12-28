@@ -31,7 +31,8 @@ var settingGroups = []settingGroup{
 
 type settingsPatchRequest struct {
 	services.SettingsPatch
-	PublicImageDomain *string `json:"public_image_domain"` // 已移到 S3/R2 存储配置，只用于返回明确错误
+	// Now part of the S3/R2 storage config; decoded only to answer with a specific error.
+	PublicImageDomain *string `json:"public_image_domain"`
 }
 
 func (s *Server) getSettings(c *gin.Context) {

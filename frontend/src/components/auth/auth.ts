@@ -23,7 +23,7 @@ export const safeRedirect = (value: unknown) => {
   return url.href
 }
 
-/** 与后端一致：用户名 3–50 个字符，密码 6–72 个字节 */
+/** Mirrors the backend limit, which counts characters rather than UTF-16 units. */
 export const usernameError = (value: string) => {
   const length = [...value.trim()].length
   if (!length) return '请填写用户名'
