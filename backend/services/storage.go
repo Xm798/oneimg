@@ -95,7 +95,11 @@ func (s *StorageService) List() ([]StorageBucketSummary, error) {
 	if err := s.db.Where("type <> ?", "telegram").Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
-	return s.summarize(items)
+	aggregates, err := loadStorageAggregates(s.db)
+	if err != nil {
+		return nil, err
+	}
+	return s.summarize(items, aggregates), nil
 }
 
 func (s *StorageService) UploadOptions(user models.User) (models.Settings, []models.Buckets, error) {
@@ -109,16 +113,8 @@ func (s *StorageService) UploadOptions(user models.User) (models.Settings, []mod
 	}
 	result := make([]models.Buckets, 0, len(buckets))
 	for _, bucket := range buckets {
-		if bucket.Disabled {
+		if !acceptsUploads(user, setting, bucket) {
 			continue
-		}
-		if bucket.Id != setting.DefaultStorage {
-			if bucket.Capacity > 0 && bucket.Usage >= bucket.Capacity {
-				continue
-			}
-			if user.Role != models.RoleAdmin && !models.IntSliceContains(user.Permission.Buckets, bucket.Id) {
-				continue
-			}
 		}
 		bucket.Config = nil
 		result = append(result, bucket)
@@ -126,23 +122,34 @@ func (s *StorageService) UploadOptions(user models.User) (models.Settings, []mod
 	return setting, result, nil
 }
 
+// acceptsUploads reports whether user can choose bucket for new files. The upload
+// default is open to everyone and stays selectable when it is full.
+func acceptsUploads(user models.User, setting models.Settings, bucket models.Buckets) bool {
+	if bucket.Disabled || bucket.Type == "telegram" {
+		return false
+	}
+	if bucket.Id == setting.DefaultStorage {
+		return true
+	}
+	if bucket.Capacity > 0 && bucket.Usage >= bucket.Capacity {
+		return false
+	}
+	return user.Role == models.RoleAdmin || models.IntSliceContains(user.Permission.Buckets, bucket.Id)
+}
+
 func (s *StorageService) Get(id int) (StorageBucketSummary, error) {
 	var item models.Buckets
 	if err := s.db.First(&item, id).Error; err != nil {
 		return StorageBucketSummary{}, err
 	}
-	items, err := s.summarize([]models.Buckets{item})
+	aggregates, err := loadStorageAggregates(s.db.Where("bucket_id = ?", id))
 	if err != nil {
 		return StorageBucketSummary{}, err
 	}
-	return items[0], nil
+	return s.summarize([]models.Buckets{item}, aggregates)[0], nil
 }
 
-func (s *StorageService) summarize(items []models.Buckets) ([]StorageBucketSummary, error) {
-	aggregates, err := loadStorageAggregates(s.db)
-	if err != nil {
-		return nil, err
-	}
+func (s *StorageService) summarize(items []models.Buckets, aggregates map[int]storageAggregate) []StorageBucketSummary {
 	result := make([]StorageBucketSummary, 0, len(items))
 	for _, item := range items {
 		aggregate := aggregates[item.Id]
@@ -160,7 +167,7 @@ func (s *StorageService) summarize(items []models.Buckets) ([]StorageBucketSumma
 		}
 		result = append(result, summary)
 	}
-	return result, nil
+	return result
 }
 
 func readFilesystemMetrics(path string) (*FilesystemMetrics, error) {

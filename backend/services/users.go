@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -161,11 +160,7 @@ func validateAccount(username, password string, role int) (string, error) {
 // locks: its write transactions run one at a time, and one that waits longer
 // than the busy timeout fails with SQLITE_BUSY.
 func lockUsersForUpdate(tx *gorm.DB) *gorm.DB {
-	query := tx.Order("id")
-	if tx.Dialector.Name() == "postgres" {
-		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
-	return query
+	return forUpdate(tx.Order("id"))
 }
 
 func lockUsers(tx *gorm.DB, ids ...int) (map[int]models.User, error) {

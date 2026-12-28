@@ -50,42 +50,26 @@ func (s *UploadService) WithContext(ctx context.Context) *UploadService {
 // request before doing expensive work. UploadBatch repeats them, and the commit
 // re-checks the bucket's state under its locks.
 func (s *UploadService) ResolveTargetBucket(user models.User, setting models.Settings, bucketID int, tagIDs []int) error {
-	_, _, err := s.resolveTarget(user, targetBucketID(setting, bucketID), tagIDs)
+	_, _, err := s.resolveTarget(user, setting, bucketID, tagIDs)
 	return err
 }
 
-func targetBucketID(setting models.Settings, bucketID int) int {
+func (s *UploadService) resolveTarget(user models.User, setting models.Settings, bucketID int, tagIDs []int) (models.Buckets, []int, error) {
 	if bucketID == 0 {
-		return setting.DefaultStorage
+		bucketID = setting.DefaultStorage
 	}
-	return bucketID
-}
-
-func (s *UploadService) resolveTarget(user models.User, bucketID int, tagIDs []int) (models.Buckets, []int, error) {
 	var bucket models.Buckets
-	var disabledCount int64
-	if err := s.db.Model(&models.Buckets{}).Where("id = ? AND disabled = ?", bucketID, true).Count(&disabledCount).Error; err != nil {
+	if err := s.db.First(&bucket, bucketID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return bucket, nil, ErrBucketAccess
+		}
 		return bucket, nil, err
 	}
-	if disabledCount > 0 {
+	if bucket.Disabled {
 		return bucket, nil, ErrStorageDisabled
 	}
-	_, allowedBuckets, err := NewStorageService(s.db).UploadOptions(user)
-	if err != nil {
-		return bucket, nil, err
-	}
-	allowed := false
-	for _, item := range allowedBuckets {
-		if item.Id == bucketID {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
+	if !acceptsUploads(user, setting, bucket) {
 		return bucket, nil, ErrBucketAccess
-	}
-	if err := s.db.First(&bucket, bucketID).Error; err != nil {
-		return bucket, nil, err
 	}
 	tagIDs = uniqueInts(tagIDs)
 	if len(tagIDs) > 0 {
@@ -106,8 +90,7 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 	if err := s.db.First(&setting).Error; err != nil {
 		return nil, err
 	}
-	bucketID = targetBucketID(setting, bucketID)
-	bucket, tagIDs, err := s.resolveTarget(user, bucketID, tagIDs)
+	bucket, tagIDs, err := s.resolveTarget(user, setting, bucketID, tagIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +193,8 @@ func (s *UploadService) commitUploadedFile(
 }
 
 func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tagIDs []int, duplicate bool) error {
-	current, err := lockBucketRow(tx, snapshot.Id)
-	if err != nil {
+	var current models.Buckets
+	if err := forUpdate(tx).First(&current, snapshot.Id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrStorageConfigChanged
 		}
@@ -241,15 +224,13 @@ func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tag
 	return nil
 }
 
-// lockBucketRow reads a bucket and blocks other transactions that lock it until
-// tx ends. SQLite needs no clause: its transactions take the write lock on BEGIN.
-func lockBucketRow(tx *gorm.DB, id int) (models.Buckets, error) {
-	var bucket models.Buckets
+// forUpdate locks the rows that tx reads until its transaction ends. SQLite needs
+// no clause: its transactions take the write lock on BEGIN.
+func forUpdate(tx *gorm.DB) *gorm.DB {
 	if tx.Dialector.Name() == "postgres" {
-		tx = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
-	err := tx.First(&bucket, id).Error
-	return bucket, err
+	return tx
 }
 
 // uploadCommitted settles a COMMIT that returned an error, which can still take
@@ -258,7 +239,7 @@ func lockBucketRow(tx *gorm.DB, id int) (models.Buckets, error) {
 func uploadCommitted(db *gorm.DB, image models.Image) (bool, error) {
 	var count int64
 	err := commitDetached(db, func(tx *gorm.DB) error {
-		if _, err := lockBucketRow(tx, image.BucketId); err != nil {
+		if err := forUpdate(tx).First(&models.Buckets{}, image.BucketId).Error; err != nil {
 			return err
 		}
 		return tx.Model(&models.Image{}).Where("id = ? AND url = ?", image.Id, image.Url).Count(&count).Error
