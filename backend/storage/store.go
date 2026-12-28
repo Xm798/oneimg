@@ -58,6 +58,9 @@ type Store interface {
 	Type() string
 	Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error
 	Delete(ctx context.Context, key string) error
+	// Exists returns false only on evidence that would let Delete report the object
+	// as gone, and an error when the storage does not tell.
+	Exists(ctx context.Context, key string) (bool, error)
 	TestConnection(ctx context.Context) (string, error)
 	OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult, error)
 	Close() error

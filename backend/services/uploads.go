@@ -11,6 +11,7 @@ import (
 	"oneimg/backend/interfaces"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
+	"oneimg/backend/utils/shutdown"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/backend/utils/uploads"
 
@@ -162,12 +163,14 @@ func (s *UploadService) commitUploadedFile(
 	uploaded *interfaces.ImageUploadResult,
 ) (models.Image, error) {
 	image := models.Image{Id: uploaded.ID}
+	replaces := uploaded.ReplacesURL != ""
 	if !uploaded.Duplicate {
 		storageBytes, err := database.StorageBytes(uploaded.FileSize, uploaded.ThumbnailSize, uploaded.PosterSize)
 		if err != nil {
 			return image, err
 		}
 		image = models.Image{
+			Id:               uploaded.ID,
 			Url:              uploaded.URL,
 			Thumbnail:        uploaded.ThumbnailURL,
 			Poster:           uploaded.PosterURL,
@@ -187,8 +190,21 @@ func (s *UploadService) commitUploadedFile(
 		}
 	}
 
+	if replaces {
+		storageTopology.RLock()
+		defer storageTopology.RUnlock()
+	}
 	unlockBucket := lockBucket(bucket.Id, false)
 	defer unlockBucket()
+	var leftovers models.Image
+	if replaces {
+		replaced, unlockObjects, err := s.lockReplacedImage(bucket, uploaded)
+		if err != nil {
+			return image, err
+		}
+		defer unlockObjects()
+		leftovers = replaced
+	}
 	if uploaded.Duplicate {
 		// A deletion removes the objects before the record. An image without
 		// resolvable objects cannot be deleted, so nothing is to be waited for.
@@ -201,12 +217,15 @@ func (s *UploadService) commitUploadedFile(
 
 	commitSent := false
 	err := commitDetached(s.db, func(tx *gorm.DB) error {
-		if err := recordUpload(tx, bucket, &image, tagIDs, uploaded.Duplicate); err != nil {
+		if err := recordUpload(tx, bucket, &image, tagIDs, uploaded); err != nil {
 			return err
 		}
 		commitSent = true
 		return nil
 	})
+	if err == nil && replaces {
+		s.removeLeftovers(leftovers, bucket)
+	}
 	if err == nil || !commitSent || uploaded.Duplicate {
 		return image, err
 	}
@@ -220,7 +239,51 @@ func (s *UploadService) commitUploadedFile(
 	return image, err
 }
 
-func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tagIDs []int, duplicate bool) error {
+// lockReplacedImage locks the objects of the image that an upload replaces. It
+// returns the image reduced to the thumbnail and poster that nothing else uses.
+func (s *UploadService) lockReplacedImage(bucket models.Buckets, uploaded *interfaces.ImageUploadResult) (leftovers models.Image, unlock func(), err error) {
+	var image models.Image
+	err = s.db.Where("id = ? AND url = ?", uploaded.ID, uploaded.ReplacesURL).First(&image).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = errDuplicateDeleted
+	}
+	if err != nil {
+		return leftovers, nil, err
+	}
+	keys, err := imageObjectKeys(image, bucket)
+	if err != nil {
+		log.Printf("无法确定存储 %d 中图片 %d 的文件位置，已保留其旧缩略图", bucket.Id, image.Id)
+		return leftovers, func() {}, nil
+	}
+	unlock = lockObjects(keys)
+	references, err := findObjectReferences(s.db, bucket, []models.Image{image})
+	if err == nil {
+		if blocker, blocked := references.blocker(keys); blocked {
+			logUnclearReference(image.Id, blocker)
+			return leftovers, unlock, nil
+		}
+		leftovers, err = deletionTarget(image, bucket, func(key string) bool { return references.used[key] })
+	}
+	if err != nil {
+		unlock()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = errDuplicateDeleted
+		}
+		return leftovers, nil, err
+	}
+	leftovers.Url = ""
+	return leftovers, unlock, nil
+}
+
+func (s *UploadService) removeLeftovers(leftovers models.Image, bucket models.Buckets) {
+	ctx, cancel := shutdown.Detach(s.db.Statement.Context, detachedCommitTimeout)
+	defer cancel()
+	if err := deleteStoredImage(ctx, leftovers, bucket); err != nil {
+		log.Printf("对象清理失败，需核查孤儿对象 bucket=%d thumbnail=%q poster=%q cause=%q", bucket.Id, leftovers.Thumbnail, leftovers.Poster, storage.FailureCause(err))
+	}
+}
+
+func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tagIDs []int, uploaded *interfaces.ImageUploadResult) error {
 	var current models.Buckets
 	if err := forUpdate(tx).First(&current, snapshot.Id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -234,7 +297,12 @@ func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tag
 	if current.ConfigVersion != snapshot.ConfigVersion {
 		return ErrStorageConfigChanged
 	}
-	if duplicate {
+	if uploaded.ReplacesURL != "" {
+		if err := releaseReplacedImage(tx, image, uploaded.ReplacesURL); err != nil {
+			return err
+		}
+	}
+	if uploaded.Duplicate {
 		var found int64
 		if err := tx.Model(&models.Image{}).Where("id = ? AND bucket_id = ?", image.Id, snapshot.Id).Count(&found).Error; err != nil {
 			return err
@@ -250,7 +318,11 @@ func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tag
 		if !reserved {
 			return ErrStorageCapacityExceeded
 		}
-		if err := tx.Create(image).Error; err != nil {
+		save := tx.Create
+		if uploaded.ReplacesURL != "" {
+			save = tx.Save
+		}
+		if err := save(image).Error; err != nil {
 			return fmt.Errorf("save image record: %w", err)
 		}
 	}
@@ -258,6 +330,28 @@ func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tag
 		return fmt.Errorf("save image tags: %w", err)
 	}
 	return nil
+}
+
+// releaseReplacedImage frees the usage of the record that image takes over. The
+// record keeps its ID, tags and creation time.
+func releaseReplacedImage(tx *gorm.DB, image *models.Image, url string) error {
+	var replaced models.Image
+	err := tx.Where("id = ? AND bucket_id = ? AND url = ?", image.Id, image.BucketId, url).First(&replaced).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errDuplicateDeleted
+	}
+	if err != nil {
+		return err
+	}
+	image.CreatedAt = replaced.CreatedAt
+	// Hooks fill the search columns of new records only.
+	if err := image.BeforeCreate(tx); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.Image{}).Where("id = ?", image.Id).UpdateColumn("storage_bytes", 0).Error; err != nil {
+		return err
+	}
+	return releaseBucketUsage(tx, image.BucketId, imageStorageBytes(replaced), replaced.StorageBytes == nil)
 }
 
 // forUpdate locks the rows that tx reads until its transaction ends. SQLite needs

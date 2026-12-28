@@ -273,6 +273,21 @@ func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) err
 	return nil
 }
 
+// Exists returns an error when the server shows neither the file nor its absence.
+func (f *FTPUtil) Exists(ctx context.Context, remotePath string) (bool, error) {
+	cleanPath, err := ValidateObjectPath(remotePath)
+	if err != nil {
+		return false, err
+	}
+	f.SetContext(ctx)
+	client, err := f.GetClient()
+	if err != nil {
+		return false, err
+	}
+	defer f.WatchControl(ctx)()
+	return f.exists(client, cleanPath)
+}
+
 // verifyAbsent returns storageobject.ErrNotFound when the server shows that
 // remotePath does not exist, and refusal when a DELE failed for another reason.
 // A 550 reply means both "no such file" and "permission denied".
@@ -291,7 +306,6 @@ func (f *FTPUtil) verifyAbsent(client *ftp.ServerConn, remotePath string, refusa
 	return storageobject.ErrNotFound
 }
 
-// exists returns an error when the server shows neither the file nor its absence.
 func (f *FTPUtil) exists(client *ftp.ServerConn, remotePath string) (bool, error) {
 	_, err := client.FileSize(remotePath)
 	if err == nil {

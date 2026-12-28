@@ -82,6 +82,18 @@ func (localStore) Delete(_ context.Context, key string) error {
 	return storageobject.ErrNotFound
 }
 
+func (localStore) Exists(_ context.Context, key string) (bool, error) {
+	fullPath, err := storageobject.SafeLocalPath(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(fullPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err == nil, err
+	}
+	return false, verifyLocalRoot(fullPath)
+}
+
 // verifyLocalRoot tells a missing file from a volume that is not mounted, which
 // leaves the top directory of fullPath missing or empty. Thumbnails need no such
 // proof: a restored backup can lack them, and they are derived from the main file.

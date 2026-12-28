@@ -43,6 +43,10 @@ func (s *ftpStore) Delete(ctx context.Context, key string) error {
 	return s.client.DeleteImageContext(ctx, key)
 }
 
+func (s *ftpStore) Exists(ctx context.Context, key string) (bool, error) {
+	return s.client.Exists(ctx, key)
+}
+
 func (s *ftpStore) TestConnection(ctx context.Context) (string, error) {
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

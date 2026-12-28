@@ -22,6 +22,9 @@ import (
 // cleanupTimeout bounds the removal of an upload that failed.
 const cleanupTimeout = 30 * time.Second
 
+// existsTimeout bounds the check for the object of a duplicate.
+const existsTimeout = 15 * time.Second
+
 // UploadWithStore uploads header using a caller-owned storage.Store.
 func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, store storage.Store) (*interfaces.ImageUploadResult, error) {
 	processed, err := prepareUpload(c.Request.Context(), header, setting, c.GetInt("user_role"))
@@ -33,10 +36,26 @@ func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Bu
 	if err != nil {
 		return nil, err
 	}
-	if duplicate != nil {
+	if duplicate != nil && !objectLost(c.Request.Context(), store, bucket.Id, duplicate.URL) {
 		return duplicate, nil
 	}
-	return createProcessedUpload(c, setting, bucket, header, processed, store)
+	result, err := createProcessedUpload(c, setting, bucket, header, processed, store)
+	if err == nil && duplicate != nil {
+		result.ID, result.ReplacesURL = duplicate.ID, duplicate.URL
+	}
+	return result, err
+}
+
+// objectLost reports whether storage has definitely lost the object at key.
+func objectLost(ctx context.Context, store storage.Store, bucketID int, key string) bool {
+	ctx, cancel := context.WithTimeout(ctx, existsTimeout)
+	defer cancel()
+	exists, err := store.Exists(ctx, key)
+	if err != nil {
+		log.Printf("无法确认重复图片的文件是否存在，返回已有记录 bucket=%d key=%q cause=%q", bucketID, key, storage.FailureCause(err))
+		return false
+	}
+	return !exists
 }
 
 func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, processed *preparedUpload, store storage.Store) (*interfaces.ImageUploadResult, error) {

@@ -37,6 +37,8 @@ type fakeTopologyStore struct {
 	resume    <-chan struct{}
 	createErr error
 	onCreated func(key string)
+	lost      bool
+	existsErr error
 
 	mu      sync.Mutex
 	created []string
@@ -74,6 +76,10 @@ func (s *fakeTopologyStore) Delete(_ context.Context, key string) error {
 	s.deleted = append(s.deleted, key)
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *fakeTopologyStore) Exists(context.Context, string) (bool, error) {
+	return !s.lost, s.existsErr
 }
 
 func (s *fakeTopologyStore) TestConnection(context.Context) (string, error) { return "ok", nil }

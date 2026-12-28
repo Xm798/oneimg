@@ -3,9 +3,12 @@ package services
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -13,6 +16,7 @@ import (
 
 	"oneimg/backend/interfaces"
 	"oneimg/backend/models"
+	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
 
 	"gorm.io/gorm"
@@ -121,5 +125,148 @@ func TestUploadStoresTheFileWhenItsDuplicateIsBeingDeleted(t *testing.T) {
 	created, removed := store.snapshotKeys()
 	if len(images) != 1 || images[0].Id != result.ImageID || !slices.Contains(created, images[0].Url) || images[0].Url == original.Result.URL || len(removed) != 0 {
 		t.Fatalf("images = %+v, created = %v, removed = %v", images, created, removed)
+	}
+}
+
+// lostDuplicate uploads a file to a local bucket and removes its main object. The
+// old thumbnail stays, as does the poster, which another image uses too.
+func lostDuplicate(t *testing.T) (db *gorm.DB, original models.Image, upload func() UploadFileResult) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	db, user := setupUploadTopologyEnv(t)
+	if err := db.Model(&models.Settings{}).Where("1 = 1").Update("thumbnail", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	upload = func() UploadFileResult {
+		results, err := NewUploadService(db).UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, []int{1})
+		if err != nil {
+			t.Error(err)
+			return UploadFileResult{}
+		}
+		return results[0]
+	}
+	if err := db.Create(&models.Tags{Name: "tag"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	first := upload()
+	if first.Error != nil {
+		t.Fatal(first.Error)
+	}
+	shared := models.Image{Url: "/uploads/shared.png", Storage: "default", BucketId: 1, StorageBytes: new(int64)}
+	if err := db.Create(&shared).Error; err != nil {
+		t.Fatal(err)
+	}
+	writeAccountingFile(t, "uploads/shared.png", []byte("shared"))
+	created := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := db.Model(&models.Image{}).Where("id = ?", first.ImageID).Updates(map[string]any{
+		"poster": shared.Url, "created_at": created, "storage_bytes": nil,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&original, first.ImageID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if original.Thumbnail == "" {
+		t.Fatal("the upload has no thumbnail")
+	}
+	if err := os.Remove("." + original.Url); err != nil {
+		t.Fatal(err)
+	}
+	return db, original, upload
+}
+
+func requireRestored(t *testing.T, db *gorm.DB, original models.Image) {
+	t.Helper()
+	var images []models.Image
+	if err := db.Order("id").Find(&images).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 2 || images[0].Id != original.Id {
+		t.Fatalf("images = %+v, want the original record and the one that shares its poster", images)
+	}
+	restored := images[0]
+	if restored.Url == original.Url || restored.URLSearch != models.SearchKey(restored.Url) || !restored.CreatedAt.Equal(original.CreatedAt) {
+		t.Fatalf("restored = %+v, original = %+v", restored, original)
+	}
+	bytes, known := localStoredBytes(restored, "uploads", "data")
+	if !known || restored.StorageBytes == nil || *restored.StorageBytes != bytes {
+		t.Fatalf("restored = %+v, want the size of its %d stored bytes", restored, bytes)
+	}
+	var bucket models.Buckets
+	if err := db.First(&bucket, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if bucket.Usage != uint64(bytes) {
+		t.Fatalf("usage = %d, want %d", bucket.Usage, bytes)
+	}
+	var links int64
+	if err := db.Model(&models.ImageToTags{}).Where("image_id = ?", original.Id).Count(&links).Error; err != nil || links != 1 {
+		t.Fatalf("tag links = %d, err = %v, want 1", links, err)
+	}
+	var files []string
+	for _, root := range []string{"uploads", "data/thumbnails"} {
+		if err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				files = append(files, name)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"uploads/shared.png", restored.Url[1:], "data" + restored.Thumbnail}
+	slices.Sort(files)
+	slices.Sort(want)
+	if !slices.Equal(files, want) {
+		t.Fatalf("files = %v, want %v", files, want)
+	}
+}
+
+func TestUploadRestoresADuplicateThatLostItsMainObject(t *testing.T) {
+	db, original, upload := lostDuplicate(t)
+	result := upload()
+	if result.Error != nil || result.Result.Duplicate || result.ImageID != original.Id {
+		t.Fatalf("upload = %+v, want the file stored for image %d", result, original.Id)
+	}
+	requireRestored(t, db, original)
+	if again := upload(); again.Error != nil || !again.Result.Duplicate || again.ImageID != original.Id {
+		t.Fatalf("next upload = %+v, want the restored image", again)
+	}
+}
+
+func TestConcurrentUploadsRestoreALostDuplicateOnce(t *testing.T) {
+	db, original, upload := lostDuplicate(t)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			result := upload()
+			for errors.Is(result.Error, images.ErrProcessingBusy) {
+				result = upload()
+			}
+			if result.Error != nil || result.ImageID != original.Id {
+				t.Errorf("upload = %+v, want image %d", result, original.Id)
+			}
+		})
+	}
+	wg.Wait()
+	requireRestored(t, db, original)
+}
+
+func TestUploadKeepsADuplicateWhoseObjectCannotBeChecked(t *testing.T) {
+	db, user := setupUploadTopologyEnv(t)
+	store := &fakeTopologyStore{bucketType: "default"}
+	service := NewUploadService(db)
+	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
+	var ids []int
+	for range 2 {
+		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, nil)
+		if err != nil || results[0].Error != nil {
+			t.Fatal(err, results)
+		}
+		ids = append(ids, results[0].ImageID)
+		store.lost, store.existsErr = true, errors.New("timeout")
+	}
+	if created, _ := store.snapshotKeys(); ids[0] != ids[1] || len(created) != 2 {
+		t.Fatalf("images = %v, objects = %v, want one image with its thumbnail", ids, created)
 	}
 }

@@ -159,8 +159,14 @@ func runStoreContractSuite(t *testing.T, backend contractBackend) {
 		t.Fatalf("PhysicalIdentity = (%q, %v), want non-empty", id, err)
 	}
 
+	if exists, err := store.Exists(ctx, key); !exists || err != nil {
+		t.Fatalf("Exists = %v, %v, want true", exists, err)
+	}
 	if err := store.Delete(ctx, key); err != nil {
 		t.Fatalf("Delete: %v", err)
+	}
+	if exists, err := store.Exists(ctx, key); exists || err != nil {
+		t.Fatalf("Exists of a missing object = %v, %v, want false", exists, err)
 	}
 	if err := store.Delete(ctx, key); !errors.Is(err, backend.deleteMissing) {
 		t.Fatalf("Delete of a missing object = %v, want %v", err, backend.deleteMissing)
@@ -341,6 +347,7 @@ func (s *contractHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !exists {
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `<Error><Code>NoSuchKey</Code></Error>`)
 			return
 		}
 		w.Header().Set("ETag", `"etag-1"`)

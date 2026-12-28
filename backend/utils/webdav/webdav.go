@@ -296,11 +296,24 @@ func (c *WebDAVClient) WebDAVDelete(ctx context.Context, rawPath string) error {
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 		if err := c.verifyRoot(ctx); err != nil {
-			return fmt.Errorf("cannot establish WebDAV object absence: %w", err)
+			return err
 		}
 		return storageobject.ErrNotFound
 	}
 	return fmt.Errorf("删除失败：%w", StatusError(resp.StatusCode))
+}
+
+// WebDAVExists returns an error when the server shows neither the object nor its absence.
+func (c *WebDAVClient) WebDAVExists(ctx context.Context, rawPath string) (bool, error) {
+	cleanPath, err := validateObjectPath(rawPath)
+	if err != nil {
+		return false, err
+	}
+	exists, err := c.WebDAVStat(ctx, cleanPath)
+	if exists || err != nil {
+		return exists, err
+	}
+	return false, c.verifyRoot(ctx)
 }
 
 // verifyRoot tells a missing object from a base URL that leads nowhere. It checks
@@ -311,11 +324,11 @@ func (c *WebDAVClient) verifyRoot(ctx context.Context) error {
 		return nil
 	}
 	exists, err := c.WebDAVStat(ctx, root)
-	if err != nil {
-		return err
+	if err == nil && !exists {
+		err = StatusError(http.StatusNotFound)
 	}
-	if !exists {
-		return StatusError(http.StatusNotFound)
+	if err != nil {
+		return fmt.Errorf("cannot establish WebDAV object absence: %w", err)
 	}
 	c.knownDirs.Store(root, struct{}{})
 	return nil

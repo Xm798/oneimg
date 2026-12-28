@@ -3,6 +3,7 @@ package interfaces
 // 上传返回结构
 type ImageUploadResult struct {
 	CreatedObjects   []CreatedObject `json:"-"`
+	ReplacesURL      string          `json:"-"` // Lost main object of the existing image ID that this file is stored for
 	Success          bool            `json:"success"`
 	Message          string          `json:"message,omitempty"`
 	ID               int             `json:"id,omitempty"`

@@ -99,6 +99,27 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
+// Exists reads a byte because the answer to a HEAD request has no error code.
+func (s *s3Store) Exists(ctx context.Context, key string) (bool, error) {
+	cleanKey, err := validateObjectKey(key)
+	if err != nil {
+		return false, err
+	}
+	resp, err := s.client.GetObject(ctx, &awss3.GetObjectInput{
+		Bucket: aws.String(s.bucketName),
+		Key:    aws.String(cleanKey),
+		Range:  aws.String("bytes=0-0"),
+	})
+	if s3.IsNoSuchKey(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_ = resp.Body.Close()
+	return true, nil
+}
+
 func (s *s3Store) TestConnection(ctx context.Context) (string, error) {
 	key := ".oneimg-connection-test/" + uuid.NewString() + ".txt"
 	if err := probe(ctx, s, key); err != nil {

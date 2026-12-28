@@ -46,6 +46,10 @@ func (s *webdavStore) Delete(ctx context.Context, key string) error {
 	return s.client.WebDAVDelete(ctx, key)
 }
 
+func (s *webdavStore) Exists(ctx context.Context, key string) (bool, error) {
+	return s.client.WebDAVExists(ctx, key)
+}
+
 func (s *webdavStore) TestConnection(ctx context.Context) (string, error) {
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
