@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -151,6 +152,39 @@ func TestWriteInternalProblemOnCanceledRequestLogsOnlyUnrelatedErrors(t *testing
 		writeInternalProblem(c, "image_list_failed", "读取图片列表失败", tt.err)
 		if status := c.Writer.Status(); status != tt.status || strings.Contains(buf.String(), "internal error") != tt.logged {
 			t.Errorf("%s: status %d, log %q", tt.name, status, buf.String())
+		}
+	}
+}
+
+func TestCanceledRequestReplacesOnlyServerFailures(t *testing.T) {
+	buf := captureLog(t)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tt := range []struct {
+		name   string
+		write  func(*gin.Context)
+		status int
+		logged bool
+	}{
+		{"direct 5xx", func(c *gin.Context) {
+			writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "超时")
+		}, 499, false},
+		{"storage call aborted by the client", func(c *gin.Context) {
+			writeStorageFailure(c, "storage_delete_failed", "删除失败", fmt.Errorf("delete: %w", context.Canceled))
+		}, 499, false},
+		{"storage failure while the client left", func(c *gin.Context) {
+			writeStorageFailure(c, "storage_delete_failed", "删除失败", io.ErrUnexpectedEOF)
+		}, 499, true},
+		{"import aborted by the client", func(c *gin.Context) { writeImportProblem(c, context.Canceled) }, 499, false},
+		{"4xx", func(c *gin.Context) { writeProblem(c, http.StatusNotFound, "image_not_found", "不存在") }, 404, false},
+	} {
+		buf.Reset()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequestWithContext(canceled, http.MethodDelete, "/api/v1/images/1", nil)
+		tt.write(c)
+		if status := c.Writer.Status(); status != tt.status || (status == 499) != (rec.Body.Len() == 0) || (buf.Len() > 0) != tt.logged {
+			t.Errorf("%s: status %d, body %q, log %q", tt.name, status, rec.Body.String(), buf.String())
 		}
 	}
 }

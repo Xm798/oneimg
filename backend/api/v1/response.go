@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"oneimg/backend/database"
+	"oneimg/backend/storage"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -59,6 +60,10 @@ func writeNoContent(c *gin.Context) {
 }
 
 func writeProblem(c *gin.Context, status int, code, detail string, fields ...FieldProblem) {
+	if status >= http.StatusInternalServerError && clientGone(c) {
+		c.AbortWithStatus(statusClientClosedRequest)
+		return
+	}
 	title := http.StatusText(status)
 	if title == "" {
 		title = "Request failed"
@@ -91,19 +96,24 @@ func causedByCancel(err error) bool {
 }
 
 func writeInternalProblem(c *gin.Context, code, detail string, err error) {
-	gone := clientGone(c)
-	// A failure unrelated to the disconnect is still logged.
-	if !gone || !causedByCancel(err) {
-		logInternalError(c, code, err)
-	}
-	if gone {
-		c.AbortWithStatus(statusClientClosedRequest)
-		return
-	}
+	logFailure(c, "internal error", code, err, redactError)
 	writeProblem(c, http.StatusInternalServerError, code, detail)
 }
 
-func logInternalError(c *gin.Context, code string, err error) {
+func writeStorageFailure(c *gin.Context, code, detail string, err error) {
+	logStorageFailure(c, code, err)
+	writeProblem(c, http.StatusBadGateway, code, detail)
+}
+
+func logStorageFailure(c *gin.Context, code string, err error) {
+	logFailure(c, "storage error", code, err, storage.FailureCause)
+}
+
+// logFailure skips errors that only report the client's own disconnect.
+func logFailure(c *gin.Context, kind, code string, err error, describe func(error) string) {
+	if clientGone(c) && causedByCancel(err) {
+		return
+	}
 	method := ""
 	path := ""
 	if c.Request != nil {
@@ -112,8 +122,8 @@ func logInternalError(c *gin.Context, code string, err error) {
 			path = sanitizeLogField(c.Request.URL.Path)
 		}
 	}
-	log.Printf("internal error request_id=%s method=%s path=%s code=%s err=%s",
-		sanitizeLogField(RequestID(c)), method, path, code, redactError(err))
+	log.Printf("%s request_id=%s method=%s path=%s code=%s err=%s",
+		kind, sanitizeLogField(RequestID(c)), method, path, code, describe(err))
 }
 
 var (

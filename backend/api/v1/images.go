@@ -198,7 +198,7 @@ func (s *Server) deleteImage(c *gin.Context) {
 	}
 	err = s.svc(c).Images.Delete(c.Request.Context(), id)
 	if errors.Is(err, services.ErrStorageDelete) {
-		writeProblem(c, http.StatusBadGateway, "storage_delete_failed", "物理文件删除失败，数据库记录已保留")
+		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，数据库记录已保留", err)
 		return
 	}
 	if err != nil {
@@ -418,7 +418,7 @@ func (s *Server) uploadImages(c *gin.Context) {
 	for _, result := range results {
 		dto := uploadFileDTO{FileName: result.FileName}
 		if result.Error != nil {
-			code, detail, _ := uploadError(result.Error)
+			code, detail, _ := reportUploadError(c, result.Error)
 			dto.Error = &struct {
 				Code   string `json:"code"`
 				Detail string `json:"detail"`
@@ -501,7 +501,7 @@ func (s *Server) importImage(c *gin.Context) {
 		return
 	}
 	if results[0].Error != nil {
-		code, detail, status := uploadError(results[0].Error)
+		code, detail, status := reportUploadError(c, results[0].Error)
 		if status == http.StatusServiceUnavailable {
 			c.Header("Retry-After", "2")
 		}
@@ -532,11 +532,6 @@ func writeUploadTargetProblem(c *gin.Context, err error) bool {
 }
 
 func writeImportProblem(c *gin.Context, err error) {
-	// A canceled request also fails the outbound fetch, so it is checked first.
-	if clientGone(c) {
-		c.AbortWithStatus(statusClientClosedRequest)
-		return
-	}
 	status, code, detail, retryAfter := classifyImportError(err)
 	if retryAfter > 0 {
 		c.Header("Retry-After", strconv.Itoa(retryAfter))
@@ -564,6 +559,15 @@ func classifyImportError(err error) (status int, code, detail string, retryAfter
 	default:
 		return http.StatusBadGateway, "remote_image_download_failed", "下载远端图片失败", 0
 	}
+}
+
+// reportUploadError classifies a failed file and logs the cause of a storage failure.
+func reportUploadError(c *gin.Context, err error) (code, detail string, status int) {
+	code, detail, status = uploadError(err)
+	if status == http.StatusBadGateway {
+		logStorageFailure(c, code, err)
+	}
+	return code, detail, status
 }
 
 func uploadError(err error) (string, string, int) {

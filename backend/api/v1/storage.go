@@ -10,6 +10,7 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/services"
 	"oneimg/backend/utils/secureconfig"
+	"oneimg/backend/utils/storageobject"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -187,30 +188,11 @@ func (s *Server) testStorageConnection(c *gin.Context) {
 		writeProblem(c, http.StatusGatewayTimeout, "storage_connection_timeout", "存储连接测试超时")
 		return
 	}
-	if err != nil {
-		if errors.Is(err, secureconfig.ErrConfigSecretRequired) {
-			writeProblem(c, http.StatusServiceUnavailable, "config_secret_required", "服务器未配置 CONFIG_SECRET，无法加解密存储凭据")
-			return
-		}
-		if errors.Is(err, services.ErrPermissionDenied) {
-			writeProblem(c, http.StatusForbidden, "permission_denied", "没有测试已有存储的权限")
-			return
-		}
-		if errors.Is(err, services.ErrNewEndpointCredentials) {
-			writeProblem(c, http.StatusUnprocessableEntity, "credentials_required_for_new_endpoint", "更换存储端点或账户必须提供新凭证")
-			return
-		}
-		var domainErr *services.StorageDomainError
-		if errors.As(err, &domainErr) {
-			writeProblem(c, http.StatusUnprocessableEntity, "validation_error", domainErr.Message,
-				FieldProblem{Field: "config.public_domain", Code: "invalid", Message: domainErr.Message})
-			return
-		}
-		if errors.Is(err, services.ErrStorageTypeInvalid) || errors.Is(err, services.ErrStorageConfigInvalid) {
-			writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "存储配置无效")
-			return
-		}
-		writeProblem(c, http.StatusBadGateway, "storage_connection_failed", "存储连接测试失败")
+	if errors.Is(err, services.ErrPermissionDenied) {
+		writeProblem(c, http.StatusForbidden, "permission_denied", "没有测试已有存储的权限")
+		return
+	}
+	if handleStorageError(c, err) {
 		return
 	}
 	writeData(c, http.StatusOK, gin.H{"detail": detail}, nil)
@@ -264,7 +246,13 @@ func handleStorageError(c *gin.Context, err error) bool {
 	case errors.Is(err, context.DeadlineExceeded):
 		writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "存储清理超时，已完成批次的清理结果已保存，可重试删除操作继续完成")
 	case errors.Is(err, services.ErrStorageDelete):
-		writeProblem(c, http.StatusBadGateway, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作")
+		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作", err)
+	case errors.Is(err, services.ErrStorageConnection):
+		detail := "存储连接测试失败"
+		if errors.Is(err, storageobject.ErrConditionalUnsupported) {
+			detail = "存储服务器不支持“仅在文件不存在时写入”，无法用于上传"
+		}
+		writeStorageFailure(c, "storage_connection_failed", detail, err)
 	case errors.Is(err, gorm.ErrDuplicatedKey):
 		writeProblem(c, http.StatusConflict, "storage_name_conflict", "存储桶名称已存在")
 	default:

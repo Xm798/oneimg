@@ -27,6 +27,7 @@ var (
 	ErrStorageInUseAsDefault  = errors.New("storage is the current upload default")
 	ErrStorageDisabled        = errors.New("storage is disabled")
 	ErrStorageConfigChanged   = errors.New("storage configuration changed during upload")
+	ErrStorageConnection      = errors.New("storage connection failed")
 	ErrStorageCapacity        = errors.New("storage capacity is invalid")
 	ErrPermissionDenied       = errors.New("permission denied")
 	ErrNewEndpointCredentials = errors.New("credentials required for new endpoint")
@@ -604,8 +605,12 @@ func (s *StorageService) TestConnection(ctx context.Context, actor models.User, 
 		if errors.Is(err, storage.ErrUnsupportedStorageType) {
 			return "", ErrStorageTypeInvalid
 		}
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrStorageConnection, err)
 	}
 	defer store.Close()
-	return store.TestConnection(ctx)
+	detail, err := store.TestConnection(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrStorageConnection, err)
+	}
+	return detail, nil
 }
