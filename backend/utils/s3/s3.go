@@ -226,6 +226,8 @@ func ClassifyPutError(err error) error {
 		switch apiErr.ErrorCode() {
 		case "PreconditionFailed", "ConditionalRequestConflict":
 			return storageobject.ErrConflict
+		case "NotImplemented":
+			return fmt.Errorf("%w: %w: %w", storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain, err)
 		}
 	}
 	var respErr *smithyhttp.ResponseError

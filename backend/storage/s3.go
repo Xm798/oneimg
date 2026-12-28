@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -100,17 +99,7 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 
 func (s *s3Store) TestConnection(ctx context.Context) (string, error) {
 	key := ".oneimg-connection-test/" + uuid.NewString() + ".txt"
-	if _, err := s.client.PutObject(ctx, &awss3.PutObjectInput{
-		Bucket: aws.String(s.bucketName),
-		Key:    aws.String(key),
-		Body:   bytes.NewReader([]byte("oneimg storage test")),
-	}); err != nil {
-		return "", err
-	}
-	if _, err := s.client.DeleteObject(ctx, &awss3.DeleteObjectInput{
-		Bucket: aws.String(s.bucketName),
-		Key:    aws.String(key),
-	}); err != nil {
+	if err := probe(ctx, s, key); err != nil {
 		return "", err
 	}
 	return "object write and delete succeeded", nil

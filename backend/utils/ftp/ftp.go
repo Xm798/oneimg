@@ -1,7 +1,6 @@
 package ftp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -85,7 +84,7 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 	}
 	entries, err := client.List(dir)
 	if err != nil {
-		return errors.New("cannot establish FTP object absence")
+		return fmt.Errorf("cannot establish FTP object absence: %w", err)
 	}
 	base := path.Base(cleanPath)
 	for _, entry := range entries {
@@ -94,7 +93,7 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 		}
 	}
 	if err := client.Stor(cleanPath, body); err != nil {
-		return storageobject.ErrOutcomeUncertain
+		return fmt.Errorf("%w: %w", storageobject.ErrOutcomeUncertain, err)
 	}
 	return nil
 }
@@ -103,8 +102,10 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 type FTPUtil struct {
 	config      FTPConfig
 	ctxMu       sync.Mutex
-	conn        *ftp.ServerConn // FTP连接实例
+	conn        *ftp.ServerConn
 	controlConn net.Conn
+	// knownDirs holds directories that exist, so that a batch creates each one once.
+	knownDirs map[string]bool
 }
 
 // NewFTPUtil 初始化FTP工具类
@@ -117,7 +118,8 @@ func NewFTPUtil(config FTPConfig) *FTPUtil {
 	}
 
 	return &FTPUtil{
-		config: config,
+		config:    config,
+		knownDirs: map[string]bool{},
 	}
 }
 
@@ -227,40 +229,6 @@ func (f *FTPUtil) GetClient() (*ftp.ServerConn, error) {
 	return conn, nil
 }
 
-// UploadImage 上传图片到FTP服务器
-// remotePath: 远程文件路径（如 /uploads/2025/01/test.webp）
-// imgBytes: 图片字节流
-// contentType: 图片MIME类型（可选，仅日志用）
-func (f *FTPUtil) UploadImage(remotePath string, imgBytes []byte, contentType string) error {
-	cleanPath, err := ValidateObjectPath(remotePath)
-	if err != nil {
-		return err
-	}
-	client, err := f.GetClient()
-	if err != nil {
-		return err
-	}
-	defer f.WatchControl(f.currentContext())()
-
-	remoteDir := path.Dir(cleanPath)
-	if err := f.makeDirRecursive(client, remoteDir); err != nil {
-		return fmt.Errorf("创建远程目录失败: %w", err)
-	}
-
-	reader := bytes.NewReader(imgBytes)
-	if err := client.Stor(cleanPath, reader); err != nil {
-		return fmt.Errorf("上传图片失败: %w", err)
-	}
-
-	return nil
-}
-
-// DeleteImage 删除FTP服务器上的图片
-// remotePath: 远程文件路径
-func (f *FTPUtil) DeleteImage(remotePath string) error {
-	return f.DeleteImageContext(context.Background(), remotePath)
-}
-
 // DeleteImageContext 使用指定上下文删除FTP服务器上的图片。
 func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) error {
 	if ctx == nil {
@@ -339,7 +307,7 @@ func (f *FTPUtil) Close() error {
 
 // makeDirRecursive 递归创建FTP目录
 func (f *FTPUtil) makeDirRecursive(client *ftp.ServerConn, dir string) error {
-	if dir == "/" || dir == "." || dir == "" {
+	if dir == "/" || dir == "." || dir == "" || f.knownDirs[dir] {
 		return nil
 	}
 
@@ -370,7 +338,7 @@ func (f *FTPUtil) makeDirRecursive(client *ftp.ServerConn, dir string) error {
 			return fmt.Errorf("创建目录 %s 失败: %w", currentPath, err)
 		}
 	}
-
+	f.knownDirs[dir] = true
 	return nil
 }
 

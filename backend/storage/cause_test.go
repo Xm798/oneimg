@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"oneimg/backend/models"
+	"oneimg/backend/utils/storageobject"
+	"oneimg/backend/utils/webdav"
 
 	"github.com/aws/smithy-go"
 )
@@ -25,9 +27,11 @@ func TestFailureCauseOmitsErrorText(t *testing.T) {
 		t.Fatalf("parse error should embed the URL: %v", parseErr)
 	}
 	for want, err := range map[string]error{
-		"GetObject AccessDenied":            &smithy.OperationError{OperationName: "GetObject", Err: &smithy.GenericAPIError{Code: "AccessDenied", Message: signed}},
-		"FTP 530":                           fmt.Errorf("FTP登录失败: %w", &textproto.Error{Code: 530, Msg: "bad password " + secret}),
-		"DNS lookup failed":                 &url.Error{Op: "Get", URL: signed, Err: &net.DNSError{Err: "no such host", Name: secret}},
+		"GetObject AccessDenied": &smithy.OperationError{OperationName: "GetObject", Err: &smithy.GenericAPIError{Code: "AccessDenied", Message: signed}},
+		"FTP 530":                fmt.Errorf("FTP登录失败: %w", &textproto.Error{Code: 530, Msg: "bad password " + secret}),
+		"DNS lookup failed":      &url.Error{Op: "Get", URL: signed, Err: &net.DNSError{Err: "no such host", Name: secret}},
+		"HTTP 507":               fmt.Errorf("create %s: %w", signed, errors.Join(storageobject.ErrOutcomeUncertain, webdav.StatusError(507))),
+		storageobject.ErrConditionalUnsupported.Error(): errors.Join(storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain),
 		"timeout":                           &url.Error{Op: "Get", URL: signed, Err: context.DeadlineExceeded},
 		"unclassified url.InvalidHostError": &url.Error{Op: "parse", URL: signed, Err: url.InvalidHostError(secret)},
 		"unclassified *errors.errorString":  fmt.Errorf("fetch: %w", errors.New(signed)),

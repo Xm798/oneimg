@@ -152,7 +152,7 @@ func TestCreateReadDeleteUseLoginRelativeKeys(t *testing.T) {
 	if err != nil || string(body) != "original" {
 		t.Fatal("read did not use the created object", string(body), err)
 	}
-	if err := client.DeleteImage(key); err != nil {
+	if err := client.DeleteImageContext(context.Background(), key); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.UploadCreate(context.Background(), key, bytes.NewReader([]byte("new"))); err != nil {
@@ -325,9 +325,6 @@ func TestValidateObjectPathAndTraversalRejection(t *testing.T) {
 		}
 		if err := client.UploadCreate(context.Background(), p, bytes.NewReader([]byte("x"))); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("UploadCreate(%q) = %v, want ErrInvalidPath", p, err)
-		}
-		if err := client.UploadImage(p, []byte("x"), "image/png"); !errors.Is(err, storageobject.ErrInvalidPath) {
-			t.Fatalf("UploadImage(%q) = %v, want ErrInvalidPath", p, err)
 		}
 		if err := client.DeleteImageContext(context.Background(), p); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("DeleteImageContext(%q) = %v, want ErrInvalidPath", p, err)

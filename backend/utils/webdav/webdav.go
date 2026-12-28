@@ -1,7 +1,6 @@
 package webdav
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,8 +11,8 @@ import (
 	"net/url"
 	"oneimg/backend/utils/storageobject"
 	"path"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,7 +26,14 @@ type Config struct {
 type WebDAVClient struct {
 	config     Config
 	httpClient *http.Client
+	// knownDirs holds directories that exist, so that a batch checks each one once.
+	knownDirs sync.Map
 }
+
+// StatusError is an HTTP status with which a server refused a request.
+type StatusError int
+
+func (e StatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
 
 var sharedTransport = &http.Transport{
 	Proxy: http.ProxyFromEnvironment,
@@ -83,7 +89,8 @@ func validateObjectPath(raw string) (string, error) {
 	return clean, nil
 }
 
-func drainAndClose(body io.ReadCloser) {
+// DrainAndClose reads a short rest of body so that its connection can be reused.
+func DrainAndClose(body io.ReadCloser) {
 	if body == nil {
 		return
 	}
@@ -146,21 +153,15 @@ func (c *WebDAVClient) WebDAVStat(ctx context.Context, rawPath string) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("请求失败：%w", err)
 	}
-	defer drainAndClose(resp.Body)
+	defer DrainAndClose(resp.Body)
 
 	switch resp.StatusCode {
 	case 207:
 		return true, nil
 	case 404:
 		return false, nil
-	case 401:
-		return false, errors.New("认证失败：用户名或密码错误")
-	case 403:
-		return false, errors.New("权限不足：无访问该路径的权限")
-	case 500:
-		return false, fmt.Errorf("服务器内部错误（可能是路径格式错误）：%s", cleanPath)
 	default:
-		return false, fmt.Errorf("未知错误，状态码：%d", resp.StatusCode)
+		return false, StatusError(resp.StatusCode)
 	}
 }
 
@@ -171,6 +172,9 @@ func (c *WebDAVClient) WebDAVMkdirAll(ctx context.Context, dirPath string) error
 		return err
 	}
 	if cleanDir == "" {
+		return nil
+	}
+	if _, known := c.knownDirs.Load(cleanDir); known {
 		return nil
 	}
 
@@ -206,69 +210,21 @@ func (c *WebDAVClient) WebDAVMkdirAll(ctx context.Context, dirPath string) error
 			return fmt.Errorf("创建目录 %s 失败：%w", currentPath, err)
 		}
 		statusCode := resp.StatusCode
-		drainAndClose(resp.Body)
+		DrainAndClose(resp.Body)
 
 		log.Printf("创建目录 %s 响应状态码：%d", currentPath, statusCode)
 
 		// 兼容更多状态码：201=创建成功，405=已存在，204=无内容（部分服务器返回）
 		if statusCode != 201 && statusCode != 405 && statusCode != 204 {
-			return fmt.Errorf("创建目录 %s 失败，状态码：%d", currentPath, statusCode)
+			return fmt.Errorf("创建目录 %s 失败：%w", currentPath, StatusError(statusCode))
 		}
 		log.Printf("目录 %s 创建成功", currentPath)
 	}
+	c.knownDirs.Store(cleanDir, struct{}{})
 	return nil
 }
 
-// WebDAVUpload 上传文件（入参为io.Reader，兼容所有流类型）
-func (c *WebDAVClient) WebDAVUpload(ctx context.Context, remotePath string, file io.Reader) error {
-	cleanRemotePath, err := validateObjectPath(remotePath)
-	if err != nil {
-		return err
-	}
-	dirPath := path.Dir(cleanRemotePath)
-	if dirPath == "." {
-		dirPath = ""
-	}
-
-	if dirPath != "" {
-		if err := c.WebDAVMkdirAll(ctx, dirPath); err != nil {
-			return fmt.Errorf("创建文件目录失败：%w", err)
-		}
-	}
-
-	fileBytes, err := io.ReadAll(file)
-	if err != nil {
-		return fmt.Errorf("读取上传文件内容失败：%w", err)
-	}
-	fileSize := int64(len(fileBytes))
-	if fileSize == 0 {
-		return errors.New("上传文件内容为空")
-	}
-
-	fullURL := c.objectURL(cleanRemotePath)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, fullURL, bytes.NewReader(fileBytes))
-	if err != nil {
-		return fmt.Errorf("构建上传请求失败：%w", err)
-	}
-
-	c.setBasicAuth(req)
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", strconv.FormatInt(fileSize, 10))
-	req.Header.Set("User-Agent", "OneIMG/3.0")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("上传失败：%w", err)
-	}
-	defer drainAndClose(resp.Body)
-
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		log.Printf("文件 %s 上传成功", cleanRemotePath)
-		return nil
-	}
-	return fmt.Errorf("上传失败，状态码：%d", resp.StatusCode)
-}
-
+// WebDAVCreate stores body at rawPath only if nothing is there yet.
 func (c *WebDAVClient) WebDAVCreate(ctx context.Context, rawPath string, body io.Reader) error {
 	cleanPath, err := validateObjectPath(rawPath)
 	if err != nil {
@@ -288,9 +244,9 @@ func (c *WebDAVClient) WebDAVCreate(ctx context.Context, rawPath string, body io
 	req.Header.Set("If-None-Match", "*")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return storageobject.ErrOutcomeUncertain
+		return fmt.Errorf("%w: %w", storageobject.ErrOutcomeUncertain, err)
 	}
-	defer drainAndClose(resp.Body)
+	defer DrainAndClose(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusCreated:
 		return nil
@@ -299,7 +255,7 @@ func (c *WebDAVClient) WebDAVCreate(ctx context.Context, rawPath string, body io
 	case http.StatusOK, http.StatusNoContent:
 		return errors.Join(storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain)
 	default:
-		err := fmt.Errorf("conditional WebDAV create failed: status %d", resp.StatusCode)
+		err := fmt.Errorf("conditional WebDAV create failed: %w", StatusError(resp.StatusCode))
 		// A gateway can report 5xx after the backend has already stored the object.
 		if resp.StatusCode >= http.StatusInternalServerError {
 			return errors.Join(storageobject.ErrOutcomeUncertain, err)
@@ -326,7 +282,7 @@ func (c *WebDAVClient) WebDAVDelete(ctx context.Context, rawPath string) error {
 	if err != nil {
 		return fmt.Errorf("删除失败：%w", err)
 	}
-	defer drainAndClose(resp.Body)
+	defer DrainAndClose(resp.Body)
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
@@ -334,11 +290,11 @@ func (c *WebDAVClient) WebDAVDelete(ctx context.Context, rawPath string) error {
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 		return storageobject.ErrNotFound
 	}
-	return fmt.Errorf("删除失败，状态码：%d", resp.StatusCode)
+	return fmt.Errorf("删除失败：%w", StatusError(resp.StatusCode))
 }
 
 // WebDAVMedia bounds connection/header waits but leaves streaming lifetime to the request context.
-func (c *WebDAVClient) WebDAVMedia(ctx context.Context, rawPath, method, byteRange, ifRange string, validators ...string) (*http.Response, error) {
+func (c *WebDAVClient) WebDAVMedia(ctx context.Context, rawPath, method, byteRange, ifRange, ifNoneMatch, ifModifiedSince string) (*http.Response, error) {
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil, errors.New("public media is read-only")
 	}
@@ -352,11 +308,11 @@ func (c *WebDAVClient) WebDAVMedia(ctx context.Context, rawPath, method, byteRan
 	}
 	c.setBasicAuth(req)
 	req.Header.Set("Accept-Encoding", "identity")
-	if len(validators) > 0 && validators[0] != "" {
-		req.Header.Set("If-None-Match", validators[0])
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
 	}
-	if len(validators) > 1 && validators[1] != "" {
-		req.Header.Set("If-Modified-Since", validators[1])
+	if ifModifiedSince != "" {
+		req.Header.Set("If-Modified-Since", ifModifiedSince)
 	}
 	if byteRange != "" {
 		req.Header.Set("Range", byteRange)

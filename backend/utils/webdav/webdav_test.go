@@ -20,7 +20,7 @@ func TestPublicMediaReadOnlyAndNoRedirect(t *testing.T) {
 	defer upstream.Close()
 	c := Client(Config{BaseURL: upstream.URL, Username: "private", Password: "secret"})
 	for _, method := range []string{"DELETE", "PUT", "POST", "PATCH", "PROPFIND", "OPTIONS"} {
-		if _, err := c.WebDAVMedia(context.Background(), "file", method, "", ""); err == nil {
+		if _, err := c.WebDAVMedia(context.Background(), "file", method, "", "", "", ""); err == nil {
 			t.Fatal(method)
 		}
 	}
@@ -28,7 +28,7 @@ func TestPublicMediaReadOnlyAndNoRedirect(t *testing.T) {
 		t.Fatal("write reached upstream")
 	}
 	for _, method := range []string{"GET", "HEAD"} {
-		resp, err := c.WebDAVMedia(context.Background(), "file", method, "", "")
+		resp, err := c.WebDAVMedia(context.Background(), "file", method, "", "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,16 +134,13 @@ func TestWebDAVRedirectDisabledAllMethods(t *testing.T) {
 	if err := c.WebDAVMkdirAll(ctx, "dir"); err == nil {
 		t.Fatal("WebDAVMkdirAll should fail on 302 redirect")
 	}
-	if err := c.WebDAVUpload(ctx, "file.png", bytes.NewReader([]byte("data"))); err == nil {
-		t.Fatal("WebDAVUpload should fail on 302 redirect")
-	}
 	if err := c.WebDAVCreate(ctx, "file.png", bytes.NewReader([]byte("data"))); err == nil {
 		t.Fatal("WebDAVCreate should fail on 302 redirect")
 	}
 	if err := c.WebDAVDelete(ctx, "file.png"); err == nil {
 		t.Fatal("WebDAVDelete should fail on 302 redirect")
 	}
-	resp, err := c.WebDAVMedia(ctx, "file.png", http.MethodGet, "", "")
+	resp, err := c.WebDAVMedia(ctx, "file.png", http.MethodGet, "", "", "", "")
 	if err != nil {
 		t.Fatalf("WebDAVMedia err = %v", err)
 	}
@@ -189,7 +186,7 @@ func TestWebDAVMediaOmitsEmptyValidatorsAndSendsBasicAuthWithEmptyPassword(t *te
 	}{
 		{"stat", func() error { _, err := c.WebDAVStat(context.Background(), "/a.png"); return err }},
 		{"delete", func() error { return c.WebDAVDelete(context.Background(), "/a.png") }},
-		{"upload", func() error { return c.WebDAVUpload(context.Background(), "/a.png", bytes.NewReader([]byte("x"))) }},
+		{"upload", func() error { return c.WebDAVCreate(context.Background(), "/a.png", bytes.NewReader([]byte("x"))) }},
 	} {
 		hasAuth = false
 		gotUser, gotPass = "", ""
@@ -219,16 +216,13 @@ func TestWebDAVPathTraversalRejectedBeforeNetwork(t *testing.T) {
 		if err := c.WebDAVMkdirAll(ctx, p); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVMkdirAll(%q) = %v, want ErrInvalidPath", p, err)
 		}
-		if err := c.WebDAVUpload(ctx, p, bytes.NewReader([]byte("x"))); !errors.Is(err, storageobject.ErrInvalidPath) {
-			t.Fatalf("WebDAVUpload(%q) = %v, want ErrInvalidPath", p, err)
-		}
 		if err := c.WebDAVCreate(ctx, p, bytes.NewReader([]byte("x"))); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVCreate(%q) = %v, want ErrInvalidPath", p, err)
 		}
 		if err := c.WebDAVDelete(ctx, p); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVDelete(%q) = %v, want ErrInvalidPath", p, err)
 		}
-		if _, err := c.WebDAVMedia(ctx, p, http.MethodGet, "", ""); !errors.Is(err, storageobject.ErrInvalidPath) {
+		if _, err := c.WebDAVMedia(ctx, p, http.MethodGet, "", "", "", ""); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVMedia(%q) = %v, want ErrInvalidPath", p, err)
 		}
 	}
@@ -241,7 +235,7 @@ func TestWebDAVPathTraversalRejectedBeforeNetwork(t *testing.T) {
 		if err := c.WebDAVDelete(ctx, p); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVDelete(%q) = %v, want ErrInvalidPath", p, err)
 		}
-		if _, err := c.WebDAVMedia(ctx, p, http.MethodGet, "", ""); !errors.Is(err, storageobject.ErrInvalidPath) {
+		if _, err := c.WebDAVMedia(ctx, p, http.MethodGet, "", "", "", ""); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVMedia(%q) = %v, want ErrInvalidPath", p, err)
 		}
 	}
@@ -273,5 +267,27 @@ func TestWebDAVMkdirAllClosesBodiesPerIteration(t *testing.T) {
 	}
 	if mkcolCount.Load() != 4 {
 		t.Fatalf("MKCOL count = %d, want 4", mkcolCount.Load())
+	}
+}
+
+func TestWebDAVChecksEachDirectoryOncePerClient(t *testing.T) {
+	var checks atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" {
+			checks.Add(1)
+			w.WriteHeader(http.StatusMultiStatus)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer upstream.Close()
+	c := Client(Config{BaseURL: upstream.URL})
+	for _, key := range []string{"/uploads/2026/a.png", "/uploads/2026/b.png"} {
+		if err := c.WebDAVCreate(context.Background(), key, bytes.NewReader([]byte("x"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checks.Load() != 2 {
+		t.Fatalf("PROPFIND count = %d, want one for each of the 2 directories", checks.Load())
 	}
 }

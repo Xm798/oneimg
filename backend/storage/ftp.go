@@ -45,16 +45,9 @@ func (s *ftpStore) Delete(ctx context.Context, key string) error {
 
 func (s *ftpStore) TestConnection(ctx context.Context) (string, error) {
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer func() {
-		cancel()
-		s.client.SetContext(context.Background())
-	}()
-	s.client.SetContext(testCtx)
+	defer cancel()
 	testPath := ".oneimg-connection-test-" + uuid.NewString() + ".txt"
-	if err := s.client.UploadImage(testPath, []byte("oneimg storage test"), "text/plain"); err != nil {
-		return "", err
-	}
-	if err := s.client.DeleteImageContext(testCtx, testPath); err != nil {
+	if err := probe(testCtx, s, testPath); err != nil {
 		return "", err
 	}
 	return "file write and delete succeeded", nil

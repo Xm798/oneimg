@@ -588,3 +588,61 @@ func TestDefaultFactoryRejectsUnsupportedType(t *testing.T) {
 		t.Fatalf("Open(unknown) = %v, want ErrUnsupportedStorageType", err)
 	}
 }
+
+func TestConnectionTestFailsWithoutCreateOnlyWrites(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bucket func(endpoint string) models.Buckets
+		put    func(w http.ResponseWriter, store func())
+	}{
+		"webdav ignores the condition": {
+			func(endpoint string) models.Buckets {
+				return models.Buckets{Type: "webdav", Config: map[string]any{"webdav_url": endpoint}}
+			},
+			func(w http.ResponseWriter, store func()) { store(); w.WriteHeader(http.StatusNoContent) },
+		},
+		"s3 refuses the condition": {
+			s3TestBucket,
+			func(w http.ResponseWriter, _ func()) {
+				w.WriteHeader(http.StatusNotImplemented)
+				_, _ = io.WriteString(w, `<Error><Code>NotImplemented</Code></Error>`)
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects := map[string]bool{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodPut:
+					tc.put(w, func() { objects[r.URL.Path] = true })
+				case http.MethodDelete:
+					delete(objects, r.URL.Path)
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer server.Close()
+			store, err := DefaultFactory.Open(tc.bucket(server.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.TestConnection(context.Background()); !errors.Is(err, storageobject.ErrConditionalUnsupported) {
+				t.Fatalf("TestConnection = %v, want ErrConditionalUnsupported", err)
+			}
+			if len(objects) != 0 {
+				t.Fatalf("test object left behind: %v", objects)
+			}
+		})
+	}
+}
+
+func TestFTPConnectionTestNeedsListing(t *testing.T) {
+	host, port, faults := startContractFTPServer(t)
+	faults.Store("LIST", "550 Permission denied")
+	store, err := DefaultFactory.Open(ftpTestBucket(host, port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.TestConnection(context.Background()); err == nil || FailureCause(err) != "FTP 550" {
+		t.Fatalf("TestConnection = %v, want the refused listing", err)
+	}
+}

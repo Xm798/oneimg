@@ -13,14 +13,12 @@ import (
 	"strings"
 	"syscall"
 
+	"oneimg/backend/utils/storageobject"
+	"oneimg/backend/utils/webdav"
+
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
-
-// upstreamStatusError is an HTTP status that storage returned instead of the object.
-type upstreamStatusError int
-
-func (e upstreamStatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
 
 // FailureCause summarizes a storage error for the server log. It reports only
 // codes and fixed phrases, because the text of storage errors can embed request
@@ -36,7 +34,7 @@ func FailureCause(err error) string {
 		parts = append(parts, api.ErrorCode())
 	}
 	var response *smithyhttp.ResponseError
-	var status upstreamStatusError
+	var status webdav.StatusError
 	var ftpReply *textproto.Error
 	switch {
 	case errors.As(err, &response) && response.HTTPStatusCode() != 0:
@@ -77,7 +75,11 @@ func transportCause(err error) string {
 	case errors.As(err, &errno):
 		return errno.Error()
 	}
-	for _, known := range []error{context.Canceled, net.ErrClosed, http.ErrSchemeMismatch, io.ErrUnexpectedEOF, io.EOF} {
+	for _, known := range []error{
+		context.Canceled, net.ErrClosed, http.ErrSchemeMismatch, io.ErrUnexpectedEOF, io.EOF,
+		storageobject.ErrConflict, storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain,
+		storageobject.ErrNotFound, storageobject.ErrInvalidPath,
+	} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

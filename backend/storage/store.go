@@ -102,6 +102,20 @@ func DeleteIdempotent(ctx context.Context, store Store, key string) error {
 	return err
 }
 
+// probe writes and deletes an object the way uploads do, so that a passing
+// connection test means that uploads can store files. The key must be unique.
+func probe(ctx context.Context, store Store, key string) error {
+	err := store.Create(ctx, key, strings.NewReader("oneimg storage test"), "text/plain")
+	if errors.Is(err, storageobject.ErrConditionalUnsupported) {
+		// Such a server can have stored the object anyway.
+		_ = store.Delete(ctx, key)
+	}
+	if err != nil {
+		return err
+	}
+	return store.Delete(ctx, key)
+}
+
 // failureFor returns err unless status describes the request rather than a storage failure.
 func failureFor(status int, err error) error {
 	switch status {

@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -51,10 +50,7 @@ func (s *webdavStore) TestConnection(ctx context.Context) (string, error) {
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	testPath := "/.oneimg-connection-test-" + uuid.NewString() + ".txt"
-	if err := s.client.WebDAVUpload(testCtx, testPath, bytes.NewReader([]byte("oneimg storage test"))); err != nil {
-		return "", err
-	}
-	if err := s.client.WebDAVDelete(testCtx, testPath); err != nil {
+	if err := probe(testCtx, s, testPath); err != nil {
 		return "", err
 	}
 	return "file write and delete succeeded", nil
@@ -81,7 +77,7 @@ func WebDAVMediaResult(resp *http.Response, method string) *MediaResult {
 		if method != http.MethodHead && resp.StatusCode != http.StatusNotModified {
 			body = resp.Body
 		} else {
-			drainAndCloseBody(resp.Body)
+			webdav.DrainAndClose(resp.Body)
 		}
 		return &MediaResult{
 			StatusCode:    resp.StatusCode,
@@ -94,7 +90,7 @@ func WebDAVMediaResult(resp *http.Response, method string) *MediaResult {
 			Body:          body,
 		}
 	default:
-		drainAndCloseBody(resp.Body)
+		webdav.DrainAndClose(resp.Body)
 		status := resp.StatusCode
 		if status < http.StatusBadRequest {
 			status = http.StatusBadGateway
@@ -108,17 +104,9 @@ func WebDAVMediaResult(resp *http.Response, method string) *MediaResult {
 			ContentType:   contentType,
 			ContentLength: -1,
 			ContentRange:  contentRange,
-			Err:           failureFor(status, upstreamStatusError(resp.StatusCode)),
+			Err:           failureFor(status, webdav.StatusError(resp.StatusCode)),
 		}
 	}
-}
-
-func drainAndCloseBody(body io.ReadCloser) {
-	if body == nil {
-		return
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64*1024))
-	_ = body.Close()
 }
 
 func (s *webdavStore) Close() error { return nil }
