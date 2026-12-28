@@ -41,13 +41,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration, closeDB func() error) error {
 	serveErr := make(chan error, 1)
 	go func() {
-		var err error
-		if ln != nil {
-			err = srv.Serve(ln)
-		} else {
-			err = srv.ListenAndServe()
-		}
-		serveErr <- err
+		serveErr <- srv.Serve(ln)
 	}()
 
 	var runErr error
@@ -69,10 +63,8 @@ func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, gra
 		}
 	}
 
-	if closeDB != nil {
-		if err := closeDB(); err != nil && runErr == nil {
-			runErr = err
-		}
+	if err := closeDB(); err != nil && runErr == nil {
+		runErr = err
 	}
 	return runErr
 }
@@ -126,8 +118,13 @@ func main() {
 	defer stop()
 
 	srv := newHTTPServer(":"+port, r)
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		_ = system.Database.Close()
+		log.Fatalf("Server stopped: %v", err)
+	}
 	log.Printf("Server starting on :%s", port)
-	if err := serveGracefully(ctx, srv, nil, 30*time.Second, system.Database.Close); err != nil {
+	if err := serveGracefully(ctx, srv, ln, 30*time.Second, system.Database.Close); err != nil {
 		log.Fatalf("Server stopped: %v", err)
 	}
 }

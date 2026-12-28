@@ -123,7 +123,7 @@ func TestHTTPServerReadHeaderTimeoutDisconnectsSlowClient(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveGracefully(ctx, srv, ln, 2*time.Second, nil)
+		done <- serveGracefully(ctx, srv, ln, 2*time.Second, func() error { return nil })
 	}()
 
 	conn, err := ln.DialContext(context.Background(), "pipe", "in-memory")
