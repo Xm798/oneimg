@@ -234,7 +234,7 @@ Docker 里的代理来源不一定是宿主机的 `127.0.0.1`，应按实际拓�
 
 例如 `https://oneimg.example.com:8443` 是 Origin，RP ID 仍为 `oneimg.example.com`。`http://localhost:8080` 只适合本机测试，其 Passkey 不能直接迁移到生产域名。
 
-新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v451-之后版本的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
+新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v452-之后版本的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
 
 ```bash
 openssl rand -base64 32
