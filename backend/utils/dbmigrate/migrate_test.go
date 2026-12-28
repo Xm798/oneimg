@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/services"
+	"oneimg/backend/utils/localimport"
 	"oneimg/backend/utils/passkeys"
 	"oneimg/backend/utils/secureconfig"
 	"oneimg/internal/testdb"
@@ -21,6 +23,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -589,5 +592,93 @@ func TestSourceWithUndeclaredImageIndexRejected(t *testing.T) {
 	var failure *Failure
 	if !errors.As(err, &failure) || failure.Code != 3 || !strings.Contains(failure.Stage, "unrecognized indexes") {
 		t.Fatalf("undeclared index accepted: %v", err)
+	}
+}
+
+func TestUpgradedDatabaseHasExactIndexesAndPassesPreflight(t *testing.T) {
+	dump, err := os.ReadFile(filepath.Join("testdata", "sqlite_aa90b1d.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	path := filepath.Join(root, "data", "data.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	previous := config.App
+	t.Cleanup(func() { config.App = previous })
+	cfg := &config.Config{
+		SqlitePath: path, AppURL: "http://localhost:8080", PasskeyRPName: "OneImg",
+		ImageMaxPixels: 40000000, ImageMaxDimension: 16384,
+		// The dump was encrypted through the former SESSION_SECRET fallback.
+		ConfigSecret: "fixture-session-secret",
+	}
+	old, err := database.NewDB(sqlite.Open(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.DB.Exec(string(dump)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The second start proves the upgrade converges.
+	for range 2 {
+		system, err := app.Initialize(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll("uploads", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if code := localimport.RunCLI(nil, system.Database.DB); code != 0 {
+			t.Fatalf("import-local exit code = %d", code)
+		}
+		if err := system.Database.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	source, err := openSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	tx := sourceTransaction(source)
+	defer tx.Rollback()
+	var indexes []string
+	if err := tx.Raw("SELECT tbl_name || '.' || name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY 1").Scan(&indexes).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"image_to_tags.idx_image_to_tags_tag_id",
+		"images.idx_images_bucket_id_id",
+		"images.idx_images_content_hash",
+		"images.idx_images_created_at_id",
+		"images.idx_images_poster",
+		"images.idx_images_thumbnail",
+		"images.idx_images_url",
+		"images.idx_images_user_created",
+		"passkey_credentials.idx_passkey_credentials_credential_id",
+		"passkey_credentials.idx_passkey_credentials_user_id",
+		"passkey_credentials.idx_passkey_user_name",
+		"personal_access_tokens.idx_personal_access_tokens_expires_at",
+		"personal_access_tokens.idx_personal_access_tokens_prefix",
+		"personal_access_tokens.idx_personal_access_tokens_revoked_at",
+		"personal_access_tokens.idx_personal_access_tokens_user_id",
+		"tags.name",
+	}
+	if !slices.Equal(indexes, want) {
+		t.Fatalf("indexes after upgrade:\n%s\nwant:\n%s", strings.Join(indexes, "\n"), strings.Join(want, "\n"))
+	}
+	specs, err := tables(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkSource(tx, specs, Options{Output: &bytes.Buffer{}}, cfg); err != nil {
+		t.Fatalf("preflight rejected the upgraded database: %v", err)
 	}
 }

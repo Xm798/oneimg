@@ -1,0 +1,36 @@
+-- Dump of a database initialized by commit aa90b1d with CONFIG_SECRET unset and SESSION_SECRET=fixture-session-secret.
+-- All accounts and credentials are synthetic.
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE `tags` (`id` integer,`name` text NOT NULL DEFAULT "",PRIMARY KEY (`id`));
+CREATE TABLE `users` (`id` integer,`role` integer DEFAULT 1,`username` text NOT NULL,`username_search` text,`password` text NOT NULL,`auth_version` integer NOT NULL DEFAULT 1,`password_change_required` numeric NOT NULL DEFAULT false,`bootstrap_code_hash` text,`avatar` text,`permission` jsonb,`created_at` datetime,`updated_at` datetime,PRIMARY KEY (`id`),CONSTRAINT `uni_users_username` UNIQUE (`username`));
+INSERT INTO users VALUES(1,1,'admin','admin','$2a$04$RjQ/FknHd/UKiaUiB9Tk8ew3QcPSXQVYFtgFS2iq0TZlGoV0YyeTa',1,0,NULL,NULL,x'7b22636f646573223a5b5d2c226275636b657473223a5b5d7d','2026-12-29 00:24:48.149348+08:00','2026-12-29 00:24:48.220577+08:00');
+CREATE TABLE `passkey_credentials` (`id` integer PRIMARY KEY AUTOINCREMENT,`user_id` integer NOT NULL,`name` text NOT NULL,`credential_id` text NOT NULL,`credential_data` text NOT NULL,`created_at` datetime,`updated_at` datetime,`last_used_at` datetime);
+CREATE TABLE `personal_access_tokens` (`id` integer PRIMARY KEY AUTOINCREMENT,`user_id` integer NOT NULL,`auth_version` integer NOT NULL DEFAULT 0,`name` text NOT NULL,`prefix` text NOT NULL,`secret_hash` text NOT NULL,`scopes` text NOT NULL,`expires_at` datetime,`last_used_at` datetime,`revoked_at` datetime,`created_at` datetime,`updated_at` datetime);
+CREATE TABLE `images` (`id` integer,`url` text NOT NULL,`thumbnail` text,`file_name` text NOT NULL,`original_filename` text DEFAULT "",`original_file_size` integer DEFAULT 0,`file_size` integer NOT NULL,`storage_bytes` integer,`mime_type` text,`width` integer,`height` integer,`storage` text DEFAULT "default",`bucket_id` integer NOT NULL DEFAULT 1,`user_id` integer NOT NULL DEFAULT 1,`content_hash` text,`created_at` datetime,`file_name_search` text,`original_filename_search` text,`url_search` text,`content_hash_search` text,PRIMARY KEY (`id`));
+INSERT INTO images VALUES(1,'/uploads/2026/01/fixture.png','','fixture.png','',0,68,68,'image/png',1,1,'default',1,1,'','2026-01-02 03:04:05+00:00','fixture.png','','/uploads/2026/01/fixture.png','');
+CREATE TABLE `settings` (`id` integer,`original_image` numeric DEFAULT false,`save_webp` numeric DEFAULT true,`thumbnail` numeric DEFAULT true,`start_register` numeric DEFAULT false,`start_api` numeric DEFAULT false,`api_token` text DEFAULT "",`api_token_hash` text DEFAULT "",`save_original_name` numeric DEFAULT false,`default_storage` integer DEFAULT 1,`video_upload_enabled` numeric DEFAULT false,`max_video_file_size` integer DEFAULT 104857600,`max_file_size` integer DEFAULT 10485760,`allowed_types` text DEFAULT "image/jpeg,image/png,image/gif,image/webp",`main_image_quality` integer DEFAULT 85,`skip_compress_formats` text DEFAULT "image/gif,image/svg+xml,image/webp",`default_path` text DEFAULT "/uploads/{year}/{moon}",`file_name` text DEFAULT "{random}",`public_image_domain` text DEFAULT "",`cdn_domain` text DEFAULT "",`referer_white_enable` numeric DEFAULT false,`referer_white_list` text DEFAULT "",`seo_title` text DEFAULT "初春图床",`seo_description` text DEFAULT "初春图床，一个免费、稳定、高效的图床服务",`seo_keywords` text DEFAULT "初春网络,雾创岛,初春图床,图床,免费,稳定,高效",`seo_icp` text DEFAULT "",`public_security` text DEFAULT "",`seo_icon` text DEFAULT "",PRIMARY KEY (`id`));
+INSERT INTO settings VALUES(1,0,1,1,0,0,'','',0,1,0,104857600,10485760,'image/jpeg,image/png,image/gif,image/webp',85,'image/gif,image/svg+xml,image/webp','/uploads/{year}/{moon}','{random}','','',0,'','OneImg','OneImg：自托管的图片与视频外链服务','OneImg,图床,图片托管,视频托管','','','');
+CREATE TABLE `image_to_tags` (`image_id` integer,`tag_id` integer,PRIMARY KEY (`image_id`,`tag_id`));
+CREATE TABLE `buckets` (`id` integer,`name` text NOT NULL,`type` text NOT NULL,`capacity` integer NOT NULL,`config` text NOT NULL,`usage` integer NOT NULL,`disabled` numeric NOT NULL DEFAULT false,PRIMARY KEY (`id`),CONSTRAINT `uni_buckets_name` UNIQUE (`name`));
+INSERT INTO buckets VALUES(1,'本地存储','default',0,'{"storagePath":"/uploads"}',0,0);
+INSERT INTO buckets VALUES(2,'webdav','webdav',0,'{"webdav_pass":"enc:v1:U9VL1BbFAU/M7UYO7+WcEyqUG7IARALi386/HpJMkz4ZCqYqIbro/ZGOQ+H6zPC0XTUg","webdav_url":"https://dav.example.invalid","webdav_user":"enc:v1:/4Lk6mFDPXxB8aJtpg2l+dBWgEM+iPEgK1vhV2NXpj8dw5k="}',0,0);
+CREATE TABLE `oneimg_schema_migrations` (`id` text,`applied_at` datetime,PRIMARY KEY (`id`));
+INSERT INTO oneimg_schema_migrations VALUES('unicode_search_v1','2026-12-28 16:24:48.082244+00:00');
+INSERT INTO oneimg_schema_migrations VALUES('postgres_support_v1','2026-12-28 16:24:48.082983+00:00');
+CREATE UNIQUE INDEX `name` ON `tags`(`name`);
+CREATE UNIQUE INDEX `idx_passkey_credentials_credential_id` ON `passkey_credentials`(`credential_id`);
+CREATE INDEX `idx_passkey_credentials_user_id` ON `passkey_credentials`(`user_id`);
+CREATE INDEX `idx_personal_access_tokens_revoked_at` ON `personal_access_tokens`(`revoked_at`);
+CREATE INDEX `idx_personal_access_tokens_expires_at` ON `personal_access_tokens`(`expires_at`);
+CREATE UNIQUE INDEX `idx_personal_access_tokens_prefix` ON `personal_access_tokens`(`prefix`);
+CREATE INDEX `idx_personal_access_tokens_user_id` ON `personal_access_tokens`(`user_id`);
+CREATE INDEX `idx_images_content_hash` ON `images`(`content_hash`);
+CREATE INDEX `idx_images_thumbnail` ON `images`(`thumbnail`);
+CREATE INDEX `idx_images_url` ON `images`(`url`);
+CREATE INDEX `idx_images_created_at_id` ON `images`(`created_at`,`id`);
+CREATE INDEX `idx_images_user_created` ON `images`(`user_id`,`created_at`,`id`);
+CREATE INDEX `idx_images_bucket_id_id` ON `images`(`bucket_id`,`id`);
+CREATE INDEX `idx_image_to_tags_tag_id` ON `image_to_tags`(`tag_id`);
+CREATE UNIQUE INDEX idx_passkey_user_name ON passkey_credentials (user_id, name COLLATE NOCASE);
+COMMIT;
