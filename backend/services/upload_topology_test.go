@@ -83,10 +83,6 @@ func (s *fakeTopologyStore) OpenMedia(context.Context, storage.MediaRequest) (*s
 	return nil, errors.New("not implemented")
 }
 
-func (s *fakeTopologyStore) PhysicalIdentity(key string) (string, error) {
-	return s.bucketType + ":" + s.endpoint + "/" + key, nil
-}
-
 func (s *fakeTopologyStore) Close() error { return nil }
 
 func (s *fakeTopologyStore) snapshotKeys() (created []string, deleted []string) {

@@ -15,8 +15,6 @@ import (
 )
 
 type ftpStore struct {
-	host   string
-	port   int
 	client *ftp.FTPUtil
 }
 
@@ -32,11 +30,7 @@ func newFTPStore(bucket models.Buckets) (Store, error) {
 		Password: cfg.FTPPass,
 		Timeout:  30,
 	})
-	return &ftpStore{
-		host:   cfg.FTPHost,
-		port:   cfg.FTPPort,
-		client: client,
-	}, nil
+	return &ftpStore{client: client}, nil
 }
 
 func (s *ftpStore) Type() string { return "ftp" }
@@ -146,10 +140,6 @@ func (s *ftpStore) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResul
 		AcceptRanges:  acceptRanges,
 		Body:          body,
 	}, nil
-}
-
-func (s *ftpStore) PhysicalIdentity(key string) (string, error) {
-	return ftpPhysicalIdentity(s.host, s.port, key)
 }
 
 func (s *ftpStore) Close() error {

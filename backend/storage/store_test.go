@@ -155,7 +155,7 @@ func runStoreContractSuite(t *testing.T, backend contractBackend) {
 		}
 	})
 
-	if id, err := store.PhysicalIdentity(key); err != nil || id == "" {
+	if id, err := PhysicalIdentity(backend.bucket, key); err != nil || id == "" {
 		t.Fatalf("PhysicalIdentity = (%q, %v), want non-empty", id, err)
 	}
 
@@ -196,7 +196,7 @@ func runStoreContractSuite(t *testing.T, backend contractBackend) {
 		if _, err := store.OpenMedia(ctx, MediaRequest{Key: bad, Method: http.MethodGet}); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("OpenMedia(%q) = %v, want ErrInvalidPath", bad, err)
 		}
-		if _, err := store.PhysicalIdentity(bad); !errors.Is(err, storageobject.ErrInvalidPath) {
+		if _, err := PhysicalIdentity(backend.bucket, bad); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("PhysicalIdentity(%q) = %v, want ErrInvalidPath", bad, err)
 		}
 	}

@@ -138,8 +138,4 @@ func (localStore) OpenMedia(_ context.Context, req MediaRequest) (*MediaResult, 
 	}, nil
 }
 
-func (localStore) PhysicalIdentity(key string) (string, error) {
-	return localPhysicalIdentity(key)
-}
-
 func (localStore) Close() error { return nil }

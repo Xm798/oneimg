@@ -48,14 +48,13 @@ type MediaResult struct {
 }
 
 // Store is the unified backend storage interface used across upload, delete,
-// connection testing, object identity, and media proxy serving.
+// connection testing, and media proxy serving.
 type Store interface {
 	Type() string
 	Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error
 	Delete(ctx context.Context, key string) error
 	TestConnection(ctx context.Context) (string, error)
 	OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult, error)
-	PhysicalIdentity(key string) (string, error)
 	Close() error
 }
 

@@ -17,8 +17,7 @@ import (
 )
 
 type webdavStore struct {
-	baseURL string
-	client  *webdav.WebDAVClient
+	client *webdav.WebDAVClient
 }
 
 func newWebDAVStore(bucket models.Buckets) (Store, error) {
@@ -35,10 +34,7 @@ func newWebDAVStore(bucket models.Buckets) (Store, error) {
 		Password: cfg.WebdavPass,
 		Timeout:  10 * time.Minute,
 	})
-	return &webdavStore{
-		baseURL: cfg.WebdavURL,
-		client:  client,
-	}, nil
+	return &webdavStore{client: client}, nil
 }
 
 func (s *webdavStore) Type() string { return "webdav" }
@@ -123,10 +119,6 @@ func drainAndCloseBody(body io.ReadCloser) {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64*1024))
 	_ = body.Close()
-}
-
-func (s *webdavStore) PhysicalIdentity(key string) (string, error) {
-	return webdavPhysicalIdentity(s.baseURL, key)
 }
 
 func (s *webdavStore) Close() error { return nil }

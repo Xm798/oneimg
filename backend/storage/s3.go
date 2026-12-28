@@ -23,7 +23,6 @@ import (
 type s3Store struct {
 	bucketType string
 	bucketName string
-	endpoint   string
 	client     *awss3.Client
 }
 
@@ -37,10 +36,7 @@ func NewS3StoreWithClient(bucketType, bucketName string, client *awss3.Client) S
 }
 
 func newS3Store(bucket models.Buckets) (Store, error) {
-	var (
-		bucketName string
-		endpoint   string
-	)
+	var bucketName string
 	switch bucket.Type {
 	case "s3":
 		cfg, err := utilsBuckets.ConvertToS3Bucket(bucket.Config)
@@ -48,14 +44,12 @@ func newS3Store(bucket models.Buckets) (Store, error) {
 			return nil, err
 		}
 		bucketName = cfg.S3Bucket
-		endpoint = cfg.S3Endpoint
 	case "r2":
 		cfg, err := utilsBuckets.ConvertToR2Bucket(bucket.Config)
 		if err != nil {
 			return nil, err
 		}
 		bucketName = cfg.R2Bucket
-		endpoint = cfg.R2Endpoint
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedStorageType, bucket.Type)
 	}
@@ -67,7 +61,6 @@ func newS3Store(bucket models.Buckets) (Store, error) {
 	return &s3Store{
 		bucketType: bucket.Type,
 		bucketName: bucketName,
-		endpoint:   endpoint,
 		client:     client,
 	}, nil
 }
@@ -247,10 +240,6 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		LastModified:  lastModified,
 		Body:          resp.Body,
 	}, nil
-}
-
-func (s *s3Store) PhysicalIdentity(key string) (string, error) {
-	return objectPhysicalIdentity(s.endpoint, s.bucketName, key)
 }
 
 func (s *s3Store) Close() error { return nil }
