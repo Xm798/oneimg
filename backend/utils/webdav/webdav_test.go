@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"oneimg/backend/utils/storageobject"
@@ -304,25 +305,46 @@ func TestWebDAVChecksEachDirectoryOncePerClient(t *testing.T) {
 	}
 }
 
-func TestSlowAnswersFailReadsButNotUploads(t *testing.T) {
-	previous := mediaTransport.ResponseHeaderTimeout
-	mediaTransport.ResponseHeaderTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { mediaTransport.ResponseHeaderTimeout = previous })
+func TestOnlyUploadsWaitForSlowAnswers(t *testing.T) {
+	previous := defaultTransport.ResponseHeaderTimeout
+	defaultTransport.ResponseHeaderTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { defaultTransport.ResponseHeaderTimeout = previous })
+	var slow atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		time.Sleep(300 * time.Millisecond)
+		if r.Method == slow.Load() {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if r.Method == "PROPFIND" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer upstream.Close()
+	ctx := context.Background()
 	c := Client(Config{BaseURL: upstream.URL, Timeout: 10 * time.Second})
-	if err := c.WebDAVCreate(context.Background(), "/a.png", strings.NewReader("x")); err != nil {
-		t.Fatalf("slow upload: %v", err)
+	for method, request := range map[string]func() error{
+		http.MethodPut:    func() error { return c.WebDAVCreate(ctx, "/a.png", strings.NewReader("x")) },
+		http.MethodDelete: func() error { return c.WebDAVDelete(ctx, "/a.png") },
+		"PROPFIND":        func() error { _, err := c.WebDAVStat(ctx, "/a.png"); return err },
+		"MKCOL":           func() error { return c.WebDAVMkdirAll(ctx, "/dir") },
+		http.MethodGet: func() error {
+			response, err := c.WebDAVMedia(ctx, "/a.png", http.MethodGet, "", "", "", "")
+			if err == nil {
+				_ = response.Body.Close()
+			}
+			return err
+		},
+	} {
+		slow.Store(method)
+		var timeout net.Error
+		err := request()
+		if method == http.MethodPut && err != nil || method != http.MethodPut && !(errors.As(err, &timeout) && timeout.Timeout()) {
+			t.Errorf("slow %s = %v", method, err)
+		}
 	}
-	if response, err := c.WebDAVMedia(context.Background(), "/a.png", http.MethodGet, "", "", "", ""); err == nil {
-		_ = response.Body.Close()
-		t.Fatal("slow read did not time out")
-	}
-	if changeTransport.ResponseHeaderTimeout != 0 || previous <= 0 {
-		t.Fatalf("response timeouts = %v for changes, %v for reads", changeTransport.ResponseHeaderTimeout, previous)
+	if uploadTransport.ResponseHeaderTimeout != 0 || previous <= 0 {
+		t.Fatalf("response timeouts = %v for uploads, %v for others", uploadTransport.ResponseHeaderTimeout, previous)
 	}
 }

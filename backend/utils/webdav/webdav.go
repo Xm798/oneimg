@@ -51,11 +51,22 @@ func newTransport(responseHeaderTimeout time.Duration) *http.Transport {
 }
 
 var (
-	mediaTransport = newTransport(30 * time.Second)
+	defaultTransport = newTransport(30 * time.Second)
 	// Some gateways answer a PUT only after they have passed the object on, so
-	// changes are bounded by the timeout of their client alone.
-	changeTransport = newTransport(0)
+	// uploads are bounded by the timeout of their client alone.
+	uploadTransport = newTransport(0)
 )
+
+// methodTransport gives only uploads unlimited time to answer: a hanging DELETE
+// would otherwise block other storage changes along with it.
+type methodTransport struct{}
+
+func (methodTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPut {
+		return uploadTransport.RoundTrip(request)
+	}
+	return defaultTransport.RoundTrip(request)
+}
 
 func noRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
@@ -63,7 +74,7 @@ func noRedirect(*http.Request, []*http.Request) error {
 
 var mediaClient = &http.Client{
 	CheckRedirect: noRedirect,
-	Transport:     mediaTransport,
+	Transport:     defaultTransport,
 }
 
 // ValidatePath rejects NUL bytes and any ".." path segment before normalization.
@@ -136,7 +147,7 @@ func Client(cfg Config) *WebDAVClient {
 		httpClient: &http.Client{
 			Timeout:       cfg.Timeout,
 			CheckRedirect: noRedirect,
-			Transport:     changeTransport,
+			Transport:     methodTransport{},
 		},
 	}
 }
