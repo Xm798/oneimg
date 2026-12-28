@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { api, type Image } from '@/api/client.ts'
+import { api, errorMessage, type Image } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import MediaThumb from '@/components/media/MediaThumb.vue'
 import TagPicker from '@/components/tags/TagPicker.vue'
@@ -81,7 +81,7 @@ const updateTags = async (next: number[]) => {
     emit('updated', await api.getImage(image.id))
     void loadTags(true).catch(() => undefined)
   } catch (error) {
-    toast.error(error instanceof Error && error.message ? error.message : '修改标签失败')
+    toast.error(errorMessage(error, '修改标签失败'))
     // 部分请求可能已经成功，重新读取以显示实际状态
     api.getImage(image.id).then(fresh => emit('updated', fresh)).catch(() => undefined)
   } finally {

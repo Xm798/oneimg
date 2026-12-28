@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
-import { api, type Image, type ListImagesQuery } from '@/api/client.ts'
+import { api, errorMessage, type Image, type ListImagesQuery } from '@/api/client.ts'
 import BatchCopyDialog from '@/components/gallery/BatchCopyDialog.vue'
 import BatchTagDialog from '@/components/gallery/BatchTagDialog.vue'
 import GalleryFilters from '@/components/gallery/GalleryFilters.vue'
@@ -98,7 +98,7 @@ const loadImages = async () => {
     selected.value = selected.value.filter(id => ids.has(id))
   } catch (error) {
     if (seq !== requestSeq) return
-    loadError.value = error instanceof Error && error.message ? error.message : '加载失败'
+    loadError.value = errorMessage(error, '加载失败')
   } finally {
     if (seq === requestSeq) loading.value = false
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api, type Image } from '@/api/client.ts'
+import { api, errorMessage, type Image } from '@/api/client.ts'
 import TagPicker from '@/components/tags/TagPicker.vue'
 import { toast, UiButton, UiDialog, UiSegmented } from '@/components/ui'
 import { loadTags } from '@/composables/useTags'
@@ -45,7 +45,7 @@ const apply = async () => {
     open.value = false
     emit('done')
   } catch (error) {
-    toast.error(error instanceof Error && error.message ? error.message : '修改标签失败')
+    toast.error(errorMessage(error, '修改标签失败'))
   } finally {
     saving.value = false
   }

@@ -65,3 +65,32 @@ for (const [name, handle] of [
     expect(await storedUser(page)).not.toBeNull()
   })
 }
+
+test('screens describe a lost connection', async ({ page }) => {
+  const drop = (method: string, path: string) =>
+    page.route(url => url.pathname === `/api/v1${path}`, route => route.request().method() === method ? route.abort('failed') : route.fallback())
+  await drop('GET', '/images')
+  await drop('POST', '/tags')
+  await drop('GET', '/stats/dashboard')
+  await drop('GET', '/stats/images')
+
+  await page.goto('/gallery')
+  await expect(page.getByRole('alert')).toContainText('网络连接失败')
+  await page.goto('/gallery?view=tags')
+  await page.getByLabel('新标签名称').fill('probe')
+  await page.getByRole('button', { name: '新建', exact: true }).click()
+  await expect(page.getByText('网络连接失败', { exact: true }).last()).toBeVisible()
+
+  await page.goto('/stats')
+  await expect(page.getByText('读取统计数据失败：网络连接失败')).toBeVisible()
+  await expect(page.getByText('读取上传趋势失败：网络连接失败')).toBeVisible()
+})
+
+test('upload page describes a lost connection when deleting a file', async ({ page }) => {
+  await page.route(/\/api\/v1\/images\/\d+$/, route => route.request().method() === 'DELETE' ? route.abort('failed') : route.fallback())
+  await page.goto('/upload')
+  await page.getByRole('button', { name: /^预览 / }).first().click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('dialog', { name: '删除这个文件？' }).getByRole('button', { name: '删除' }).click()
+  await expect(page.getByText('网络连接失败', { exact: true })).toBeVisible()
+})

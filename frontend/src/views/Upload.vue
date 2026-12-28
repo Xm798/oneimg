@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { api, type DashboardStats, type Image } from '@/api/client.ts'
+import { api, errorMessage, type DashboardStats, type Image } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import MediaThumb from '@/components/media/MediaThumb.vue'
 import MediaViewer from '@/components/media/MediaViewer.vue'
@@ -155,7 +155,7 @@ const deleteImage = async (image: Image) => {
     toast.success('已删除')
     void loadStats()
   } catch (error) {
-    toast.error(error instanceof Error && error.message ? error.message : '删除失败')
+    toast.error(errorMessage(error, '删除失败'))
   }
 }
 

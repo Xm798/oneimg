@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
-import type { TagUsage } from '@/api/client.ts'
+import { errorMessage, type TagUsage } from '@/api/client.ts'
 import { toast } from '@/components/ui'
 import { createTag, markTagUsed, tagById, tagColor, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
 
@@ -81,7 +81,7 @@ const create = async () => {
     query.value = ''
     toast.success(`已创建标签「${tag.name}」`)
   } catch (error) {
-    toast.error(error instanceof Error && error.message ? error.message : '创建标签失败')
+    toast.error(errorMessage(error, '创建标签失败'))
   } finally {
     creating.value = false
   }

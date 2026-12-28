@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import type { TagUsage } from '@/api/client.ts'
+import { errorMessage, type TagUsage } from '@/api/client.ts'
 import { toast, UiButton, UiDialog, UiSelect } from '@/components/ui'
 import { createTag, deleteTag, renameTag, tagColor, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
 
@@ -52,8 +52,6 @@ const toggleUnused = () => {
   state.selected = []
 }
 
-const message = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
-
 const create = async () => {
   const name = state.newName.trim()
   const error = tagNameError(name)
@@ -64,7 +62,7 @@ const create = async () => {
     state.newName = ''
     toast.success(`已创建标签「${name}」`)
   } catch (err) {
-    toast.error(message(err, '创建标签失败'))
+    toast.error(errorMessage(err, '创建标签失败'))
   } finally {
     state.busy = false
   }
@@ -92,7 +90,7 @@ const saveEdit = async (tag: TagUsage) => {
     state.editing = null
     toast.success('已重命名')
   } catch (err) {
-    toast.error(message(err, '重命名失败'))
+    toast.error(errorMessage(err, '重命名失败'))
   } finally {
     state.busy = false
   }

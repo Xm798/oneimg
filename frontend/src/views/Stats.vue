@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { api, type DashboardStats, type TrendPeriod, type TrendPoint } from '@/api/client.ts'
+import { api, errorMessage, type DashboardStats, type TrendPeriod, type TrendPoint } from '@/api/client.ts'
 import UploadTrendChart from '@/components/stats/UploadTrendChart.vue'
 import { UiButton, UiSegmented } from '@/components/ui'
 import { useSession } from '@/composables/useSession'
@@ -18,7 +18,7 @@ const loadStats = async () => {
   try {
     stats.value = await api.dashboardStats()
   } catch (error) {
-    statsError.value = error instanceof Error ? error.message : '读取统计数据失败'
+    statsError.value = errorMessage(error, '请稍后重试')
   }
 }
 
@@ -109,7 +109,7 @@ const loadTrend = async () => {
     const points = await api.imageStats(period.value)
     if (seq === trendSeq) trend.value = points
   } catch (error) {
-    if (seq === trendSeq) trendError.value = error instanceof Error ? error.message : '读取上传趋势失败'
+    if (seq === trendSeq) trendError.value = errorMessage(error, '请稍后重试')
   } finally {
     if (seq === trendSeq) trendLoading.value = false
   }
