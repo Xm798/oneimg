@@ -72,8 +72,7 @@ func (t *hookedTx) Rollback() error {
 
 func uploadToFake(t *testing.T, db *gorm.DB, user models.User, ctx context.Context, store *fakeTopologyStore) UploadFileResult {
 	t.Helper()
-	header, cleanup := makeTopologyPNGHeader(t, "photo.png")
-	defer cleanup()
+	header := makeTopologyPNGHeader(t, "photo.png")
 	c := newUploadTestGinContext(user)
 	c.Request = c.Request.WithContext(ctx)
 	service := NewUploadService(db)

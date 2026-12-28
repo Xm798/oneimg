@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/textproto"
 	"reflect"
 	"sync"
 	"testing"
@@ -153,38 +152,19 @@ func setupUploadTopologyEnv(t *testing.T) (*gorm.DB, models.User) {
 	return db.DB, user
 }
 
-func makeTopologyPNGHeader(t *testing.T, filename string) (*multipart.FileHeader, func()) {
+func makeTopologyPNGHeader(t *testing.T, filename string) *multipart.FileHeader {
 	t.Helper()
 	return makeSizedPNGHeader(t, filename, 8)
 }
 
 // makeSizedPNGHeader builds a square image; different sides avoid deduplication.
-func makeSizedPNGHeader(t *testing.T, filename string, side int) (*multipart.FileHeader, func()) {
+func makeSizedPNGHeader(t *testing.T, filename string, side int) *multipart.FileHeader {
 	t.Helper()
-	var imgBuf bytes.Buffer
-	if err := png.Encode(&imgBuf, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
 		t.Fatal(err)
 	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreatePart(textproto.MIMEHeader{
-		"Content-Disposition": {`form-data; name="images"; filename="` + filename + `"`},
-		"Content-Type":        {"image/png"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(imgBuf.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	form, err := multipart.NewReader(&body, writer.Boundary()).ReadForm(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return form.File["images"][0], func() { _ = form.RemoveAll() }
+	return buildMultipartFileHeader(t, "images", filename, "image/png", encoded.Bytes())
 }
 
 func newUploadTestGinContext(user models.User) *gin.Context {
@@ -217,8 +197,7 @@ func TestOtherWorkProceedsWhileAnUploadIsBlocked(t *testing.T) {
 	writeAccountingFile(t, "uploads/b.png", []byte("b"))
 
 	upload := func(store *fakeTopologyStore, bucketID, side int) error {
-		header, cleanup := makeSizedPNGHeader(t, "photo.png", side)
-		defer cleanup()
+		header := makeSizedPNGHeader(t, "photo.png", side)
 		service := NewUploadService(db)
 		service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
 		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, bucketID, nil)
@@ -308,8 +287,7 @@ func TestSetDisabledDoesNotBlockOnUploadAndRollsBackCommit(t *testing.T) {
 		},
 	}
 
-	hdr, cleanup := makeTopologyPNGHeader(t, "disable.png")
-	defer cleanup()
+	hdr := makeTopologyPNGHeader(t, "disable.png")
 
 	uploadSvc := NewUploadService(db)
 	uploadSvc.storageFactory = factory
@@ -404,8 +382,7 @@ func TestIdentityChangingUpdateMidUploadRejectsCommitAndCleansOldStore(t *testin
 		},
 	}
 
-	hdr, cleanup := makeTopologyPNGHeader(t, "endpoint-change.png")
-	defer cleanup()
+	hdr := makeTopologyPNGHeader(t, "endpoint-change.png")
 
 	uploadSvc := NewUploadService(db)
 	uploadSvc.storageFactory = factory
@@ -515,8 +492,7 @@ func TestCredentialAndMetadataOnlyUpdateMidUploadAllowsCommit(t *testing.T) {
 		},
 	}
 
-	hdr, cleanup := makeTopologyPNGHeader(t, "rotate-creds.png")
-	defer cleanup()
+	hdr := makeTopologyPNGHeader(t, "rotate-creds.png")
 
 	uploadSvc := NewUploadService(db)
 	uploadSvc.storageFactory = factory
@@ -647,8 +623,7 @@ func TestBucketDeletePurgeMidUploadDoesNotBlockAndCleansNewObject(t *testing.T) 
 		},
 	}
 
-	hdr, cleanup := makeTopologyPNGHeader(t, "race-delete.png")
-	defer cleanup()
+	hdr := makeTopologyPNGHeader(t, "race-delete.png")
 
 	uploadSvc := NewUploadService(db)
 	uploadSvc.storageFactory = factory
@@ -746,8 +721,7 @@ func TestUncertainUploadOutcomeWithConcurrentUpdateNeverDeletes(t *testing.T) {
 		},
 	}
 
-	hdr, cleanup := makeTopologyPNGHeader(t, "uncertain.png")
-	defer cleanup()
+	hdr := makeTopologyPNGHeader(t, "uncertain.png")
 
 	uploadSvc := NewUploadService(db)
 	uploadSvc.storageFactory = factory

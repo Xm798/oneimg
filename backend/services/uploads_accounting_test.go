@@ -30,10 +30,8 @@ func TestUploadAccountingIsTransactionalForDefaultAndRemoteBuckets(t *testing.T)
 			store := &fakeTopologyStore{bucketType: bucketType}
 			service := NewUploadService(db)
 			service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
-			first, cleanupFirst := makeSizedPNGHeader(t, "first.png", 8)
-			defer cleanupFirst()
-			second, cleanupSecond := makeSizedPNGHeader(t, "second.png", 64)
-			defer cleanupSecond()
+			first := makeSizedPNGHeader(t, "first.png", 8)
+			second := makeSizedPNGHeader(t, "second.png", 64)
 
 			results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{first}, bucket.Id, []int{tag.Id})
 			if err != nil || results[0].Error != nil {
@@ -92,8 +90,7 @@ func TestUploadWithoutStoredThumbnailCountsOnlyMainImage(t *testing.T) {
 	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) {
 		return &fakeTopologyStore{bucketType: "default"}, nil
 	}}
-	header, cleanup := makeTopologyPNGHeader(t, "main.png")
-	defer cleanup()
+	header := makeTopologyPNGHeader(t, "main.png")
 	results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, 1, nil)
 	if err != nil || results[0].Error != nil {
 		t.Fatalf("results = %#v, error = %v", results, err)
