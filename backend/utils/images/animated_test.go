@@ -226,3 +226,33 @@ func TestProcessImageAnimatedVsStaticGIF(t *testing.T) {
 		t.Fatalf("gif poster dims = %dx%d, want 24x16", posterImg.Bounds().Dx(), posterImg.Bounds().Dy())
 	}
 }
+
+func TestAnimatedWebPFirstFrameIgnoresBackgroundColor(t *testing.T) {
+	data := buildOffsetAnimatedWebP(t, 20, 14, 4, 2, 8, 6)
+	anim := bytes.Index(data, []byte("ANIM"))
+	copy(data[anim+8:], []byte{0xff, 0xff, 0xff, 0xff})
+	frame, err := decodeAnimatedWebPFirstFrame(data, 20, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := frame.At(0, 0).RGBA(); a != 0 {
+		t.Fatalf("canvas alpha = %d, want transparent", a>>8)
+	}
+	if got := frame.(*image.RGBA).RGBAAt(5, 3); got != (color.RGBA{R: 188, G: 47, B: 62, A: 200}) {
+		t.Fatalf("frame pixel = %v", got)
+	}
+
+	got, err := (&ImageService{}).ProcessImage(bytes.NewReader(data), testHeader("a.webp", "image/webp", len(data)), models.Settings{AnimatedPoster: true, Thumbnail: true}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, encoded := range map[string][]byte{"poster": got.PosterBytes, "thumbnail": got.ThumbnailBytes} {
+		img, err := webp.Decode(bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Fatalf("%s corner alpha = %d, want transparent", name, a>>8)
+		}
+	}
+}

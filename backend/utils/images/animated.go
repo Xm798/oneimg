@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	"image/gif"
 
@@ -74,24 +73,10 @@ func decodeAnimatedWebPFirstFrame(data []byte, canvasW, canvasH int) (image.Imag
 	if err != nil {
 		return nil, err
 	}
-	var bg color.NRGBA
 	var firstANMF []byte
 	for _, chunk := range chunks {
-		switch chunk.kind {
-		case "ANIM":
-			if len(chunk.data) == 6 {
-				// WebP ANIM BackgroundColor is 32-bit BGRA.
-				bg = color.NRGBA{
-					B: chunk.data[0],
-					G: chunk.data[1],
-					R: chunk.data[2],
-					A: chunk.data[3],
-				}
-			}
-		case "ANMF":
+		if chunk.kind == "ANMF" {
 			firstANMF = chunk.data
-		}
-		if firstANMF != nil {
 			break
 		}
 	}
@@ -101,7 +86,6 @@ func decodeAnimatedWebPFirstFrame(data []byte, canvasW, canvasH int) (image.Imag
 
 	x, y := uint24(firstANMF[:3])*2, uint24(firstANMF[3:6])*2
 	fw, fh := uint24(firstANMF[6:9])+1, uint24(firstANMF[9:12])+1
-	noBlend := firstANMF[15]&2 != 0
 
 	inner, err := riffChunks(firstANMF[16:])
 	if err != nil {
@@ -134,20 +118,14 @@ func decodeAnimatedWebPFirstFrame(data []byte, canvasW, canvasH int) (image.Imag
 	}
 
 	target := image.Rect(0, 0, canvasW, canvasH)
-	if x == 0 && y == 0 && fw == canvasW && fh == canvasH && frame.Bounds() == target && (noBlend || bg.A == 0) {
+	if x == 0 && y == 0 && frame.Bounds() == target {
 		return frame, nil
 	}
-
-	canvas := image.NewNRGBA(target)
-	if bg.A > 0 {
-		draw.Draw(canvas, target, &image.Uniform{C: bg}, image.Point{}, draw.Src)
-	}
-	op := draw.Over
-	if noBlend {
-		op = draw.Src
-	}
-	dstRect := image.Rect(x, y, x+fw, y+fh)
-	draw.Draw(canvas, dstRect, frame, frame.Bounds().Min, op)
+	// Browsers ignore the ANIM background color, which many encoders set to opaque
+	// white, and start from a transparent canvas. The first frame then needs no
+	// blending, and copying RGBA to RGBA keeps the decoder's straight alpha values.
+	canvas := image.NewRGBA(target)
+	draw.Draw(canvas, image.Rect(x, y, x+fw, y+fh), frame, frame.Bounds().Min, draw.Src)
 	return canvas, nil
 }
 
