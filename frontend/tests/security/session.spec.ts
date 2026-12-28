@@ -41,3 +41,14 @@ test('a failed login stays on the login page', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('用户名或密码错误')
   await expect(page).toHaveURL(/\/login\?redirect=\/stats$/)
 })
+
+test('an ended session does not redirect a public page', async ({ page }) => {
+  await expireSession(page, '/api/v1/auth/login')
+  await page.goto('/login?redirect=/stats')
+  await page.getByLabel('用户名').fill('browser-test')
+  await page.getByLabel('密码', { exact: true }).fill('browser-test-password')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page).toHaveURL(/\/login\?redirect=\/stats$/)
+  expect(await page.evaluate(() => localStorage.getItem('userInfo'))).not.toBeNull()
+})
