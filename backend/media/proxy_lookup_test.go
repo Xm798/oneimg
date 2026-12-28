@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"oneimg/backend/database"
@@ -15,13 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestLookupImageByPathPrecedenceOrderAndErrors(t *testing.T) {
+func TestLookupImageByPathPrecedence(t *testing.T) {
 	db := testdb.New(t)
 
-	// Seed rows testing:
-	// 1. Primary URL precedence when another row's thumbnail matches the same path.
-	// 2. Thumbnail lookup fallback when no row's URL matches.
-	// 3. Deterministic lowest-ID selection when duplicate URLs exist.
 	thumbConflictFirst := models.Image{
 		FileName:  "thumb-conflict.png",
 		Url:       "/uploads/other.png",
@@ -81,26 +78,20 @@ func TestLookupImageByPathPrecedenceOrderAndErrors(t *testing.T) {
 	if err != nil || found {
 		t.Fatalf("missing path returned found=%v err=%v", found, err)
 	}
+}
 
-	// Dropped table returns an error from lookupImageByPath and ImageProxy returns false cleanly.
+func TestImageProxyReportsLookupFailure(t *testing.T) {
+	db := mediaDB(t)
 	if err := db.DB.Migrator().DropTable(&models.Image{}); err != nil {
 		t.Fatal(err)
 	}
-	_, found, err = lookupImageByPath(db.DB, "/uploads/shared.png")
-	if err == nil || found {
-		t.Fatalf("expected error on dropped images table, got found=%v err=%v", found, err)
+	logs := captureLog(t)
+	body := assertMediaErrorJSON(t, serveProxy(t, "/uploads/shared.png", nil), http.StatusInternalServerError)
+	if strings.Contains(body.Detail, "images") {
+		t.Fatalf("body exposes the database error: %q", body.Detail)
 	}
-
-	gin.SetMode(gin.TestMode)
-	origDB := database.GetDB()
-	database.SetDB(db)
-	t.Cleanup(func() { database.SetDB(origDB) })
-
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/uploads/shared.png", nil)
-	if ImageProxy(c) {
-		t.Fatal("expected ImageProxy to return false on DB lookup error")
+	if line := logs.String(); strings.Count(line, "\n") != 1 || !strings.Contains(line, "media_error code=media_image_lookup") {
+		t.Fatalf("log = %q", line)
 	}
 }
 
@@ -129,7 +120,11 @@ func TestImageProxyAndSettingsRespectCanceledContext(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/uploads/ctx.png", nil).WithContext(canceledCtx)
-	if ImageProxy(c) {
-		t.Fatal("expected ImageProxy to return false on canceled request context")
+	logs := captureLog(t)
+	if !ImageProxy(c) || c.Writer.Status() != statusClientClosedRequest || w.Body.Len() != 0 {
+		t.Fatalf("canceled request: status %d, body %q", c.Writer.Status(), w.Body.String())
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("client abort was logged: %q", logs.String())
 	}
 }

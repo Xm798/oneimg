@@ -57,7 +57,11 @@ func ImageProxy(c *gin.Context) bool {
 	ctx := c.Request.Context()
 	queryDB := db.DB.WithContext(ctx)
 	imageModel, found, err := lookupImageByPath(queryDB, cleanPath)
-	if err != nil || !found {
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "图片服务暂不可用", &mediaFailure{code: "media_image_lookup"})
+		return true
+	}
+	if !found {
 		return false
 	}
 
