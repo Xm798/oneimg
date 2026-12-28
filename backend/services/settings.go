@@ -35,6 +35,7 @@ type SettingsPatch struct {
 	SaveWebP            *bool
 	Thumbnail           *bool
 	AnimatedPoster      *bool
+	StripMetadata       *bool
 	RegistrationEnabled *bool
 	SaveOriginalName    *bool
 	DefaultStorage      *int
@@ -93,6 +94,9 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 		}
 		if input.AnimatedPoster != nil {
 			put("animated_poster", *input.AnimatedPoster)
+		}
+		if input.StripMetadata != nil {
+			put("strip_metadata", *input.StripMetadata)
 		}
 		if input.RegistrationEnabled != nil {
 			put("start_register", *input.RegistrationEnabled)

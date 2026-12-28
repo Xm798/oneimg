@@ -755,6 +755,44 @@ func TestPatchSettingsReturnsOnlyUpdatedGroups(t *testing.T) {
 	}
 }
 
+func TestStripMetadataSettingDefaultsOnAndCanBeChanged(t *testing.T) {
+	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "oneimg.db"), SessionSecret: "test-session-secret", ConfigSecret: "test-config-secret-with-enough-bytes"}
+	router, system := setupTestRouter(t, cfg)
+	user := models.User{Username: "image-settings", Password: "unused", Role: models.RoleAdmin, Permission: models.Permission{Codes: []string{"setting:image"}, Buckets: []int{}}}
+	if err := system.Database.DB.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := system.Services.Tokens.Create(user.ID, services.CreateTokenInput{AuthVersion: user.AuthVersion, Name: "settings", Scopes: []string{"settings:read", "settings:write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		method, body string
+		want         bool
+	}{
+		{http.MethodGet, "", true},
+		{http.MethodPatch, `{"strip_metadata":false}`, false},
+		{http.MethodGet, "", false},
+		{http.MethodPatch, `{"strip_metadata":true}`, true},
+		{http.MethodGet, "", true},
+	} {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(step.method, "/api/v1/settings", strings.NewReader(step.body))
+		req.Header.Set("Authorization", "Bearer "+token.Plain)
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, req)
+		var envelope struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusOK || envelope.Data["strip_metadata"] != step.want {
+			t.Fatalf("%s %s = %d %v, want %v", step.method, step.body, recorder.Code, envelope.Data["strip_metadata"], step.want)
+		}
+	}
+}
+
 func TestStorageDirectDomainIsPerBucket(t *testing.T) {
 	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "oneimg.db"), SessionSecret: "test-session-secret", ConfigSecret: "test-config-secret-with-enough-bytes"}
 	router, system := setupTestRouter(t, cfg)

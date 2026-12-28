@@ -232,7 +232,7 @@ export type UploadFileResult = {
     image?: Image;
     error?: {
         /**
-         * 包含 unsupported_image_format、image_dimensions_exceeded、image_processing_busy、
+         * 包含 unsupported_image_format、image_metadata_unreadable、image_dimensions_exceeded、image_processing_busy、
          * storage_object_conflict、file_too_large、file_upload_failed 及其他文件级错误。
          *
          */
@@ -342,6 +342,13 @@ export type SettingsPatch = {
      * 动图（GIF / 动画 WebP）上传时是否在主图同目录生成首帧静态 WebP
      */
     animated_poster?: boolean;
+    /**
+     * 保持原格式保存的图片是否移除 EXIF、GPS、XMP、IPTC、注释以及图像结束后的附加数据（HDR 增益图、动态照片视频），不重新编码；保留 ICC 色彩配置和图片方向。
+     * 转为 WebP 的主图、缩略图和首帧图始终不含这些元数据。新安装默认开启；升级时已开启 original_image 的安装默认关闭，其余默认开启。
+     * 无法移除且设置不允许转为 WebP 时，上传返回 422 image_metadata_unreadable。
+     *
+     */
+    strip_metadata?: boolean;
     registration_enabled?: boolean;
     save_original_name?: boolean;
     /**

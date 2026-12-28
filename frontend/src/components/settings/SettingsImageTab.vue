@@ -38,11 +38,14 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
 
 <template>
   <SettingSection title="主图保存" description="只作用于图片，视频始终保存原文件。">
-    <SettingRow compact title="保存原图" description="主图保持上传时的字节、格式和扩展名，不压缩、不转换。" :dirty="dirty('original_image')">
+    <SettingRow compact title="保存原图" description="主图保持上传时的格式和扩展名，不压缩、不转换。" :dirty="dirty('original_image')">
       <UiSwitch v-model="draft.original_image" aria-label="保存原图" />
     </SettingRow>
     <div v-if="draft.original_image" class="flex items-center gap-2 bg-oi-warn-soft px-4 py-2.5 text-[12.5px] text-oi-warn min-[900px]:px-[18px]" role="note">
       <i class="ri-information-line" aria-hidden="true" />已开启保存原图，下面的 WebP、压缩质量和跳过格式暂不生效。
+    </div>
+    <div v-if="draft.original_image && draft.strip_metadata" class="flex items-start gap-2 bg-oi-warn-soft px-4 py-2.5 text-[12.5px] text-oi-warn min-[900px]:px-[18px]" role="note">
+      <i class="ri-information-line" aria-hidden="true" />同时开启了「移除元数据」：画质不变，但保存的文件与上传的原件不再逐字节相同。需要完整保留原件时，请关闭「移除元数据」。
     </div>
     <SettingRow compact title="保存为 WebP" description="通常能明显减小体积；转换后没有明显变小时保留原文件。" :disabled="draft.original_image" :dirty="dirty('save_webp')">
       <UiSwitch v-model="draft.save_webp" aria-label="保存为 WebP" />
@@ -83,6 +86,14 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
       <template #description>命中的图片保持原格式，不转 WebP、不压缩，适合动图。至少保留一种。</template>
       <FormatChips v-model="draft.skip_compress_formats" :options="IMAGE_TYPES" :hidden="HIDDEN_SKIP_FORMATS" label="跳过压缩的格式" keep-one @blocked="toast.error('至少保留一种格式')" />
       <p v-if="errors.skip_compress_formats" class="mt-1.5 text-xs text-oi-danger" role="alert">{{ errors.skip_compress_formats }}</p>
+    </SettingRow>
+    <SettingRow
+      compact
+      title="移除元数据"
+      description="移除保持原格式的图片中的 EXIF、GPS 位置、XMP 和注释，不重新编码；HDR 增益图和动态照片中的视频也会移除。转为 WebP 的图片始终不含元数据，视频不处理。"
+      :dirty="dirty('strip_metadata')"
+    >
+      <UiSwitch v-model="draft.strip_metadata" aria-label="移除元数据" />
     </SettingRow>
   </SettingSection>
 

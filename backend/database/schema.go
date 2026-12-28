@@ -112,8 +112,15 @@ func MigrateSchema(value *gorm.DB) error {
 				}
 			}
 		}
+		addsStripMetadata := tx.Migrator().HasTable(&models.Settings{}) && !tx.Migrator().HasColumn(&models.Settings{}, "strip_metadata")
 		if err := tx.AutoMigrate(append(Models(), &SchemaMigration{})...); err != nil {
 			return fmt.Errorf("table migration failed (%s)", ErrorCode(err))
+		}
+		if addsStripMetadata {
+			// Installations that chose to store originals were promised unchanged files.
+			if err := tx.Model(&models.Settings{}).Where("original_image = ?", true).Update("strip_metadata", false).Error; err != nil {
+				return errors.New("cannot set the metadata default")
+			}
 		}
 		index := `CREATE UNIQUE INDEX IF NOT EXISTS idx_passkey_user_name ON passkey_credentials (user_id, name COLLATE NOCASE)`
 		if tx.Dialector.Name() == "postgres" {
