@@ -9,8 +9,8 @@ import (
 	"net/http"
 
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
 	"oneimg/backend/utils/s3"
+	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/storageobject"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -36,33 +36,12 @@ func NewS3StoreWithClient(bucketType, bucketName string, client *awss3.Client) S
 }
 
 func newS3Store(bucket models.Buckets) (Store, error) {
-	var bucketName string
-	switch bucket.Type {
-	case "s3":
-		cfg, err := utilsBuckets.ConvertToS3Bucket(bucket.Config)
-		if err != nil {
-			return nil, err
-		}
-		bucketName = cfg.S3Bucket
-	case "r2":
-		cfg, err := utilsBuckets.ConvertToR2Bucket(bucket.Config)
-		if err != nil {
-			return nil, err
-		}
-		bucketName = cfg.R2Bucket
-	default:
-		return nil, fmt.Errorf("%w: %q", ErrUnsupportedStorageType, bucket.Type)
-	}
-
-	client, err := s3.NewS3Client(models.Settings{}, bucket)
+	client, err := s3.NewS3Client(bucket)
 	if err != nil {
 		return nil, err
 	}
-	return &s3Store{
-		bucketType: bucket.Type,
-		bucketName: bucketName,
-		client:     client,
-	}, nil
+	bucketName := secureconfig.GetString(bucket.Config, bucket.Type+"_bucket")
+	return NewS3StoreWithClient(bucket.Type, bucketName, client), nil
 }
 
 func (s *s3Store) Type() string { return s.bucketType }
@@ -165,34 +144,30 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 	}
 
 	size := aws.ToInt64(meta.ContentLength)
-	contentType := aws.ToString(meta.ContentType)
 	etag := aws.ToString(meta.ETag)
 	lastModified := ""
 	if meta.LastModified != nil {
 		lastModified = meta.LastModified.UTC().Format(http.TimeFormat)
 	}
 
+	result := &MediaResult{
+		StatusCode:    http.StatusOK,
+		ContentType:   aws.ToString(meta.ContentType),
+		ContentLength: -1,
+		AcceptRanges:  "bytes",
+		ETag:          etag,
+		LastModified:  lastModified,
+	}
+
 	start, length, partial, err := SingleRange(effectiveRange(req, etag, lastModified), size)
 	if err != nil {
-		return &MediaResult{
-			StatusCode:    http.StatusRequestedRangeNotSatisfiable,
-			ContentType:   contentType,
-			ContentLength: -1,
-			ContentRange:  fmt.Sprintf("bytes */%d", size),
-			AcceptRanges:  "bytes",
-			ETag:          etag,
-			LastModified:  lastModified,
-		}, nil
+		result.StatusCode = http.StatusRequestedRangeNotSatisfiable
+		result.ContentRange = fmt.Sprintf("bytes */%d", size)
+		return result, nil
 	}
 	if req.Method == http.MethodHead {
-		return &MediaResult{
-			StatusCode:    http.StatusOK,
-			ContentType:   contentType,
-			ContentLength: size,
-			AcceptRanges:  "bytes",
-			ETag:          etag,
-			LastModified:  lastModified,
-		}, nil
+		result.ContentLength = size
+		return result, nil
 	}
 
 	input := &awss3.GetObjectInput{
@@ -204,42 +179,23 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 	}
 	resp, err := s.client.GetObject(ctx, input)
 	if err != nil {
-		contentRange := ""
 		if partial {
-			contentRange = fmt.Sprintf("bytes */%d", size)
+			result.ContentRange = fmt.Sprintf("bytes */%d", size)
 		}
-		status := s3ErrorStatus(err)
-		return &MediaResult{
-			StatusCode:    status,
-			ContentType:   contentType,
-			ContentLength: -1,
-			ContentRange:  contentRange,
-			AcceptRanges:  "bytes",
-			ETag:          etag,
-			LastModified:  lastModified,
-			Err:           failureFor(status, err),
-		}, nil
+		result.StatusCode = s3ErrorStatus(err)
+		result.Err = failureFor(result.StatusCode, err)
+		return result, nil
 	}
 
-	contentLength := int64(-1)
 	if resp.ContentLength != nil {
-		contentLength = *resp.ContentLength
+		result.ContentLength = *resp.ContentLength
 	}
-	status := http.StatusOK
-	contentRange := aws.ToString(resp.ContentRange)
-	if contentRange != "" {
-		status = http.StatusPartialContent
+	result.ContentRange = aws.ToString(resp.ContentRange)
+	if result.ContentRange != "" {
+		result.StatusCode = http.StatusPartialContent
 	}
-	return &MediaResult{
-		StatusCode:    status,
-		ContentType:   contentType,
-		ContentLength: contentLength,
-		ContentRange:  contentRange,
-		AcceptRanges:  "bytes",
-		ETag:          etag,
-		LastModified:  lastModified,
-		Body:          resp.Body,
-	}, nil
+	result.Body = resp.Body
+	return result, nil
 }
 
 func (s *s3Store) Close() error { return nil }

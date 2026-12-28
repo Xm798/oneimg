@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"cmp"
 	"container/list"
 	"crypto/hmac"
 	"crypto/rand"
@@ -10,11 +11,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
+	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/storageobject"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -60,21 +62,14 @@ type clientCacheEntry struct {
 	client *awss3.Client
 }
 
-type inflightBuild struct {
-	done   chan struct{}
-	client *awss3.Client
-}
-
-// ClientCache caches S3/R2 clients using a bounded LRU keyed by (bucketID, HMAC fingerprint)
-// with singleflight deduplication for concurrent misses.
+// ClientCache is a bounded LRU of S3/R2 clients keyed by bucket and an HMAC of its
+// configuration, which keeps credentials out of the keys.
 type ClientCache struct {
 	mu         sync.Mutex
 	maxEntries int
 	hmacKey    []byte
 	lru        *list.List
 	entries    map[clientCacheKey]*list.Element
-	inflight   map[clientCacheKey]*inflightBuild
-	gen        map[int]uint64
 }
 
 func NewClientCache(maxEntries int) *ClientCache {
@@ -90,8 +85,6 @@ func NewClientCache(maxEntries int) *ClientCache {
 		hmacKey:    hmacKey,
 		lru:        list.New(),
 		entries:    make(map[clientCacheKey]*list.Element, maxEntries),
-		inflight:   make(map[clientCacheKey]*inflightBuild),
-		gen:        make(map[int]uint64),
 	}
 }
 
@@ -122,57 +115,28 @@ func (c *ClientCache) getOrCreate(bucketID int, spec clientSpec) *awss3.Client {
 	}
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if elem, ok := c.entries[key]; ok {
 		c.lru.MoveToFront(elem)
-		client := elem.Value.(*clientCacheEntry).client
-		c.mu.Unlock()
-		return client
+		return elem.Value.(*clientCacheEntry).client
 	}
-	if call, ok := c.inflight[key]; ok {
-		c.mu.Unlock()
-		<-call.done
-		return call.client
-	}
-	startGen := c.gen[bucketID]
-	call := &inflightBuild{done: make(chan struct{})}
-	c.inflight[key] = call
-	c.mu.Unlock()
-
 	client := buildS3Client(spec)
-
-	c.mu.Lock()
-	delete(c.inflight, key)
-	if c.gen[bucketID] == startGen {
-		if existing, ok := c.entries[key]; ok {
-			c.lru.MoveToFront(existing)
-			client = existing.Value.(*clientCacheEntry).client
-		} else {
-			elem := c.lru.PushFront(&clientCacheEntry{key: key, client: client})
-			c.entries[key] = elem
-			for c.lru.Len() > c.maxEntries {
-				oldest := c.lru.Back()
-				if oldest == nil {
-					break
-				}
-				c.lru.Remove(oldest)
-				delete(c.entries, oldest.Value.(*clientCacheEntry).key)
-			}
-		}
+	c.entries[key] = c.lru.PushFront(&clientCacheEntry{key: key, client: client})
+	if c.lru.Len() > c.maxEntries {
+		oldest := c.lru.Remove(c.lru.Back()).(*clientCacheEntry)
+		delete(c.entries, oldest.key)
 	}
-	call.client = client
-	close(call.done)
-	c.mu.Unlock()
-
 	return client
 }
 
+// Invalidate drops the clients of a bucket so that replaced or deleted
+// credentials do not stay in memory.
 func (c *ClientCache) Invalidate(bucketID int) {
 	if bucketID == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gen[bucketID]++
 	for key, elem := range c.entries {
 		if key.bucketID == bucketID {
 			c.lru.Remove(elem)
@@ -189,7 +153,7 @@ func (c *ClientCache) Len() int {
 
 var defaultClientCache = NewClientCache(defaultClientCacheMaxEntries)
 
-// InvalidateClient evicts all cached S3/R2 clients associated with bucketID.
+// InvalidateClient drops the shared clients of a bucket.
 func InvalidateClient(bucketID int) {
 	defaultClientCache.Invalidate(bucketID)
 }
@@ -209,39 +173,26 @@ func buildS3Client(spec clientSpec) *awss3.Client {
 }
 
 func extractClientSpec(bucket models.Buckets) (clientSpec, error) {
-	var spec clientSpec
-	spec.bucketType = bucket.Type
-
+	spec := clientSpec{bucketType: bucket.Type}
+	defaultRegion := "us-east-1"
 	switch bucket.Type {
 	case "s3":
-		storageConfig, err := utilsBuckets.ConvertToS3Bucket(bucket.Config)
-		if err != nil {
-			return spec, fmt.Errorf("解密 S3 存储配置失败: %w", err)
-		}
-		spec.endpoint = storageConfig.S3Endpoint
-		spec.bucketName = storageConfig.S3Bucket
-		spec.accessKey = storageConfig.S3AccessKey
-		spec.secretKey = storageConfig.S3SecretKey
-		spec.region = storageConfig.S3Region
-		if spec.region == "" {
-			spec.region = "us-east-1"
-		}
 	case "r2":
-		storageConfig, err := utilsBuckets.ConvertToR2Bucket(bucket.Config)
-		if err != nil {
-			return spec, fmt.Errorf("解密 R2 存储配置失败: %w", err)
-		}
-		spec.endpoint = storageConfig.R2Endpoint
-		spec.bucketName = storageConfig.R2Bucket
-		spec.accessKey = storageConfig.R2AccessKey
-		spec.secretKey = storageConfig.R2SecretKey
-		spec.region = storageConfig.R2Region
-		if spec.region == "" {
-			spec.region = "auto"
-		}
+		defaultRegion = "auto"
 	default:
 		return spec, fmt.Errorf("不支持的 S3/R2 存储类型: %s", bucket.Type)
 	}
+	for suffix, field := range map[string]*string{
+		"_endpoint": &spec.endpoint, "_bucket": &spec.bucketName, "_region": &spec.region,
+		"_access_key": &spec.accessKey, "_secret_key": &spec.secretKey,
+	} {
+		value, err := secureconfig.GetStringValue(bucket.Config, bucket.Type+suffix)
+		if err != nil {
+			return spec, fmt.Errorf("解密 %s 存储配置失败: %w", strings.ToUpper(bucket.Type), err)
+		}
+		*field = value
+	}
+	spec.region = cmp.Or(strings.TrimSpace(spec.region), defaultRegion)
 
 	if spec.accessKey == "" || spec.secretKey == "" {
 		return spec, fmt.Errorf("S3/R2密钥为空")
@@ -253,8 +204,8 @@ func extractClientSpec(bucket models.Buckets) (clientSpec, error) {
 }
 
 // NewS3Client creates or retrieves a cached S3/R2 client built from explicit bucket configuration.
-func NewS3Client(_ models.Settings, buckets models.Buckets) (*awss3.Client, error) {
-	return defaultClientCache.GetForBucket(buckets)
+func NewS3Client(bucket models.Buckets) (*awss3.Client, error) {
+	return defaultClientCache.GetForBucket(bucket)
 }
 
 func (c *ClientCache) GetForBucket(bucket models.Buckets) (*awss3.Client, error) {

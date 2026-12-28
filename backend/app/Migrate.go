@@ -7,7 +7,6 @@ import (
 	"math"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
-	"oneimg/backend/utils/buckets"
 )
 
 func Migrate(db *database.Database) error {
@@ -38,7 +37,7 @@ func Migrate(db *database.Database) error {
 				continue
 			}
 			if item.kind != "default" {
-				bucket := models.Buckets{Id: item.id, Name: item.name, Type: item.kind, Capacity: 1099511627776, Usage: usage, Config: getBucketConfig(item.kind)}
+				bucket := models.Buckets{Id: item.id, Name: item.name, Type: item.kind, Capacity: 1099511627776, Usage: usage, Config: emptyBucketConfig(item.kind)}
 				if err := tx.Create(&bucket).Error; err != nil {
 					return fmt.Errorf("legacy storage creation failed (%s)", database.ErrorCode(err))
 				}
@@ -51,17 +50,17 @@ func Migrate(db *database.Database) error {
 	})
 }
 
-func getBucketConfig(storageType string) map[string]any {
+// emptyBucketConfig lists the settings that the administrator still has to fill in.
+func emptyBucketConfig(storageType string) map[string]any {
 	switch storageType {
-	case "s3":
-		return buckets.S3BucketToMap(models.S3Bucket{})
-	case "r2":
-		return buckets.R2BucketToMap(models.R2Bucket{})
+	case "s3", "r2":
+		return map[string]any{
+			storageType + "_endpoint": "", storageType + "_access_key": "",
+			storageType + "_secret_key": "", storageType + "_bucket": "",
+		}
 	case "ftp":
-		return buckets.FTPBucketToMap(models.FTPBucket{})
-	case "webdav":
-		return buckets.WebDavBucketToMap(models.WebDavBucket{})
+		return map[string]any{"ftp_host": "", "ftp_user": "", "ftp_pass": "", "ftp_port": 0}
 	default:
-		return make(map[string]any)
+		return map[string]any{"webdav_url": "", "webdav_user": "", "webdav_pass": ""}
 	}
 }

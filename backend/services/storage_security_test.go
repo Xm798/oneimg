@@ -11,6 +11,7 @@ import (
 	"oneimg/backend/config"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/buckets"
 	"oneimg/backend/utils/secureconfig"
 )
@@ -123,15 +124,15 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 	if err := deleteStoredImage(context.Background(), models.Image{Url: "/a.png", Storage: "webdav"}, stored); err == nil {
 		t.Fatal("deleteStoredImage succeeded with wrong CONFIG_SECRET")
 	}
-	if _, err := buckets.ConvertToS3Bucket(map[string]any{
+	if _, err := storage.DefaultFactory.Open(models.Buckets{Type: "s3", Config: map[string]any{
 		"s3_endpoint": upstream.URL, "s3_bucket": "b", "s3_access_key": "enc:v1:corrupted", "s3_secret_key": "enc:v1:corrupted",
-	}); err == nil {
-		t.Fatal("ConvertToS3Bucket accepted corrupted ciphertext")
+	}}); err == nil {
+		t.Fatal("opening an S3 store accepted corrupted ciphertext")
 	}
-	if _, err := buckets.ConvertToR2Bucket(map[string]any{
+	if _, err := storage.DefaultFactory.Open(models.Buckets{Type: "r2", Config: map[string]any{
 		"r2_endpoint": upstream.URL, "r2_bucket": "b", "r2_access_key": "enc:v1:corrupted", "r2_secret_key": "enc:v1:corrupted",
-	}); err == nil {
-		t.Fatal("ConvertToR2Bucket accepted corrupted ciphertext")
+	}}); err == nil {
+		t.Fatal("opening an R2 store accepted corrupted ciphertext")
 	}
 	if _, err := buckets.ConvertToFTPBucket(map[string]any{
 		"ftp_host": "127.0.0.1", "ftp_port": 21, "ftp_user": "enc:v1:corrupted", "ftp_pass": "enc:v1:corrupted",

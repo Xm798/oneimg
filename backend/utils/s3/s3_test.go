@@ -234,7 +234,7 @@ func TestExplicitAWSConfigIgnoresEnvAndUsesConfiguredRegion(t *testing.T) {
 				cfg[tc.regionKey] = tc.regionVal
 			}
 
-			client, err := NewS3Client(models.Settings{}, models.Buckets{
+			client, err := NewS3Client(models.Buckets{
 				Id:     0,
 				Type:   tc.bucketType,
 				Config: cfg,
@@ -393,7 +393,7 @@ func TestNewS3ClientUsesPathStyleAgainstConfiguredEndpoint(t *testing.T) {
 			mu.Lock()
 			requests = nil
 			mu.Unlock()
-			client, err := NewS3Client(models.Settings{}, tt.bucket)
+			client, err := NewS3Client(tt.bucket)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -426,7 +426,7 @@ func TestNewS3ClientUsesPathStyleAgainstConfiguredEndpoint(t *testing.T) {
 
 func TestNewS3ClientRejectsMissingCredentials(t *testing.T) {
 	endpoint := (&url.URL{Scheme: "http", Host: "127.0.0.1:1"}).String()
-	_, err := NewS3Client(models.Settings{}, models.Buckets{Type: "s3", Config: map[string]any{"s3_endpoint": endpoint, "s3_bucket": "photos"}})
+	_, err := NewS3Client(models.Buckets{Type: "s3", Config: map[string]any{"s3_endpoint": endpoint, "s3_bucket": "photos"}})
 	if err == nil {
 		t.Fatal("missing credentials accepted")
 	}

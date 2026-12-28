@@ -13,24 +13,6 @@ type Buckets struct {
 
 // 定义每个bucket的存储类型
 
-// S3 存储
-type S3Bucket struct {
-	S3Endpoint  string `json:"s3_endpoint"`
-	S3AccessKey string `json:"s3_access_key"`
-	S3SecretKey string `json:"s3_secret_key"`
-	S3Bucket    string `json:"s3_bucket"`
-	S3Region    string `json:"s3_region,omitempty"`
-}
-
-// R2 兼容S3协议
-type R2Bucket struct {
-	R2Endpoint  string `json:"r2_endpoint"`
-	R2AccessKey string `json:"r2_access_key"`
-	R2SecretKey string `json:"r2_secret_key"`
-	R2Bucket    string `json:"r2_bucket"`
-	R2Region    string `json:"r2_region,omitempty"`
-}
-
 // FTP 存储
 type FTPBucket struct {
 	FTPHost string `json:"ftp_host"`
