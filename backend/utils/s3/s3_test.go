@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/storageobject"
@@ -429,5 +430,34 @@ func TestNewS3ClientRejectsMissingCredentials(t *testing.T) {
 	_, err := NewS3Client(models.Buckets{Type: "s3", Config: map[string]any{"s3_endpoint": endpoint, "s3_bucket": "photos"}})
 	if err == nil {
 		t.Fatal("missing credentials accepted")
+	}
+}
+
+func TestSlowAnswersFailReadsButNotUploads(t *testing.T) {
+	uploads := sharedHTTPClients.uploads.Transport.(*http.Transport)
+	others := sharedHTTPClients.others.Transport.(*http.Transport)
+	previous := others.ResponseHeaderTimeout
+	if uploads.ResponseHeaderTimeout != 0 || previous <= 0 {
+		t.Fatalf("response timeouts = %v for uploads, %v for others", uploads.ResponseHeaderTimeout, previous)
+	}
+	others.ResponseHeaderTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { others.ResponseHeaderTimeout = previous })
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer upstream.Close()
+	client, err := NewS3Client(models.Buckets{Type: "s3", Config: map[string]any{
+		"s3_endpoint": upstream.URL, "s3_bucket": "b", "s3_access_key": "ak", "s3_secret_key": "sk",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	once := func(o *awss3.Options) { o.RetryMaxAttempts = 1 }
+	if _, err := client.PutObject(t.Context(), &awss3.PutObjectInput{Bucket: aws.String("b"), Key: aws.String("a"), Body: strings.NewReader("x")}, once); err != nil {
+		t.Fatalf("slow upload: %v", err)
+	}
+	if _, err := client.HeadObject(t.Context(), &awss3.HeadObjectInput{Bucket: aws.String("b"), Key: aws.String("a")}, once); err == nil {
+		t.Fatal("slow read did not time out")
 	}
 }

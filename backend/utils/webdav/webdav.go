@@ -35,18 +35,27 @@ type StatusError int
 
 func (e StatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
 
-var sharedTransport = &http.Transport{
-	Proxy: http.ProxyFromEnvironment,
-	DialContext: (&net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}).DialContext,
-	TLSHandshakeTimeout:   10 * time.Second,
-	ResponseHeaderTimeout: 30 * time.Second,
-	IdleConnTimeout:       90 * time.Second,
-	MaxIdleConns:          100,
-	MaxIdleConnsPerHost:   16,
+func newTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   16,
+	}
 }
+
+var (
+	mediaTransport = newTransport(30 * time.Second)
+	// Some gateways answer a PUT only after they have passed the object on, so
+	// changes are bounded by the timeout of their client alone.
+	changeTransport = newTransport(0)
+)
 
 func noRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
@@ -54,7 +63,7 @@ func noRedirect(*http.Request, []*http.Request) error {
 
 var mediaClient = &http.Client{
 	CheckRedirect: noRedirect,
-	Transport:     sharedTransport,
+	Transport:     mediaTransport,
 }
 
 // ValidatePath rejects NUL bytes and any ".." path segment before normalization.
@@ -127,7 +136,7 @@ func Client(cfg Config) *WebDAVClient {
 		httpClient: &http.Client{
 			Timeout:       cfg.Timeout,
 			CheckRedirect: noRedirect,
-			Transport:     sharedTransport,
+			Transport:     changeTransport,
 		},
 	}
 }

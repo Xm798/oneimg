@@ -59,6 +59,8 @@ func (s *s3Store) Create(ctx context.Context, key string, body io.ReadSeeker, co
 	if contentType != "" {
 		input.ContentType = aws.String(contentType)
 	}
+	ctx, cancel := context.WithTimeout(ctx, UploadTimeout)
+	defer cancel()
 	attempts := 0
 	_, err = s.client.PutObject(ctx, input, func(o *awss3.Options) {
 		o.APIOptions = append(o.APIOptions, countAttempts(&attempts))

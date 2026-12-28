@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"oneimg/backend/utils/storageobject"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPublicMediaReadOnlyAndNoRedirect(t *testing.T) {
@@ -298,5 +301,28 @@ func TestWebDAVChecksEachDirectoryOncePerClient(t *testing.T) {
 	}
 	if checks.Load() != 2 {
 		t.Fatalf("PROPFIND count = %d, want one for each of the 2 directories", checks.Load())
+	}
+}
+
+func TestSlowAnswersFailReadsButNotUploads(t *testing.T) {
+	previous := mediaTransport.ResponseHeaderTimeout
+	mediaTransport.ResponseHeaderTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { mediaTransport.ResponseHeaderTimeout = previous })
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(300 * time.Millisecond)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer upstream.Close()
+	c := Client(Config{BaseURL: upstream.URL, Timeout: 10 * time.Second})
+	if err := c.WebDAVCreate(context.Background(), "/a.png", strings.NewReader("x")); err != nil {
+		t.Fatalf("slow upload: %v", err)
+	}
+	if response, err := c.WebDAVMedia(context.Background(), "/a.png", http.MethodGet, "", "", "", ""); err == nil {
+		_ = response.Body.Close()
+		t.Fatal("slow read did not time out")
+	}
+	if changeTransport.ResponseHeaderTimeout != 0 || previous <= 0 {
+		t.Fatalf("response timeouts = %v for changes, %v for reads", changeTransport.ResponseHeaderTimeout, previous)
 	}
 }

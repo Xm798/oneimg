@@ -28,19 +28,34 @@ import (
 
 const defaultClientCacheMaxEntries = 64
 
-var sharedHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   16,
-	},
+func newHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   30 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: responseHeaderTimeout,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   16,
+		},
+	}
+}
+
+// httpClients serves all buckets. Some gateways answer a PUT only after they have
+// passed the object on, so uploads are bounded by their context alone.
+type httpClients struct{ uploads, others *http.Client }
+
+var sharedHTTPClients = httpClients{uploads: newHTTPClient(0), others: newHTTPClient(30 * time.Second)}
+
+func (c httpClients) Do(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPut {
+		return c.uploads.Do(request)
+	}
+	return c.others.Do(request)
 }
 
 type clientSpec struct {
@@ -162,7 +177,7 @@ func buildS3Client(spec clientSpec) *awss3.Client {
 	awsCfg := aws.Config{
 		Region:      spec.region,
 		Credentials: credentials.NewStaticCredentialsProvider(spec.accessKey, spec.secretKey, ""),
-		HTTPClient:  sharedHTTPClient,
+		HTTPClient:  sharedHTTPClients,
 	}
 	// BaseEndpoint alone lets the SDK rewrite to bucket.host, which breaks MinIO and
 	// IP endpoints; path-style keeps the configured host as the request host.
