@@ -41,6 +41,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	media.RequestID = apiV1.RequestID
 
 	// 基础中间件
+	r.Use(media.AbortTruncated())
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 	r.Use(middlewares.SessionMiddleware(cfg))

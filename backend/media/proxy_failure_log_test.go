@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -221,4 +222,37 @@ func TestErrorsWithoutBodyAreNoStore(t *testing.T) {
 	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("405: %d %v", w.Code, w.Header())
 	}
+}
+
+func TestLocalReadFailureAbortsConnection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	name := filepath.Join(t.TempDir(), "a.png")
+	if err := os.WriteFile(name, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(AbortTruncated(), gin.RecoveryWithWriter(io.Discard))
+	router.GET("/a.png", func(c *gin.Context) {
+		// Reading a write-only descriptor fails.
+		file, err := os.OpenFile(name, os.O_WRONLY, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		info, _ := file.Stat()
+		writeMediaResult(c, "default", 7, &storage.MediaResult{File: file, FileInfo: info, StatusCode: http.StatusOK}, "image/png")
+	})
+	logs := captureLog(t)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	res, err := http.Get(server.URL + "/a.png")
+	if err == nil {
+		_, err = io.ReadAll(res.Body)
+		_ = res.Body.Close()
+	}
+	server.Close()
+	if err == nil {
+		t.Fatal("failed read reached the client as a complete response")
+	}
+	assertFailureLog(t, logs.String(), "default", "bad file descriptor")
 }

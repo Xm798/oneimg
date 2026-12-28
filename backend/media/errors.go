@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
@@ -14,6 +15,26 @@ import (
 
 // RequestID is installed by routes so media does not import api/v1.
 var RequestID = func(*gin.Context) string { return "" }
+
+const truncatedKey = "media_truncated"
+
+// AbortTruncated drops the connection after a media body ended early, so that
+// clients and caches do not take it for a complete file. It must run outside
+// gin.Recovery, which swallows http.ErrAbortHandler and logs the request with
+// its cookies.
+func AbortTruncated() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if c.GetBool(truncatedKey) {
+			panic(http.ErrAbortHandler)
+		}
+	}
+}
+
+func abortTruncated(c *gin.Context, failure *mediaFailure) {
+	logFailure(c, failure)
+	c.Set(truncatedKey, true)
+}
 
 // mediaFailure classifies a server-side failure for the log. Only
 // storage.FailureCause may turn err into text: storage client errors embed
@@ -56,10 +77,14 @@ func resetErrorHeaders(c *gin.Context, failure *mediaFailure) {
 	}
 }
 
+func clientDisconnected(c *gin.Context) bool {
+	return errors.Is(c.Request.Context().Err(), context.Canceled)
+}
+
 // logFailure stays silent once the client has disconnected: the cancellation
-// aborts storage calls, and their errors then say nothing about the storage.
+// aborts lookups and storage calls, and their errors then say nothing about either.
 func logFailure(c *gin.Context, failure *mediaFailure) {
-	if errors.Is(c.Request.Context().Err(), context.Canceled) {
+	if clientDisconnected(c) {
 		return
 	}
 	cause := ""

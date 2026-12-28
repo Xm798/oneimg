@@ -132,7 +132,7 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 			writeStatus(c, status, nil)
 		}
 		if src.err != nil {
-			logFailure(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+			abortTruncated(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
 		}
 		return
 	}
@@ -167,7 +167,7 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 			src.err = io.ErrUnexpectedEOF
 		}
 		if src.err != nil {
-			logFailure(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+			abortTruncated(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
 		}
 	}
 }
