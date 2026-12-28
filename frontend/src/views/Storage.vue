@@ -251,7 +251,7 @@ const directCount = computed(() => storages.value.filter(storage => storageAcces
       v-model:open="deleteOpen"
       :storage="deleteStorage"
       :can-disable="canUpdate && !deleteStorage?.disabled"
-      @deleted="refresh"
+      @changed="refresh"
       @disable="deleteStorage && setDisabled(deleteStorage, true, true)"
     />
   </div>

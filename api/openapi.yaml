@@ -434,6 +434,8 @@ paths:
         只想停止新上传、保留外链时应使用停用接口。
         id 为 1 的本地存储返回 403 default_storage_protected；当前系统默认存储返回 409 storage_is_upload_default，需先切换默认存储。
         物理文件删除失败返回 502 storage_delete_failed，清理超时返回 504 storage_delete_timeout；已完成批次的清理结果已保存，存储桶和剩余记录保留，可重试删除。
+        清理期间存储被启用或更换位置时停止并返回 409 storage_purge_interrupted；核对存储后再次请求会继续清理。
+        文件位置无法确定的图片会被跳过，其余清理完成后返回 409 storage_purge_incomplete，purge.unresolvable_images 为保留的记录数；修正路径前重试不会成功，也可以改用 purge_objects=false 删除存储桶。
       tags: [Storage]
       parameters:
         - { name: purge_objects, in: query, description: 为 true 时同时删除远端物理文件；省略或 false 时保留, schema: { type: boolean, default: false } }
@@ -798,6 +800,13 @@ components:
         instance: { type: string }
         request_id: { type: string }
         errors: { type: array, items: { $ref: '#/components/schemas/FieldProblem' } }
+        purge: { $ref: '#/components/schemas/PurgeProgress' }
+    PurgeProgress:
+      type: object
+      description: 仅随 storage_purge_incomplete 返回
+      required: [unresolvable_images]
+      properties:
+        unresolvable_images: { type: integer, format: int64, minimum: 0, description: 因文件位置无法确定而保留的图片记录数 }
     Permission:
       type: object
       required: [codes, bucket_ids]

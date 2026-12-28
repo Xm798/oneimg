@@ -166,6 +166,8 @@ unset ONEIMG_TOKEN
 | `409` `storage_capacity_exceeded` | 存储桶容量不足，文件未保存；清理文件、提高容量或改用其他存储，直接重试不会成功 |
 | `409` `storage_object_conflict` | 对象名称冲突，文件未保存；可重试，反复出现时核对存储，不使用覆盖写绕过 |
 | `409` `storage_disabled` / `storage_is_upload_default` | 目标存储已停用，或操作的是当前默认存储；改用其他存储或先调整设置，重试不会成功 |
+| `409` `storage_purge_interrupted` | 清理远端文件期间存储被启用或更换了位置，清理已停止；核对存储后再次删除会继续清理剩余部分 |
+| `409` `storage_purge_incomplete` | 有图片的文件位置无法确定，已跳过；`purge.unresolvable_images` 为保留的记录数。直接重试不会成功，先[修正路径](upgrading.md#修正无法确定的文件位置)，或改用 `purge_objects=false` |
 | `409` `username_conflict` / `tag_name_conflict` / `storage_name_conflict` / `passkey_name_conflict` | 名称已被使用，换一个名称 |
 | `409` `passkey_conflict` / `passkey_limit_reached` | Passkey 已注册，或已达到每个账户 10 个的上限 |
 | `413` `request_too_large` / `upload_batch_too_large` / `file_too_large` | 请求体、上传批次或头像过大；批量上传中的单个文件超限也使用 `file_too_large` |

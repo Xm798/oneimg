@@ -33,6 +33,17 @@ export type Problem = {
     instance: string;
     request_id: string;
     errors?: Array<FieldProblem>;
+    purge?: PurgeProgress;
+};
+
+/**
+ * 仅随 storage_purge_incomplete 返回
+ */
+export type PurgeProgress = {
+    /**
+     * 因文件位置无法确定而保留的图片记录数
+     */
+    unresolvable_images: number;
 };
 
 export type Permission = {

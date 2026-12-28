@@ -49,6 +49,11 @@ type Problem struct {
 	Instance  string         `json:"instance"`
 	RequestID string         `json:"request_id"`
 	Errors    []FieldProblem `json:"errors,omitempty"`
+	Purge     *PurgeProgress `json:"purge,omitempty"`
+}
+
+type PurgeProgress struct {
+	UnresolvableImages int64 `json:"unresolvable_images"`
 }
 
 func writeData(c *gin.Context, status int, data any, meta *Meta) {
@@ -60,25 +65,24 @@ func writeNoContent(c *gin.Context) {
 }
 
 func writeProblem(c *gin.Context, status int, code, detail string, fields ...FieldProblem) {
-	if status >= http.StatusInternalServerError && clientGone(c) {
+	sendProblem(c, Problem{Status: status, Code: code, Detail: detail, Errors: fields})
+}
+
+// sendProblem fills in the members that follow from the status, the code and the request.
+func sendProblem(c *gin.Context, problem Problem) {
+	if problem.Status >= http.StatusInternalServerError && clientGone(c) {
 		c.AbortWithStatus(statusClientClosedRequest)
 		return
 	}
-	title := http.StatusText(status)
-	if title == "" {
-		title = "Request failed"
+	problem.Type = "urn:oneimg:problem:" + problem.Code
+	problem.Title = http.StatusText(problem.Status)
+	if problem.Title == "" {
+		problem.Title = "Request failed"
 	}
+	problem.Instance = c.Request.URL.Path
+	problem.RequestID = RequestID(c)
 	c.Header("Content-Type", "application/problem+json")
-	c.JSON(status, Problem{
-		Type:      fmt.Sprintf("urn:oneimg:problem:%s", code),
-		Title:     title,
-		Status:    status,
-		Detail:    detail,
-		Code:      code,
-		Instance:  c.Request.URL.Path,
-		RequestID: RequestID(c),
-		Errors:    fields,
-	})
+	c.JSON(problem.Status, problem)
 }
 
 // statusClientClosedRequest is recorded in access logs when the client went

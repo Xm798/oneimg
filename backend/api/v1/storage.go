@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -234,6 +235,7 @@ func handleStorageError(c *gin.Context, err error) bool {
 		return false
 	}
 	var domainErr *services.StorageDomainError
+	var unresolvable *services.UnresolvableImagesError
 	switch {
 	case errors.Is(err, secureconfig.ErrConfigSecretRequired):
 		writeProblem(c, http.StatusServiceUnavailable, "config_secret_required", "服务器未配置 CONFIG_SECRET，无法加解密存储凭据")
@@ -250,6 +252,15 @@ func handleStorageError(c *gin.Context, err error) bool {
 		writeProblem(c, http.StatusConflict, "storage_is_upload_default", "该存储是当前系统默认存储，请先在存储页切换默认存储后再删除或停用")
 	case errors.Is(err, services.ErrStorageTypeInvalid), errors.Is(err, services.ErrStorageConfigInvalid), errors.Is(err, services.ErrStorageCapacity):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "存储配置无效")
+	case errors.Is(err, services.ErrPurgeInterrupted):
+		writeProblem(c, http.StatusConflict, "storage_purge_interrupted", "清理期间存储被启用或更换了位置，清理已停止，剩余的文件、记录和存储桶已保留；请核对存储的状态和位置，确认仍要清理后再次删除")
+	case errors.As(err, &unresolvable):
+		sendProblem(c, Problem{
+			Status: http.StatusConflict,
+			Code:   "storage_purge_incomplete",
+			Detail: fmt.Sprintf("有 %d 条记录的文件位置无法确定，已保留这些记录、文件和存储桶，其余已清理；请按服务器日志中的图片 ID 修正路径后重试，或选择保留远端文件（purge_objects=false）来删除存储桶", unresolvable.Count),
+			Purge:  &PurgeProgress{UnresolvableImages: unresolvable.Count},
+		})
 	case errors.Is(err, services.ErrStorageDelete):
 		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作", err)
 	case errors.Is(err, services.ErrStorageConnection):

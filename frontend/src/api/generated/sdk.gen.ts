@@ -531,6 +531,8 @@ export const createStorageBucket = <ThrowOnError extends boolean = false>(option
  * 只想停止新上传、保留外链时应使用停用接口。
  * id 为 1 的本地存储返回 403 default_storage_protected；当前系统默认存储返回 409 storage_is_upload_default，需先切换默认存储。
  * 物理文件删除失败返回 502 storage_delete_failed，清理超时返回 504 storage_delete_timeout；已完成批次的清理结果已保存，存储桶和剩余记录保留，可重试删除。
+ * 清理期间存储被启用或更换位置时停止并返回 409 storage_purge_interrupted；核对存储后再次请求会继续清理。
+ * 文件位置无法确定的图片会被跳过，其余清理完成后返回 409 storage_purge_incomplete，purge.unresolvable_images 为保留的记录数；修正路径前重试不会成功，也可以改用 purge_objects=false 删除存储桶。
  *
  */
 export const deleteStorageBucket = <ThrowOnError extends boolean = false>(options: Options<DeleteStorageBucketData, ThrowOnError>): RequestResult<DeleteStorageBucketResponses, DeleteStorageBucketErrors, ThrowOnError> => (options.client ?? client).delete<DeleteStorageBucketResponses, DeleteStorageBucketErrors, ThrowOnError>({

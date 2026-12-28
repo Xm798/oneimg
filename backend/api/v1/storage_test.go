@@ -66,6 +66,8 @@ func TestHandleStorageErrorStatusAndCode(t *testing.T) {
 		{fmt.Errorf("%w: %w", services.ErrStorageConnection, context.DeadlineExceeded), http.StatusBadGateway, "storage_connection_failed"},
 		{fmt.Errorf("query: %w", context.DeadlineExceeded), http.StatusInternalServerError, "storage_operation_failed"},
 		{fmt.Errorf("%w: upstream 500", services.ErrStorageDelete), http.StatusBadGateway, "storage_delete_failed"},
+		{fmt.Errorf("%w: %w", services.ErrStorageDelete, services.ErrPurgeInterrupted), http.StatusConflict, "storage_purge_interrupted"},
+		{&services.UnresolvableImagesError{Count: 2}, http.StatusConflict, "storage_purge_incomplete"},
 		{fmt.Errorf("%w: %w", services.ErrStorageConnection, storageobject.ErrConditionalUnsupported), http.StatusBadGateway, "storage_connection_failed"},
 	} {
 		recorder := httptest.NewRecorder()
@@ -127,6 +129,47 @@ func TestOnlyStorageDeletionReportsDeleteTimeout(t *testing.T) {
 				t.Fatalf("response %d %q, want %d %q", recorder.Code, problem.Code, tc.status, tc.code)
 			}
 		})
+	}
+}
+
+func TestPurgeReportsImagesThatItSkipped(t *testing.T) {
+	server, user := setupTestServer(t, 0)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer upstream.Close()
+	db := database.GetDB().DB
+	if err := db.Create(&models.Buckets{Id: 2, Name: "remote", Type: "webdav", Config: map[string]any{"webdav_url": upstream.URL}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{"/a.png", "x/../b.png", "/c.png"} {
+		if err := db.Create(&models.Image{Url: url, Storage: "webdav", BucketId: 2, UserId: user.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	purge := func(query string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/storage-buckets/2"+query, nil)
+		c.Params = gin.Params{{Key: "id", Value: "2"}}
+		setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+		server.deleteStorage(c)
+		c.Writer.WriteHeaderNow()
+		return recorder
+	}
+
+	recorder := purge("?purge_objects=true")
+	var problem Problem
+	if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.Code != http.StatusConflict || problem.Code != "storage_purge_incomplete" || problem.Purge == nil || problem.Purge.UnresolvableImages != 1 || !strings.Contains(problem.Detail, "有 1 条记录") {
+		t.Fatalf("response %d %s", recorder.Code, recorder.Body.String())
+	}
+	var kept []string
+	if err := db.Model(&models.Image{}).Where("bucket_id = 2").Pluck("url", &kept).Error; err != nil || len(kept) != 1 || kept[0] != "x/../b.png" {
+		t.Fatalf("kept images = %v, err = %v", kept, err)
+	}
+	if recorder := purge(""); recorder.Code != http.StatusNoContent {
+		t.Fatalf("deletion that keeps the objects => %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 

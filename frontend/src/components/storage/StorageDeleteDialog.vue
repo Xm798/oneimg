@@ -10,7 +10,7 @@ const props = defineProps<{
   canDisable: boolean
 }>()
 const open = defineModel<boolean>('open', { default: false })
-const emit = defineEmits<{ deleted: []; disable: [] }>()
+const emit = defineEmits<{ changed: []; disable: [] }>()
 
 const mode = ref<'keep' | 'purge'>('keep')
 const typed = ref('')
@@ -49,9 +49,11 @@ const remove = async () => {
     await api.deleteBucket(props.storage.id, mode.value === 'purge')
     toast.success(mode.value === 'purge' ? '存储及远端文件已删除' : '存储已删除，远端文件已保留')
     open.value = false
-    emit('deleted')
+    emit('changed')
   } catch (err) {
     error.value = errorMessage(err, '删除失败，请稍后重试')
+    // A purge that stops has already disabled the storage and deleted some files.
+    if (mode.value === 'purge') emit('changed')
   } finally {
     deleting.value = false
   }
