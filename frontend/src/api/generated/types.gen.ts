@@ -345,7 +345,7 @@ export type SettingsPatch = {
     /**
      * 保持原格式保存的图片是否移除 EXIF、GPS、XMP、IPTC、注释以及图像结束后的附加数据（HDR 增益图、动态照片视频），不重新编码；保留 ICC 色彩配置和图片方向。
      * 转为 WebP 的主图、缩略图和首帧图始终不含这些元数据。新安装默认开启；升级时已开启 original_image 的安装默认关闭，其余默认开启。
-     * 无法移除且设置不允许转为 WebP 时，上传返回 422 image_metadata_unreadable。
+     * 无法移除且设置不允许转为 WebP 时不保存文件：批量上传在该文件的结果中返回 image_metadata_unreadable，URL 导入返回 422 和同一错误码。
      *
      */
     strip_metadata?: boolean;
