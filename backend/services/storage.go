@@ -561,6 +561,12 @@ func commitDetached(db *gorm.DB, fn func(tx *gorm.DB) error) error {
 	return db.WithContext(ctx).Transaction(fn)
 }
 
+// lockBucketRow comes first in every transaction that adds or removes images of a
+// bucket or their tags, so that these transactions queue up instead of deadlocking.
+func lockBucketRow(tx *gorm.DB, id int) error {
+	return forUpdate(tx).Select("id").First(&models.Buckets{}, id).Error
+}
+
 // commitDeletedImages removes the records of images whose objects are already
 // gone and releases their usage.
 func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) error {
@@ -576,6 +582,9 @@ func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) erro
 		deletedUnknown = deletedUnknown || img.StorageBytes == nil
 	}
 	return commitDetached(db, func(tx *gorm.DB) error {
+		if err := lockBucketRow(tx, bucketID); err != nil {
+			return err
+		}
 		for chunk := range slices.Chunk(ids, purgeDeleteChunkSize) {
 			if err := tx.Where("image_id IN ?", chunk).Delete(&models.ImageToTags{}).Error; err != nil {
 				return err
@@ -591,6 +600,9 @@ func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) erro
 func (s *StorageService) deleteBucketRecords(bucket models.Buckets) error {
 	id := bucket.Id
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockBucketRow(tx, id); err != nil {
+			return err
+		}
 		if err := tx.Where("image_id IN (SELECT id FROM images WHERE bucket_id = ?)", id).Delete(&models.ImageToTags{}).Error; err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 	"oneimg/backend/interfaces"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
+	"oneimg/backend/utils/storageobject"
 	"oneimg/backend/utils/uploads"
 
 	"github.com/gin-gonic/gin"
@@ -103,32 +104,50 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 	results := make([]UploadFileResult, 0, len(files))
 	for _, file := range files {
 		item := UploadFileResult{FileName: file.Filename}
-		uploaded, err := uploads.UploadWithStore(c, &setting, &bucket, file, store)
-		if err != nil {
-			item.Error = err
-			results = append(results, item)
-			continue
-		}
-
-		image, commitErr := s.commitUploadedFile(bucket, user.ID, tagIDs, uploaded)
-		if commitErr != nil {
-			if errors.Is(commitErr, errCommitUnsettled) {
-				for _, object := range uploaded.CreatedObjects {
-					log.Printf("上传记录提交结果不确定，未删除对象，需核查 bucket=%d key=%q", bucket.Id, object.Key)
-				}
-			} else {
-				uploads.RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, uploaded.CreatedObjects)
+		// The image that a duplicate would reuse can be deleted meanwhile. The
+		// file is then stored after all, unless there is yet another duplicate.
+		for range 3 {
+			item.ImageID, item.Result, item.Error = s.uploadFile(c, user, setting, bucket, store, file, tagIDs)
+			if !errors.Is(item.Error, errDuplicateDeleted) {
+				break
 			}
-			item.Error = commitErr
-			results = append(results, item)
-			continue
 		}
-		uploaded.ID = image.Id
-		item.ImageID, item.Result = image.Id, uploaded
 		results = append(results, item)
 	}
 	return results, nil
 }
+
+func (s *UploadService) uploadFile(
+	c *gin.Context,
+	user models.User,
+	setting models.Settings,
+	bucket models.Buckets,
+	store storage.Store,
+	file *multipart.FileHeader,
+	tagIDs []int,
+) (int, *interfaces.ImageUploadResult, error) {
+	uploaded, err := uploads.UploadWithStore(c, &setting, &bucket, file, store)
+	if err != nil {
+		return 0, nil, err
+	}
+	image, err := s.commitUploadedFile(bucket, user.ID, tagIDs, uploaded)
+	if errors.Is(err, errCommitUnsettled) {
+		for _, object := range uploaded.CreatedObjects {
+			log.Printf("上传记录提交结果不确定，未删除对象，需核查 bucket=%d key=%q", bucket.Id, object.Key)
+		}
+		return 0, nil, err
+	}
+	if err != nil {
+		uploads.RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, uploaded.CreatedObjects)
+		return 0, nil, err
+	}
+	uploaded.ID = image.Id
+	return image.Id, uploaded, nil
+}
+
+// errDuplicateDeleted means that the image an upload wanted to reuse is gone.
+// Uploading again is safe, as with other conflicts.
+var errDuplicateDeleted = fmt.Errorf("%w: duplicate image was deleted", storageobject.ErrConflict)
 
 // errCommitUnsettled marks an upload whose record may or may not have been
 // committed. Its objects must stay, because a committed record would need them.
@@ -170,6 +189,15 @@ func (s *UploadService) commitUploadedFile(
 
 	unlockBucket := lockBucket(bucket.Id, false)
 	defer unlockBucket()
+	if uploaded.Duplicate {
+		// A deletion removes the objects before the record. An image without
+		// resolvable objects cannot be deleted, so nothing is to be waited for.
+		reused := models.Image{Url: uploaded.URL, Thumbnail: uploaded.ThumbnailURL, Poster: uploaded.PosterURL, Storage: uploaded.Storage}
+		if keys, err := imageObjectKeys(reused, bucket); err == nil {
+			unlockObjects := lockObjects(keys)
+			defer unlockObjects()
+		}
+	}
 
 	commitSent := false
 	err := commitDetached(s.db, func(tx *gorm.DB) error {
@@ -206,7 +234,15 @@ func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tag
 	if current.ConfigVersion != snapshot.ConfigVersion {
 		return ErrStorageConfigChanged
 	}
-	if !duplicate {
+	if duplicate {
+		var found int64
+		if err := tx.Model(&models.Image{}).Where("id = ? AND bucket_id = ?", image.Id, snapshot.Id).Count(&found).Error; err != nil {
+			return err
+		}
+		if found == 0 {
+			return errDuplicateDeleted
+		}
+	} else {
 		reserved, err := database.ReserveUsage(tx, snapshot.Id, *image.StorageBytes)
 		if err != nil {
 			return err
