@@ -444,6 +444,39 @@ func TestDeleteTellsAMissingFileFromAnInconclusiveListing(t *testing.T) {
 	}
 }
 
+func TestListingMatchesNamesOnlyInLinesThatCouldNotBeParsed(t *testing.T) {
+	const month = "drwxr-xr-x 2 owner group 4096 Dec 11 10:00 "
+	for _, tc := range []struct {
+		name, listing, key string
+		wantErr            error
+	}{
+		{name: "name in the date of another entry", listing: month + "12\r\n", key: "2026/11/a.png", wantErr: storageobject.ErrNotFound},
+		{name: "name in the header", listing: "total 12\r\n" + month + "11\r\n", key: "2026/12/a.png", wantErr: storageobject.ErrNotFound},
+		{name: "name in the date of a link", listing: strings.Replace(month, "d", "l", 1) + "12 -> /mnt/12\r\n", key: "2026/11/a.png", wantErr: storageobject.ErrNotFound},
+		{name: "name at the end of a longer one", listing: month + "in my a.png\r\n" + month + "my a.png\r\n", key: "a.png", wantErr: storageobject.ErrNotFound},
+		{name: "name in the date of a line that was not parsed", listing: month + "12\r\n?????????? ? ? ? ? Dec 11 10:00 12\r\n", key: "2026/11/a.png", wantErr: errListingInconclusive},
+		{name: "line that was not parsed and ends like an entry", listing: "?????????? ? ? ? ? ? my a.png\r\n" + month + "a.png\r\n", key: "my a.png", wantErr: errListingInconclusive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, port, cleanup := startMockDeleteFTPServer(t,
+				func(string) string { return "550 Delete operation failed." },
+				func(string) string { return "550 Could not get file size." },
+				func(dir string) string {
+					if dir == path.Dir(path.Dir(tc.key)) || dir == "." {
+						return tc.listing
+					}
+					return ""
+				}, nil)
+			defer cleanup()
+			client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
+			defer client.Close()
+			if err := client.DeleteImageContext(context.Background(), tc.key); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestUploadRefusesAnUnparsableListingOfItsName(t *testing.T) {
 	stored := false
 	host, port, cleanup := startMockDeleteFTPServer(t, nil, nil,

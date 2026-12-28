@@ -390,11 +390,11 @@ func (f *FTPUtil) listedBesideProbe(client *ftp.ServerConn, remotePath string) (
 	return false, nil
 }
 
-// dirListing holds the names in a directory, and the raw lines that they come from
-// because the FTP library drops those that it cannot parse.
+// dirListing holds the names in a directory, and the lines without one, because the
+// FTP library drops those that it cannot parse.
 type dirListing struct {
-	names []string
-	lines []string
+	names    []string
+	unparsed []string
 }
 
 func (f *FTPUtil) list(client *ftp.ServerConn, dir string) (dirListing, error) {
@@ -405,7 +405,7 @@ func (f *FTPUtil) list(client *ftp.ServerConn, dir string) (dirListing, error) {
 	if err != nil {
 		return dirListing{}, err
 	}
-	listing := dirListing{lines: strings.Split(raw.String(), "\n")}
+	listing := dirListing{unparsed: unparsedLines(raw.String(), entries)}
 	for _, entry := range entries {
 		if name := path.Base(entry.Name); name != "." && name != ".." {
 			listing.names = append(listing.names, name)
@@ -414,23 +414,56 @@ func (f *FTPUtil) list(client *ftp.ServerConn, dir string) (dirListing, error) {
 	return listing, nil
 }
 
+// unparsedLines returns the lines of a listing that are not certain to have produced
+// one of entries, which the library returns in the order of their lines.
+func unparsedLines(raw string, entries []*ftp.Entry) []string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	produced := func(line string, entry *ftp.Entry) bool {
+		name := entry.Name
+		if entry.Target != "" {
+			name += " -> " + entry.Target
+		}
+		return strings.HasSuffix(line, " "+name)
+	}
+	latest := make([]int, len(entries))
+	line := len(lines) - 1
+	for i, entry := range slices.Backward(entries) {
+		for line >= 0 && !produced(lines[line], entry) {
+			line--
+		}
+		latest[i] = line
+		line--
+	}
+	// An entry whose earliest and latest possible lines agree has only that line.
+	parsed := make(map[int]bool, len(entries))
+	line = 0
+	for i, entry := range entries {
+		for line < len(lines) && !produced(lines[line], entry) {
+			line++
+		}
+		if line == latest[i] {
+			parsed[line] = true
+		}
+		line++
+	}
+	var unparsed []string
+	for i, text := range lines {
+		// "total 12" is the header of ls and describes no entry.
+		if !parsed[i] && !strings.HasPrefix(text, "total ") {
+			unparsed = append(unparsed, text)
+		}
+	}
+	return unparsed
+}
+
 // contains ignores case, as some servers do. It returns an error when name
 // appears only in a line that could not be parsed.
 func (l dirListing) contains(name string) (bool, error) {
 	if slices.ContainsFunc(l.names, func(entry string) bool { return strings.EqualFold(entry, name) }) {
 		return true, nil
 	}
-	var longer []string
-	for _, entry := range l.names {
-		if strings.Contains(entry, name) {
-			longer = append(longer, entry)
-		}
-	}
-	for _, line := range l.lines {
-		parsed := func(entry string) bool { return strings.Contains(line, entry) }
-		if strings.Contains(line, name) && !slices.ContainsFunc(longer, parsed) {
-			return false, errListingInconclusive
-		}
+	if slices.ContainsFunc(l.unparsed, func(line string) bool { return strings.Contains(line, name) }) {
+		return false, errListingInconclusive
 	}
 	return false, nil
 }
