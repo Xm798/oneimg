@@ -95,7 +95,7 @@ func serveMediaStore(c *gin.Context, store storage.Store, bucketID int, key, mim
 		return
 	}
 	if err != nil {
-		writeStatus(c, http.StatusBadGateway, &mediaFailure{code: "media_read", backend: store.Type(), bucketID: bucketID, err: err})
+		writeStatus(c, http.StatusBadGateway, readFailure(store.Type(), bucketID, err))
 		return
 	}
 	writeMediaResult(c, store.Type(), bucketID, res, mime)
@@ -132,7 +132,7 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 			writeStatus(c, status, nil)
 		}
 		if src.err != nil {
-			abortTruncated(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+			abortTruncated(c, readFailure(storageType, bucketID, src.err))
 		}
 		return
 	}
@@ -167,7 +167,7 @@ func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *sto
 			src.err = io.ErrUnexpectedEOF
 		}
 		if src.err != nil {
-			abortTruncated(c, &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: src.err})
+			abortTruncated(c, readFailure(storageType, bucketID, src.err))
 		}
 	}
 }
@@ -178,7 +178,7 @@ func writeMediaFailure(c *gin.Context, storageType string, bucketID int, res *st
 	}
 	var failure *mediaFailure
 	if res.Err != nil {
-		failure = &mediaFailure{code: "media_read", backend: storageType, bucketID: bucketID, err: res.Err}
+		failure = readFailure(storageType, bucketID, res.Err)
 	}
 	if res.Detail != "" {
 		writeError(c, res.StatusCode, res.Detail, failure)

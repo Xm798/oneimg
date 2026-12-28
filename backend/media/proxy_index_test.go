@@ -27,7 +27,6 @@ func TestMediaLookupQueryPlanUsesIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A path that matches nothing runs the url, thumbnail and poster queries in turn.
 	type query struct {
 		sql  string
 		vars []any
@@ -46,8 +45,8 @@ func TestMediaLookupQueryPlanUsesIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexes := []string{"idx_images_url", "idx_images_thumbnail", "idx_images_poster"}
-	if len(queries) != len(indexes) {
-		t.Fatalf("lookup ran %d queries, want %d", len(queries), len(indexes))
+	if len(queries) != 1 {
+		t.Fatalf("lookup ran %d queries, want 1", len(queries))
 	}
 
 	explain := func(tx *gorm.DB, q query) (plan []string, err error) {
@@ -72,13 +71,14 @@ func TestMediaLookupQueryPlanUsesIndex(t *testing.T) {
 				return err
 			}
 		}
-		for i, q := range queries {
-			plan, err := explain(tx, q)
-			if err != nil {
-				return err
-			}
-			if text := strings.Join(plan, "\n"); !strings.Contains(text, indexes[i]) {
-				t.Errorf("lookup %d does not use %s:\n%s", i, indexes[i], text)
+		plan, err := explain(tx, queries[0])
+		if err != nil {
+			return err
+		}
+		text := strings.Join(plan, "\n")
+		for _, index := range indexes {
+			if !strings.Contains(text, index) {
+				t.Errorf("lookup does not use %s:\n%s", index, text)
 			}
 		}
 		return nil

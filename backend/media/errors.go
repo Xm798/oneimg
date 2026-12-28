@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 
-	"oneimg/backend/models"
 	"oneimg/backend/storage"
 
 	"github.com/gin-gonic/gin"
@@ -50,8 +49,8 @@ type mediaFailure struct {
 	err      error
 }
 
-func bucketFailure(code string, bucket models.Buckets) *mediaFailure {
-	return &mediaFailure{code: code, backend: bucket.Type, bucketID: bucket.Id}
+func readFailure(backend string, bucketID int, err error) *mediaFailure {
+	return &mediaFailure{code: "media_read", backend: backend, bucketID: bucketID, err: err}
 }
 
 func writeError(c *gin.Context, status int, detail string, failure *mediaFailure) {

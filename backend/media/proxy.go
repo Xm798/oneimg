@@ -3,7 +3,6 @@ package media
 import (
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type mediaProxyError struct {
@@ -27,30 +27,17 @@ func mediaError(status int, detail string) mediaProxyError {
 	return mediaProxyError{Status: status, Detail: detail}
 }
 
+// lookupImageByPath prefers a main file over a thumbnail over a poster, then the
+// oldest record.
 func lookupImageByPath(db *gorm.DB, cleanPath string) (models.Image, bool, error) {
 	var imageModel models.Image
-	res := db.Where("url = ?", cleanPath).Order("id ASC").Limit(1).Find(&imageModel)
-	if res.Error != nil {
-		return models.Image{}, false, res.Error
-	}
-	if res.RowsAffected > 0 {
-		return imageModel, true, nil
-	}
-	res = db.Where("thumbnail = ?", cleanPath).Order("id ASC").Limit(1).Find(&imageModel)
-	if res.Error != nil {
-		return models.Image{}, false, res.Error
-	}
-	if res.RowsAffected > 0 {
-		return imageModel, true, nil
-	}
-	res = db.Where("poster = ?", cleanPath).Order("id ASC").Limit(1).Find(&imageModel)
-	if res.Error != nil {
-		return models.Image{}, false, res.Error
-	}
-	if res.RowsAffected > 0 {
-		return imageModel, true, nil
-	}
-	return models.Image{}, false, nil
+	res := db.Where("url = ? OR thumbnail = ? OR poster = ?", cleanPath, cleanPath, cleanPath).
+		Clauses(clause.OrderBy{Expression: clause.Expr{
+			SQL:  "CASE WHEN url = ? THEN 0 WHEN thumbnail = ? THEN 1 ELSE 2 END, id",
+			Vars: []any{cleanPath, cleanPath},
+		}}).
+		Limit(1).Find(&imageModel)
+	return imageModel, res.RowsAffected > 0, res.Error
 }
 
 func ImageProxy(c *gin.Context) bool {
@@ -101,17 +88,9 @@ func ImageProxy(c *gin.Context) bool {
 		return true
 	}
 
-	var imageUrl string
 	mimeType := imageModel.MimeType
-	switch {
-	case imageModel.Thumbnail == cleanPath:
-		imageUrl = imageModel.Thumbnail
+	if cleanPath == imageModel.Thumbnail || cleanPath == imageModel.Poster {
 		mimeType = "image/webp"
-	case imageModel.Poster == cleanPath:
-		imageUrl = imageModel.Poster
-		mimeType = "image/webp"
-	default:
-		imageUrl = imageModel.Url
 	}
 
 	openBucket := storage.BucketForImage(bucket, imageModel)
@@ -121,12 +100,12 @@ func ImageProxy(c *gin.Context) bool {
 		if errors.Is(err, storage.ErrUnsupportedStorageType) {
 			code = "media_unsupported_storage"
 		}
-		writeError(c, http.StatusInternalServerError, "存储配置不可用", bucketFailure(code, openBucket))
+		writeError(c, http.StatusInternalServerError, "存储配置不可用", &mediaFailure{code: code, backend: openBucket.Type, bucketID: openBucket.Id})
 		return true
 	}
 	defer store.Close()
 
-	serveMediaStore(c, store, bucket.Id, imageUrl, mimeType)
+	serveMediaStore(c, store, bucket.Id, cleanPath, mimeType)
 	return true
 }
 
@@ -198,19 +177,8 @@ func selfDomains(c *gin.Context) []string {
 			domains = append(domains, strings.ToLower(parsed.Hostname()))
 		}
 	}
-	if host := extractHostFromHostPort(c.Request.Host); host != "" {
+	if host := strings.ToLower((&url.URL{Host: strings.TrimSpace(c.Request.Host)}).Hostname()); host != "" {
 		domains = append(domains, host)
 	}
 	return domains
-}
-
-func extractHostFromHostPort(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if host, _, err := net.SplitHostPort(raw); err == nil {
-		return strings.ToLower(strings.TrimSpace(host))
-	}
-	return strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]"))
 }
