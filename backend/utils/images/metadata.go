@@ -56,7 +56,8 @@ func StripMetadata(data []byte, format string) ([]byte, error) {
 }
 
 // preservedBytes returns what to store when an image keeps its own encoding.
-func preservedBytes(data []byte, format string, setting models.Settings) ([]byte, error) {
+// before and animated are what inspectConfig returned for data.
+func preservedBytes(data []byte, format string, before image.Config, animated bool, setting models.Settings) ([]byte, error) {
 	if !setting.StripMetadata {
 		return data, nil
 	}
@@ -64,12 +65,8 @@ func preservedBytes(data []byte, format string, setting models.Settings) ([]byte
 	if err != nil {
 		return nil, ErrMetadataUnreadable
 	}
-	before, _, animatedBefore, err := inspectConfig(data)
-	if err != nil {
-		return nil, err
-	}
 	after, formatAfter, animatedAfter, err := inspectConfig(stripped)
-	if err != nil || formatAfter != format || animatedAfter != animatedBefore || after.Width != before.Width || after.Height != before.Height {
+	if err != nil || formatAfter != format || animatedAfter != animated || after.Width != before.Width || after.Height != before.Height {
 		return nil, ErrMetadataUnreadable
 	}
 	return stripped, nil

@@ -302,7 +302,7 @@ func TestUnstrippableImageIsReencodedOrRejected(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	broken := []byte("\xff\xd8\xff\xe1\xff\xffSECRET-MAKE")
 	setting := models.Settings{StripMetadata: true, SaveWebp: true, SkipCompressFormat: "gif"}
-	got, format, _, err := svc.processMainImage(broken, img, "jpeg", "image/jpeg", 0, setting)
+	got, format, _, err := svc.processMainImage(broken, image.Config{}, img, "jpeg", "image/jpeg", setting)
 	if err != nil || format != "webp" {
 		t.Fatalf("fallback = %q, %v, want webp", format, err)
 	}
@@ -314,7 +314,7 @@ func TestUnstrippableImageIsReencodedOrRejected(t *testing.T) {
 		"skipped format": {StripMetadata: true, SaveWebp: true, SkipCompressFormat: "jpeg"},
 		"webp disabled":  {StripMetadata: true},
 	} {
-		if got, _, _, err := svc.processMainImage(broken, img, "jpeg", "image/jpeg", 0, setting); !errors.Is(err, ErrMetadataUnreadable) || got != nil {
+		if got, _, _, err := svc.processMainImage(broken, image.Config{}, img, "jpeg", "image/jpeg", setting); !errors.Is(err, ErrMetadataUnreadable) || got != nil {
 			t.Fatalf("%s: stored %d bytes, %v", name, len(got), err)
 		}
 	}
@@ -383,7 +383,7 @@ func FuzzStripMetadata(f *testing.F) {
 			return
 		}
 		if animated {
-			_, _ = preservedBytes(data, format, models.Settings{StripMetadata: true})
+			_, _ = preservedBytes(data, format, cfg, animated, models.Settings{StripMetadata: true})
 			return
 		}
 		want, _, err := svc.decodeBytes(data)
@@ -397,7 +397,7 @@ func FuzzStripMetadata(f *testing.F) {
 				return
 			}
 		}
-		stripped, err := preservedBytes(data, format, models.Settings{StripMetadata: true})
+		stripped, err := preservedBytes(data, format, cfg, animated, models.Settings{StripMetadata: true})
 		if err != nil {
 			t.Fatalf("decodable %s cannot be stripped: %v", format, err)
 		}

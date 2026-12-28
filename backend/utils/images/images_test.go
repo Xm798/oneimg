@@ -412,7 +412,7 @@ func TestProcessMainImageOriginalImageOverridesSaveWebP(t *testing.T) {
 	svc := &ImageService{}
 	fileBytes, img := testPNGBytes(t)
 
-	gotBytes, gotFormat, gotMime, err := svc.processMainImage(fileBytes, img, "png", "image/png", int64(len(fileBytes)), models.Settings{
+	gotBytes, gotFormat, gotMime, err := svc.processMainImage(fileBytes, image.Config{}, img, "png", "image/png", models.Settings{
 		OriginalImage:    true,
 		SaveWebp:         true,
 		MainImageQuality: 60,
@@ -432,7 +432,7 @@ func TestProcessMainImageSkipCompressFormatKeepsOriginal(t *testing.T) {
 	svc := &ImageService{}
 	fileBytes, img := testPNGBytes(t)
 
-	gotBytes, gotFormat, gotMime, err := svc.processMainImage(fileBytes, img, "png", "image/png", int64(len(fileBytes)), models.Settings{
+	gotBytes, gotFormat, gotMime, err := svc.processMainImage(fileBytes, image.Config{}, img, "png", "image/png", models.Settings{
 		SaveWebp:           true,
 		MainImageQuality:   75,
 		SkipCompressFormat: " PNG , image/svg+xml ",
@@ -452,14 +452,14 @@ func TestProcessMainImageSaveWebPUsesConfiguredQualityAndSavingsThreshold(t *tes
 	svc := &ImageService{}
 	fileBytes, img := testLargePNGBytes(t)
 
-	lowQuality, lowFormat, lowMime, err := svc.processMainImage(fileBytes, img, "png", "image/png", int64(len(fileBytes)), models.Settings{
+	lowQuality, lowFormat, lowMime, err := svc.processMainImage(fileBytes, image.Config{}, img, "png", "image/png", models.Settings{
 		SaveWebp:         true,
 		MainImageQuality: 10,
 	})
 	if err != nil {
 		t.Fatalf("processMainImage(low quality) error = %v", err)
 	}
-	highQuality, highFormat, highMime, err := svc.processMainImage(fileBytes, img, "png", "image/png", int64(len(fileBytes)), models.Settings{
+	highQuality, highFormat, highMime, err := svc.processMainImage(fileBytes, image.Config{}, img, "png", "image/png", models.Settings{
 		SaveWebp:         true,
 		MainImageQuality: 90,
 	})
@@ -507,10 +507,10 @@ func TestProcessMainImageDisabledWebPKeepsOriginal(t *testing.T) {
 
 	gotBytes, gotFormat, gotMime, err := svc.processMainImage(
 		fileBytes,
+		image.Config{},
 		img,
 		"png",
 		"image/png",
-		int64(len(fileBytes)),
 		models.Settings{SaveWebp: false, MainImageQuality: 85},
 	)
 	if err != nil {
@@ -663,7 +663,7 @@ func TestProcessImageGIFGeneratesWebPThumbnail(t *testing.T) {
 	}
 }
 
-func TestProcessImageSkipsThumbnailWhenDisabledAndDropsOriginalBytes(t *testing.T) {
+func TestProcessImageSkipsThumbnailWhenDisabled(t *testing.T) {
 	svc := &ImageService{}
 	fileBytes, _ := testLargePNGBytes(t)
 	header := testHeader("sample.png", "image/png", len(fileBytes))
@@ -681,9 +681,6 @@ func TestProcessImageSkipsThumbnailWhenDisabledAndDropsOriginalBytes(t *testing.
 	}
 	if processed.OriginalSize != int64(len(fileBytes)) {
 		t.Fatalf("OriginalSize = %d, want %d", processed.OriginalSize, len(fileBytes))
-	}
-	if len(processed.OriginalBytes) != 0 {
-		t.Fatalf("OriginalBytes should not be retained, got %d bytes", len(processed.OriginalBytes))
 	}
 }
 

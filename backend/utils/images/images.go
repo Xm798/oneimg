@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -59,7 +58,6 @@ func InitImageService() {
 
 // ProcessedImage 处理后的图片数据
 type ProcessedImage struct {
-	OriginalBytes   []byte // 原始文件字节
 	OriginalSize    int64  // 原始文件字节数
 	CompressedBytes []byte // 处理后的字节
 	ThumbnailBytes  []byte // 缩略图字节
@@ -108,7 +106,7 @@ func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []b
 		info.ThumbnailBytes, err = s.generateThumbnail(frame, format, info.MimeType)
 		return info, err
 	}
-	img, _, err := s.decodeBytes(data)
+	img, err := s.decodeAs(data, format)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +143,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 		if imageOrientation(data, format) >= 5 {
 			processed.Width, processed.Height = cfg.Height, cfg.Width
 		}
-		processed.CompressedBytes, err = preservedBytes(data, format, setting)
+		processed.CompressedBytes, err = preservedBytes(data, format, cfg, true, setting)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +173,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 			}
 		}
 	} else {
-		img, _, err := s.decodeBytes(data)
+		img, err := s.decodeAs(data, format)
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +181,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 			return nil, err
 		}
 		processed.Width, processed.Height = img.Bounds().Dx(), img.Bounds().Dy()
-		processed.CompressedBytes, processed.Format, processed.MimeType, err = s.processMainImage(data, img, format, mime, processed.OriginalSize, setting)
+		processed.CompressedBytes, processed.Format, processed.MimeType, err = s.processMainImage(data, cfg, img, format, mime, setting)
 		if err != nil {
 			return nil, err
 		}
@@ -212,14 +210,14 @@ func HashBytes(data []byte) string {
 // processMainImage 处理主图片（拆分逻辑，提高可读性）
 func (s *ImageService) processMainImage(
 	fileBytes []byte,
+	cfg image.Config,
 	img image.Image,
 	format, mimeType string,
-	_ int64,
 	setting models.Settings,
 ) ([]byte, string, string, error) {
 	finalMimeType := normalizeMimeType(format, mimeType)
 
-	kept, keepErr := preservedBytes(fileBytes, format, setting)
+	kept, keepErr := preservedBytes(fileBytes, format, cfg, false, setting)
 
 	// 保存原图优先级最高；命中跳过格式或未开启 WebP 时同样保持原格式。缩略图由独立流程生成。
 	if setting.OriginalImage || !setting.SaveWebp || s.shouldSkipCompression(format, finalMimeType, setting.SkipCompressFormat) {
@@ -429,11 +427,18 @@ func (s *ImageService) decodeBytes(data []byte) (image.Image, string, error) {
 	if animated {
 		return nil, "", ErrUnsupportedFormat
 	}
+	img, err := s.decodeAs(data, format)
+	return img, format, err
+}
+
+// decodeAs requires inspectConfig to have accepted data as a static image of this
+// format: the pixel budget is enforced there.
+func (s *ImageService) decodeAs(data []byte, format string) (image.Image, error) {
 	if s.decodeRaster != nil {
-		img, err := s.decodeRaster(data, format)
-		return img, format, err
+		return s.decodeRaster(data, format)
 	}
 	var img image.Image
+	var err error
 	switch format {
 	case "jpeg":
 		img, err = jpeg.Decode(bytes.NewReader(data))
@@ -444,23 +449,16 @@ func (s *ImageService) decodeBytes(data []byte) (image.Image, string, error) {
 	case "webp":
 		img, err = webp.Decode(bytes.NewReader(data))
 	default:
-		return nil, "", ErrUnsupportedFormat
+		return nil, ErrUnsupportedFormat
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: invalid raster encoding", ErrUnsupportedFormat)
+		return nil, fmt.Errorf("%w: invalid raster encoding", ErrUnsupportedFormat)
 	}
-	return applyOrientation(img, imageOrientation(data, format)), format, nil
+	return applyOrientation(img, imageOrientation(data, format)), nil
 }
 
 func validWebPBitstream(chunk riffChunk) bool {
-	data := make([]byte, 20+len(chunk.data)+len(chunk.data)%2)
-	copy(data[:4], "RIFF")
-	binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
-	copy(data[8:12], "WEBP")
-	copy(data[12:16], chunk.kind)
-	binary.LittleEndian.PutUint32(data[16:20], uint32(len(chunk.data)))
-	copy(data[20:], chunk.data)
-	_, _, _, err := webp.GetInfo(data)
+	_, _, _, err := webp.GetInfo(buildStaticFrameWebP(0, 0, nil, chunk))
 	return err == nil
 }
 
