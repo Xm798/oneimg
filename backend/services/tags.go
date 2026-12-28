@@ -117,6 +117,10 @@ func (s *TagService) Update(id int, name string) (models.Tags, error) {
 
 func (s *TagService) Delete(id int) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		// The tag can be linked to images in any bucket.
+		if err := lockBucketRows(tx); err != nil {
+			return err
+		}
 		var item models.Tags
 		if err := tx.First(&item, id).Error; err != nil {
 			return err
@@ -130,6 +134,14 @@ func (s *TagService) Delete(id int) error {
 
 func (s *TagService) UpdateImageTags(imageIDs, addTagIDs, removeTagIDs []int) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		var bucketIDs []int
+		if err := tx.Model(&models.Image{}).Where("id IN ?", imageIDs).Distinct().Pluck("bucket_id", &bucketIDs).Error; err != nil {
+			return err
+		}
+		if err := lockBucketRows(tx.Where("id IN ?", bucketIDs)); err != nil {
+			return err
+		}
+		// Images and tags that exist now stay until the transaction ends.
 		var imageCount int64
 		if err := tx.Model(&models.Image{}).Where("id IN ?", imageIDs).Count(&imageCount).Error; err != nil {
 			return err

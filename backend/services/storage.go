@@ -562,9 +562,16 @@ func commitDetached(db *gorm.DB, fn func(tx *gorm.DB) error) error {
 }
 
 // lockBucketRow comes first in every transaction that adds or removes images of a
-// bucket or their tags, so that these transactions queue up instead of deadlocking.
+// bucket or tag links of its images. PostgreSQL then queues these transactions
+// instead of letting them deadlock. Transactions over several buckets use
+// lockBucketRows.
 func lockBucketRow(tx *gorm.DB, id int) error {
 	return forUpdate(tx).Select("id").First(&models.Buckets{}, id).Error
+}
+
+// lockBucketRows locks the buckets that query selects, in ID order.
+func lockBucketRows(query *gorm.DB) error {
+	return forUpdate(query).Select("id").Order("id ASC").Find(&[]models.Buckets{}).Error
 }
 
 // commitDeletedImages removes the records of images whose objects are already

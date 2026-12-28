@@ -377,12 +377,20 @@ func uploadCommitted(db *gorm.DB, image models.Image) (bool, error) {
 	return count > 0, err
 }
 
+// createImageTagLinks leaves out tags that were deleted during the upload.
 func createImageTagLinks(tx *gorm.DB, imageID int, tagIDs []int) error {
 	if len(tagIDs) == 0 {
 		return nil
 	}
-	links := make([]models.ImageToTags, 0, len(tagIDs))
-	for _, tagID := range tagIDs {
+	var existing []int
+	if err := tx.Model(&models.Tags{}).Where("id IN ?", tagIDs).Pluck("id", &existing).Error; err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		return nil
+	}
+	links := make([]models.ImageToTags, 0, len(existing))
+	for _, tagID := range existing {
 		links = append(links, models.ImageToTags{ImageId: imageID, TagId: tagID})
 	}
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&links).Error
