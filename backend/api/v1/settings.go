@@ -15,6 +15,13 @@ var settingGroupPermission = map[string]string{
 	"upload": "setting:upload", "image": "setting:image", "security": "setting:security", "seo": "setting:seo",
 }
 
+var settingGroupKeys = map[string][]string{
+	"upload":   {"default_storage", "default_path", "file_name", "max_file_size", "video_upload_enabled", "max_video_file_size", "allowed_types", "save_original_name", "cdn_domain"},
+	"image":    {"original_image", "save_webp", "thumbnail", "main_image_quality", "skip_compress_formats"},
+	"security": {"registration_enabled", "referer_white_enable", "referer_white_list"},
+	"seo":      {"seo_title", "seo_description", "seo_keywords", "seo_icp", "public_security", "seo_icon"},
+}
+
 type settingsPatchRequest struct {
 	VideoUploadEnabled  *bool   `json:"video_upload_enabled"`
 	MaxVideoFileSize    *int    `json:"max_video_file_size"`
@@ -53,21 +60,7 @@ func (s *Server) getSettings(c *gin.Context) {
 		writeProblem(c, http.StatusInternalServerError, "settings_read_failed", "读取设置失败")
 		return
 	}
-	all := settingsMap(item)
-	result := map[string]any{}
-	keys := map[string][]string{
-		"upload":   {"default_storage", "default_path", "file_name", "max_file_size", "video_upload_enabled", "max_video_file_size", "allowed_types", "save_original_name", "cdn_domain"},
-		"image":    {"original_image", "save_webp", "thumbnail", "main_image_quality", "skip_compress_formats"},
-		"security": {"registration_enabled", "referer_white_enable", "referer_white_list"},
-		"seo":      {"seo_title", "seo_description", "seo_keywords", "seo_icp", "public_security", "seo_icon"},
-	}
-	for _, group := range groups {
-		for _, key := range keys[group] {
-			result[key] = all[key]
-		}
-	}
-	result["groups"] = groups
-	writeData(c, http.StatusOK, result, nil)
+	writeData(c, http.StatusOK, settingsForGroups(item, groups), nil)
 }
 
 func (s *Server) patchSettings(c *gin.Context) {
@@ -124,7 +117,7 @@ func (s *Server) patchSettings(c *gin.Context) {
 		writeProblem(c, http.StatusInternalServerError, "settings_update_failed", "更新设置失败，事务已回滚")
 		return
 	}
-	writeData(c, http.StatusOK, settingsMap(item), nil)
+	writeData(c, http.StatusOK, settingsForGroups(item, groups), nil)
 }
 
 func requestedSettingGroups(c *gin.Context, user models.User) ([]string, bool) {
@@ -180,6 +173,17 @@ func (r settingsPatchRequest) groups() []string {
 	}
 	if r.SEOTitle != nil || r.SEODescription != nil || r.SEOKeywords != nil || r.SEOICP != nil || r.PublicSecurity != nil || r.SEOIcon != nil {
 		add("seo")
+	}
+	return result
+}
+
+func settingsForGroups(item models.Settings, groups []string) map[string]any {
+	all := settingsMap(item)
+	result := map[string]any{"groups": groups}
+	for _, group := range groups {
+		for _, key := range settingGroupKeys[group] {
+			result[key] = all[key]
+		}
 	}
 	return result
 }

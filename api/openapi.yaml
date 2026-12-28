@@ -616,7 +616,7 @@ paths:
     patch:
       operationId: updateSettings
       summary: 更新系统设置
-      description: 一次请求可以修改多个字段，在同一个事务中保存：任一字段无效时整体回滚，返回 422，errors[].field 是出错的字段名（与请求体字段一致，如 main_image_quality、default_storage），errors[].code 一般为 invalid，默认存储已停用时为 storage_disabled。图片直链域名已移到各 S3/R2 存储的 config.public_domain；请求里仍带 public_image_domain 时返回 422 validation_error，errors[].code 为 moved。
+      description: 一次请求可以修改多个字段，在同一个事务中保存：任一字段无效时整体回滚，返回 422，errors[].field 是出错的字段名（与请求体字段一致，如 main_image_quality、default_storage），errors[].code 一般为 invalid，默认存储已停用时为 storage_disabled。图片直链域名已移到各 S3/R2 存储的 config.public_domain；请求里仍带 public_image_domain 时返回 422 validation_error，errors[].code 为 moved。成功时只返回本次修改涉及的分组，格式与 GET /settings?groups= 相同，groups 列出这些分组。
       tags: [Settings]
       requestBody:
         required: true

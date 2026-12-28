@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -701,6 +702,56 @@ func TestPatchSettingsReportsInvalidFieldAndRollsBack(t *testing.T) {
 	}
 	if ok := call(http.MethodPatch, `{"seo_title":"Changed","main_image_quality":90}`); ok.Code != http.StatusOK || !strings.Contains(ok.Body.String(), `"seo_title":"Changed"`) || !strings.Contains(ok.Body.String(), `"main_image_quality":90`) {
 		t.Fatalf("valid patch status = %d, body = %s", ok.Code, ok.Body.String())
+	}
+}
+
+func TestPatchSettingsReturnsOnlyUpdatedGroups(t *testing.T) {
+	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "oneimg.db"), SessionSecret: "test-session-secret", ConfigSecret: "test-config-secret-with-enough-bytes"}
+	router, system := setupTestRouter(t, cfg)
+	token := func(username string, codes ...string) string {
+		t.Helper()
+		user := models.User{Username: username, Password: "unused", Role: models.RoleAdmin, Permission: models.Permission{Codes: codes, Buckets: []int{}}}
+		if err := system.Database.DB.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+		created, err := system.Services.Tokens.Create(user.ID, services.CreateTokenInput{AuthVersion: user.AuthVersion, Name: "settings", Scopes: []string{"settings:read", "settings:write"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.Plain
+	}
+	call := func(token, method, path, body string) (int, map[string]any) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, req)
+		var envelope struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return recorder.Code, envelope.Data
+	}
+
+	full := token("all-settings", models.AllPermissionCodes()...)
+	limited := token("image-settings", "setting:image")
+	if status, _ := call(limited, http.MethodGet, "/api/v1/settings?groups=security", ""); status != http.StatusForbidden {
+		t.Fatalf("read security group = %d", status)
+	}
+	for _, item := range []struct{ token, body, groups string }{
+		{limited, `{"main_image_quality":80}`, "image"},
+		{full, `{"seo_title":"Changed","referer_white_list":"example.com"}`, "security,seo"},
+	} {
+		status, patched := call(item.token, http.MethodPatch, "/api/v1/settings", item.body)
+		if status != http.StatusOK {
+			t.Fatalf("%s = %d", item.body, status)
+		}
+		if _, read := call(item.token, http.MethodGet, "/api/v1/settings?groups="+item.groups, ""); !reflect.DeepEqual(patched, read) {
+			t.Fatalf("%s returned %v, want %v", item.body, patched, read)
+		}
 	}
 }
 

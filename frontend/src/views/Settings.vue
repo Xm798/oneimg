@@ -152,7 +152,7 @@ const save = async () => {
   for (const key of Object.keys(serverErrors)) delete serverErrors[key]
   try {
     const result = fromServer(await api.updateSettings(patch))
-    // 只更新本页能看到的字段；没改动的字段也用服务器的值，以便看到别人刚保存的结果
+    // 响应只含改动所在的分组；组内没改动的字段也用服务器的值，以便看到别人刚保存的结果
     for (const key of keys.value) {
       if (!(key in result)) continue
       saved[key] = clone(result[key]) as never

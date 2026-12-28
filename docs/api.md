@@ -59,7 +59,7 @@ curl -sS "${ONEIMG_URL}/api/v1/upload-options" \
 
 S3/R2 存储的直链域名是存储配置的 `config.public_domain`。`PATCH /api/v1/storage-buckets/{id}` 的 `config` 只需包含要修改的字段，只改域名不需要重新提供凭证，传空字符串表示改回经 OneImg 访问；格式错误或用于其他存储类型时返回 `422`，`errors[].field` 为 `config.public_domain`。系统设置已不再接受 `public_image_domain`，见[升级指南](upgrading.md#升级至-v430-的直链域名)。
 
-`PATCH /api/v1/settings` 只需包含要修改的字段，所有字段在一个事务中保存：任一字段无效时全部不保存，返回 `422`，`errors[].field` 是出错的字段名（与请求体一致，如 `main_image_quality`），`errors[].code` 一般为 `invalid`，默认存储已停用时为 `storage_disabled`。
+`PATCH /api/v1/settings` 只需包含要修改的字段，所有字段在一个事务中保存：任一字段无效时全部不保存，返回 `422`，`errors[].field` 是出错的字段名（与请求体一致，如 `main_image_quality`），`errors[].code` 一般为 `invalid`，默认存储已停用时为 `storage_disabled`。成功时返回本次修改涉及的分组的全部字段，`groups` 列出这些分组；要读取其他分组，使用 `GET /api/v1/settings`。
 
 `GET /api/v1/tags`（需要 `tags:read`）返回全部标签的 `id`、`name` 和 `count`。`count` 是标签在当前用户可见文件中的使用次数：管理员统计全部文件，普通用户只统计自己的文件，未使用的标签为 0。
 
