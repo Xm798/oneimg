@@ -201,6 +201,10 @@ func (s *Server) deleteImage(c *gin.Context) {
 		writeProblem(c, http.StatusConflict, "storage_object_unresolvable", "无法确定图片的文件位置，或另一条记录可能使用同一文件，已保留文件和记录；请按服务器日志中的图片 ID 修正路径或存储配置后重试")
 		return
 	}
+	if errors.Is(err, services.ErrImageChanged) {
+		writeProblem(c, http.StatusConflict, "concurrent_update_conflict", "图片刚被其他操作修改，未删除，请重试")
+		return
+	}
 	if errors.Is(err, services.ErrStorageDelete) {
 		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，数据库记录已保留", err)
 		return

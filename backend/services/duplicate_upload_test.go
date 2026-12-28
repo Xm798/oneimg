@@ -234,6 +234,65 @@ func TestUploadRestoresADuplicateThatLostItsMainObject(t *testing.T) {
 	}
 }
 
+// waitForObjectLock returns once something waits for the lock on key that the test holds.
+func waitForObjectLock(t *testing.T, key string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		objectLocks.Lock()
+		waiting := objectLocks.entries[key] != nil && objectLocks.entries[key].refs > 1
+		objectLocks.Unlock()
+		if waiting {
+			return
+		}
+	}
+	t.Fatalf("nothing waits for the lock on %q", key)
+}
+
+func TestDeleteLocksTheObjectsOfAnImageRestoredMeanwhile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	db := newServiceTestDB(t)
+	bucket := models.Buckets{Id: 1, Name: "local", Type: "default"}
+	if err := db.Create(&bucket).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := models.Image{Url: "/uploads/lost.png", Storage: "default", BucketId: 1}
+	if err := db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	restored := image
+	restored.Url = "/uploads/restored.png"
+	writeAccountingFile(t, "uploads/restored.png", []byte("restored"))
+	oldKeys, err := imageObjectKeys(image, bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKeys, err := imageObjectKeys(restored, bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unlockOld, unlockNew := lockObjects(oldKeys), lockObjects(newKeys)
+	deleted := make(chan error, 1)
+	go func() { deleted <- NewImageService(db).Delete(context.Background(), image.Id) }()
+	waitForObjectLock(t, oldKeys[0])
+	if err := db.Model(&image).Update("url", restored.Url).Error; err != nil {
+		t.Fatal(err)
+	}
+	unlockOld()
+	waitForObjectLock(t, newKeys[0])
+	if _, err := os.Stat("uploads/restored.png"); err != nil {
+		t.Fatalf("object was deleted without its lock: %v", err)
+	}
+	unlockNew()
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("uploads/restored.png"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("restored file: %v, want it deleted", err)
+	}
+	requireImages(t, db, 1)
+}
+
 func TestConcurrentUploadsRestoreALostDuplicateOnce(t *testing.T) {
 	db, original, upload := lostDuplicate(t)
 	var wg sync.WaitGroup

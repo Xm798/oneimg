@@ -161,7 +161,7 @@ unset ONEIMG_TOKEN
 | `403` `protected_user` / `default_storage_protected` | 超级管理员、当前登录用户或内置本地存储受保护，不能这样操作 |
 | `404` `api_not_found` / `resource_not_found` / `image_not_found` / `tag_not_found` / `storage_not_found` / `user_not_found` / `token_not_found` / `passkey_not_found` / `avatar_not_found` | 路径或目标不存在，或已被删除、撤销 |
 | `405` `method_not_allowed` | 接口不支持该 HTTP 方法 |
-| `409` `concurrent_update_conflict` | 用户数据被并发修改，请求未生效；重新读取后重试 |
+| `409` `concurrent_update_conflict` | 用户数据或要删除的图片被并发修改，请求未生效；重新读取后重试 |
 | `409` `storage_config_changed` | 上传期间存储配置被修改或存储桶被删除，文件未保存；确认目标存储后重新上传 |
 | `409` `storage_capacity_exceeded` | 存储桶容量不足，文件未保存；清理文件、提高容量或改用其他存储，直接重试不会成功 |
 | `409` `storage_object_conflict` | 对象名称冲突，文件未保存；可重试，反复出现时核对存储，不使用覆盖写绕过 |

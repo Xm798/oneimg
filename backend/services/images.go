@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"oneimg/backend/database"
@@ -20,6 +21,10 @@ var ErrStorageDelete = errors.New("stored image could not be deleted")
 // ErrObjectUnresolvable means that the location of an image, or of another record
 // that may share its objects, cannot be determined, so that retrying is pointless.
 var ErrObjectUnresolvable = fmt.Errorf("%w: object location cannot be determined", ErrStorageDelete)
+
+// ErrImageChanged means that the objects of an image kept changing during its
+// deletion. Nothing was deleted, and a retry can succeed.
+var ErrImageChanged = errors.New("image changed during its deletion")
 
 type ImageService struct{ db *gorm.DB }
 
@@ -277,25 +282,41 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	s = s.WithContext(ctx)
 	storageTopology.RLock()
 	defer storageTopology.RUnlock()
-	var image models.Image
-	if err := s.db.First(&image, id).Error; err != nil {
+	// An upload can store the image anew while its deletion waits for the locks.
+	for range 3 {
+		if err := s.deleteUnchanged(ctx, id); !errors.Is(err, ErrImageChanged) {
+			return err
+		}
+	}
+	return ErrImageChanged
+}
+
+// deleteUnchanged returns ErrImageChanged when the image has other objects once the
+// locks for those that it had before are held.
+func (s *ImageService) deleteUnchanged(ctx context.Context, id int) error {
+	var before models.Image
+	if err := s.db.First(&before, id).Error; err != nil {
 		return err
 	}
 	var bucket models.Buckets
-	if err := s.db.First(&bucket, image.BucketId).Error; err != nil {
+	if err := s.db.First(&bucket, before.BucketId).Error; err != nil {
 		return err
 	}
 	unlockBucket := lockBucket(bucket.Id, false)
 	defer unlockBucket()
-	keys, err := imageObjectKeys(image, bucket)
+	keys, err := imageObjectKeys(before, bucket)
 	if err != nil {
-		logUnresolvableImages(bucket.Id, image.Id)
+		logUnresolvableImages(bucket.Id, id)
 		return ErrObjectUnresolvable
 	}
 	unlock := lockObjects(keys)
 	defer unlock()
+	var image models.Image
 	if err := s.db.First(&image, id).Error; err != nil {
 		return err
+	}
+	if current, err := imageObjectKeys(image, bucket); err != nil || !slices.Equal(current, keys) {
+		return ErrImageChanged
 	}
 	references, err := findObjectReferences(s.db, bucket, []models.Image{image})
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	"oneimg/backend/utils/storageobject"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestStorageDTOIncludesExactnessAndOptionalFilesystem(t *testing.T) {
@@ -366,6 +367,42 @@ func TestStorageConnectionTestReportsNonConnectionErrors(t *testing.T) {
 				t.Fatalf("response %d %s", recorder.Code, recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestDeleteImageGivesUpWhenItsObjectsKeepChanging(t *testing.T) {
+	t.Chdir(t.TempDir())
+	server, user := setupTestServer(t, 0)
+	db := database.GetDB().DB
+	image := models.Image{Url: "/uploads/0.png", Storage: "default", BucketId: 1, UserId: user.ID}
+	if err := db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	if err := db.Callback().Query().After("gorm:query").Register("test:restore", func(tx *gorm.DB) {
+		if _, single := tx.Statement.Dest.(*models.Image); !single {
+			return
+		}
+		reads++
+		url := fmt.Sprintf("/uploads/%d.png", reads)
+		if err := tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE images SET url = ? WHERE id = ?", url, image.Id).Error; err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/images/"+itoa(image.Id), nil)
+	c.Params = gin.Params{{Key: "id", Value: itoa(image.Id)}}
+	setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+	server.deleteImage(c)
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "concurrent_update_conflict") || reads != 6 {
+		t.Fatalf("response %d %s after %d reads, want a conflict after 6", recorder.Code, recorder.Body.String(), reads)
+	}
+	var kept int64
+	if err := db.Model(&models.Image{}).Where("id = ?", image.Id).Count(&kept).Error; err != nil || kept != 1 {
+		t.Fatalf("records = %d, err = %v, want the record kept", kept, err)
 	}
 }
 

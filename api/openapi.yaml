@@ -308,6 +308,7 @@ paths:
         删除图片记录及其中未被其他记录使用的物理文件。
         存储拒绝删除，或无法确认文件已不存在时返回 502 storage_delete_failed，记录保留，可重试。
         图片的文件位置无法确定，或位置无法确定的另一条记录可能使用同一文件时，返回 409 storage_object_unresolvable，文件和记录保留；修正路径或存储配置前重试不会成功。
+        删除期间图片的文件不断被重新保存时，返回可重试的 409 concurrent_update_conflict，文件和记录保留。
       tags: [Images]
       responses:
         '204': { $ref: '#/components/responses/NoContentResponse' }
