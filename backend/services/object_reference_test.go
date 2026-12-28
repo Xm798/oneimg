@@ -2,12 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
 	"oneimg/backend/models"
+
+	"gorm.io/gorm"
 )
 
 func TestDeleteKeepsObjectSpelledDifferentlyByAnotherRecord(t *testing.T) {
@@ -115,4 +119,97 @@ func TestEverySpellingOfAnObjectIsFound(t *testing.T) {
 
 func objectKeys(image models.Image) []string {
 	return []string{image.Url, image.Thumbnail, image.Poster}
+}
+
+func TestBrokenBucketBlocksOnlyObjectsOfTheSameName(t *testing.T) {
+	backend := s3DeleteBackend(t)
+	db := newServiceTestDB(t)
+	if err := db.Create(&[]models.Buckets{
+		{Id: 2, Name: "broken", Type: "s3", Config: map[string]any{}},
+		{Id: 3, Name: "s3", Type: "s3", Config: backend.config},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	records := []models.Image{
+		{Url: "/old.png", Storage: "s3", BucketId: 2},
+		{Url: "/unrelated.png", Storage: "s3", BucketId: 3},
+		{Url: "//old.png", Storage: "s3", BucketId: 3},
+		{Url: "/last.png", Storage: "s3", BucketId: 3},
+	}
+	if err := db.Create(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range records {
+		backend.put(record.Url)
+	}
+	if err := NewImageService(db).Delete(context.Background(), records[1].Id); err != nil {
+		t.Fatalf("unrelated delete: %v", err)
+	}
+	if err := NewImageService(db).Delete(context.Background(), records[2].Id); !errors.Is(err, ErrStorageDelete) {
+		t.Fatalf("delete of an object that the broken bucket may use = %v, want ErrStorageDelete", err)
+	}
+	var kept *UnresolvableImagesError
+	if err := NewStorageService(db).Delete(context.Background(), 3, true); !errors.As(err, &kept) || kept.Count != 1 {
+		t.Fatalf("purge = %v, want one image kept", err)
+	}
+	requireImages(t, db, 3, records[2].Id)
+	if backend.exists("/unrelated.png") || backend.exists("/last.png") || !backend.exists("//old.png") {
+		t.Fatal("purge must delete exactly the objects that nothing else can use")
+	}
+}
+
+func TestPurgeSkipsImagesWithoutAnObject(t *testing.T) {
+	backend := webdavDeleteBackend(t)
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "dav", Type: "webdav", Config: backend.config}).Error; err != nil {
+		t.Fatal(err)
+	}
+	records := []models.Image{
+		{Url: "/a.png", Storage: "webdav", BucketId: 2},
+		{Url: "x/../a.png", Thumbnail: "/shared.webp", Storage: "webdav", BucketId: 2},
+		{Url: "/b.png", Thumbnail: "shared.webp", Storage: "webdav", BucketId: 2},
+		{Url: "/c.png", Storage: "webdav", BucketId: 2},
+	}
+	if err := db.Create(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"/a.png", "/b.png", "/c.png", "/shared.webp"} {
+		backend.put(key)
+	}
+	service := NewStorageService(db)
+	service.purgeBatchSize = 2
+	for range 2 {
+		var kept *UnresolvableImagesError
+		if err := service.Delete(context.Background(), 2, true); !errors.As(err, &kept) || kept.Count != 2 || !errors.Is(err, ErrStorageDelete) {
+			t.Fatalf("purge = %v, want two images kept", err)
+		}
+		// The first record names the file that the broken one may mean.
+		requireImages(t, db, 2, records[0].Id, records[1].Id)
+		if !backend.exists("/a.png") || backend.exists("/b.png") || backend.exists("/c.png") || !backend.exists("/shared.webp") {
+			t.Fatal("purge must keep the objects of kept images and delete the rest")
+		}
+	}
+	if err := db.Model(&records[1]).Update("url", "/a.png").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Delete(context.Background(), 2, true); err != nil {
+		t.Fatalf("purge after the repair: %v", err)
+	}
+	if backend.exists("/a.png") || backend.exists("/shared.webp") {
+		t.Fatal("objects left behind")
+	}
+}
+
+func requireImages(t *testing.T, db *gorm.DB, bucketID int, want ...int) {
+	t.Helper()
+	var ids []int
+	if err := db.Model(&models.Image{}).Where("bucket_id = ?", bucketID).Order("id").Pluck("id", &ids).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("images = %v, want %v", ids, want)
+	}
+	if err := db.First(&models.Buckets{}, bucketID).Error; err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
 }

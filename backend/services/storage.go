@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"slices"
 	"strings"
@@ -40,6 +41,19 @@ type StorageDomainError struct {
 }
 
 func (e *StorageDomainError) Error() string { return e.Message }
+
+// UnresolvableImagesError reports how many images a finished purge kept, with
+// their bucket, because it could not tell which objects are theirs alone. The
+// server log names them.
+type UnresolvableImagesError struct {
+	Count int64
+}
+
+func (e *UnresolvableImagesError) Error() string {
+	return fmt.Sprintf("purge kept %d images whose objects cannot be determined", e.Count)
+}
+
+func (e *UnresolvableImagesError) Unwrap() error { return ErrStorageDelete }
 
 type FilesystemMetrics struct {
 	TotalBytes     uint64
@@ -437,11 +451,22 @@ func (s *StorageService) purgeBucket(ctx context.Context, id int) error {
 			return err
 		}
 	}
-	return resume(s.deleteBucketRecords)
+	return resume(func(bucket models.Buckets) error {
+		// Uploads are refused, so what is left are the images that batches skipped.
+		var kept int64
+		if err := s.db.Model(&models.Image{}).Where("bucket_id = ?", id).Count(&kept).Error; err != nil {
+			return err
+		}
+		if kept > 0 {
+			return &UnresolvableImagesError{Count: kept}
+		}
+		return s.deleteBucketRecords(bucket)
+	})
 }
 
 // purgeBatch deletes the next images of bucket after afterID. It returns the last
-// image that it handled and whether none are left.
+// image that it handled and whether none are left. Images whose objects cannot be
+// determined stay, and count as users of the objects that they share.
 func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, afterID int) (lastID int, done bool, err error) {
 	var images []models.Image
 	if err := s.db.Where("bucket_id = ? AND id > ?", bucket.Id, afterID).Order("id ASC").Limit(s.purgeBatchSize).Find(&images).Error; err != nil {
@@ -452,17 +477,21 @@ func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, 
 	}
 	lastID = images[len(images)-1].Id
 
-	batchKeys := make([]string, 0, len(images)*3)
-	lastUse := make(map[string]int, len(images)*3)
-	for i, img := range images {
-		keys, err := imageObjectKeys(img, bucket)
+	keysOf := make(map[int][]string, len(images))
+	var batchKeys []string
+	var unresolvable []int
+	images = slices.DeleteFunc(images, func(image models.Image) bool {
+		keys, err := imageObjectKeys(image, bucket)
 		if err != nil {
-			return afterID, false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+			unresolvable = append(unresolvable, image.Id)
+			return true
 		}
+		keysOf[image.Id] = keys
 		batchKeys = append(batchKeys, keys...)
-		for _, key := range keys {
-			lastUse[key] = i
-		}
+		return false
+	})
+	if len(unresolvable) > 0 {
+		log.Printf("无法确定存储 %d 中图片 %v 的文件位置，已保留其文件和记录", bucket.Id, unresolvable)
 	}
 
 	unlock := lockObjects(batchKeys)
@@ -472,8 +501,22 @@ func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, 
 	if err != nil {
 		return afterID, false, err
 	}
-	if blocker, blocked := references.blocker(batchKeys); blocked {
-		return afterID, false, fmt.Errorf("%w: record %d may use the same object", ErrStorageDelete, blocker)
+	// A kept image goes on using its objects.
+	images = slices.DeleteFunc(images, func(image models.Image) bool {
+		blocker, blocked := references.blocker(keysOf[image.Id])
+		if blocked {
+			logUnclearReference(image.Id, blocker)
+			for _, key := range keysOf[image.Id] {
+				references.used[key] = true
+			}
+		}
+		return blocked
+	})
+	lastUse := make(map[string]int, len(batchKeys))
+	for i, image := range images {
+		for _, key := range keysOf[image.Id] {
+			lastUse[key] = i
+		}
 	}
 
 	stores := bucketStores{}
