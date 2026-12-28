@@ -1,15 +1,44 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+
+	"oneimg/backend/config"
+	"oneimg/backend/database"
+	"oneimg/backend/models"
+	"oneimg/backend/services"
 )
+
+const runMainEnv = "ONEIMG_TEST_RUN_MAIN"
+
+// TestMain lets tests run the real main() in a child process, where it can exit and receive signals.
+func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 type pipeAddr string
 
@@ -223,5 +252,260 @@ func TestServeGracefullyDrainsInFlightRequestBeforeClosingDB(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 2 || events[0] != "handler_done" || events[1] != "db_closed" {
 		t.Fatalf("shutdown event order = %v, want [handler_done db_closed]", events)
+	}
+}
+
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	// Setenv registers the restore; the dotenv loader only fills variables that are absent.
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeEnvFile(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data", ".env"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckHealthFollowsServerPort(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const closedPort = "1"
+
+	for _, tc := range []struct {
+		name, file, env string
+		status          int
+		healthy         bool
+	}{
+		{name: "port from data/.env", file: port, status: http.StatusOK, healthy: true},
+		{name: "environment overrides data/.env", file: closedPort, env: port, status: http.StatusOK, healthy: true},
+		{name: "environment without a file", env: port, status: http.StatusOK, healthy: true},
+		{name: "unavailable server", file: port, status: http.StatusServiceUnavailable},
+		{name: "nothing listening", file: closedPort, status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			for _, key := range []string{"ONEIMG_ENV_FILE", "PORT", "SERVER_PORT"} {
+				unsetEnv(t, key)
+			}
+			if tc.file != "" {
+				writeEnvFile(t, dir, "SERVER_PORT="+tc.file+"\n")
+			}
+			if tc.env != "" {
+				t.Setenv("SERVER_PORT", tc.env)
+			}
+			status = tc.status
+			if err := checkHealth(); (err == nil) != tc.healthy {
+				t.Fatalf("checkHealth() = %v, want healthy = %v", err, tc.healthy)
+			}
+			if tc.file == "" {
+				if _, err := os.Stat(filepath.Join(dir, "data")); !os.IsNotExist(err) {
+					t.Fatalf("health check created configuration: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func mainCommand(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = dir
+	cmd.Env = []string{runMainEnv + "=1", "PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + os.TempDir()}
+	return cmd
+}
+
+func assertNoWAL(t *testing.T, dbPath string) {
+	t.Helper()
+	if info, err := os.Stat(dbPath + "-wal"); err == nil && info.Size() > 0 {
+		t.Fatalf("WAL holds %d bytes after exit", info.Size())
+	} else if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func encodedPNG(t *testing.T, size int) []byte {
+	t.Helper()
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, size, size))); err != nil {
+		t.Fatal(err)
+	}
+	return encoded.Bytes()
+}
+
+func TestImportAndTerminatedServerLeaveNoPendingWork(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "data", "data.db")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := ln.Addr().String()
+	_, port, _ := net.SplitHostPort(address)
+	_ = ln.Close()
+	const secret = "main-test-config-secret"
+	writeEnvFile(t, dir, "SERVER_PORT="+port+"\nSESSION_SECRET=main-test-session\nCONFIG_SECRET="+secret+"\n")
+	if err := os.MkdirAll(filepath.Join(dir, "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "uploads", "existing.png"), encodedPNG(t, 8), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if output, err := mainCommand(dir, "import-local").CombinedOutput(); err != nil {
+		t.Fatalf("import-local: %v\n%s", err, output)
+	}
+	assertNoWAL(t, dbPath)
+
+	db, err := database.Open(&config.Config{SqlitePath: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	countImages := func(db *database.Database) (count int64) {
+		t.Helper()
+		if err := db.DB.Model(&models.Image{}).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if count := countImages(db); count != 1 {
+		t.Fatalf("imported images = %d, want 1", count)
+	}
+	if err := db.DB.Model(&models.User{}).Where("id = ?", models.SuperAdminID).Update("password_change_required", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	var admin models.User
+	if err := db.DB.First(&admin, models.SuperAdminID).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := services.NewTokenService(db.DB, secret).Create(admin.ID, services.CreateTokenInput{AuthVersion: admin.AuthVersion, Name: "upload", Scopes: []string{"images:write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	server := mainCommand(dir)
+	server.Stdout, server.Stderr = &output, &output
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- server.Wait() }()
+	t.Cleanup(func() { _ = server.Process.Kill() })
+	healthy := false
+	for deadline := time.Now().Add(30 * time.Second); !healthy && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		healthy = mainCommand(dir, "healthcheck").Run() == nil
+	}
+	if !healthy {
+		t.Fatal("server did not become healthy")
+	}
+
+	body, bodyWriter := io.Pipe()
+	form := multipart.NewWriter(bodyWriter)
+	request, err := http.NewRequest(http.MethodPost, "http://"+address+"/api/v1/images", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	request.Header.Set("Authorization", "Bearer "+token.Plain)
+	request.Header.Set("Expect", "100-continue")
+	// The server answers 100 when the handler starts reading the body.
+	reading := make(chan struct{})
+	request = request.WithContext(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{Got100Continue: func() { close(reading) }}))
+	type result struct {
+		status int
+		body   []byte
+		err    error
+	}
+	uploaded := make(chan result, 1)
+	go func() {
+		client := &http.Client{Transport: &http.Transport{ExpectContinueTimeout: 30 * time.Second}, Timeout: 60 * time.Second}
+		response, err := client.Do(request)
+		if err != nil {
+			uploaded <- result{err: err}
+			return
+		}
+		defer response.Body.Close()
+		content, err := io.ReadAll(response.Body)
+		uploaded <- result{response.StatusCode, content, err}
+	}()
+	select {
+	case <-reading:
+	case got := <-uploaded:
+		t.Fatalf("upload ended before its body was sent: %d %s %v", got.status, got.body, got.err)
+	}
+
+	if err := server.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	stoppedListening := false
+	for deadline := time.Now().Add(10 * time.Second); !stoppedListening && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		conn, err := net.Dial("tcp", address)
+		if stoppedListening = err != nil; !stoppedListening {
+			_ = conn.Close()
+		}
+	}
+	if !stoppedListening {
+		t.Fatal("server kept accepting connections after SIGTERM")
+	}
+
+	part, err := form.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="images"; filename="slow.png"`},
+		"Content-Type":        {"image/png"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(encodedPNG(t, 24)); err != nil {
+		t.Fatal(err)
+	}
+	_ = form.Close()
+	_ = bodyWriter.Close()
+
+	got := <-uploaded
+	var envelope struct {
+		Data struct {
+			Files []struct{ Success bool }
+		}
+	}
+	if got.err != nil || got.status != http.StatusOK || json.Unmarshal(got.body, &envelope) != nil || len(envelope.Data.Files) != 1 || !envelope.Data.Files[0].Success {
+		t.Fatalf("upload during shutdown = %d %s %v", got.status, got.body, got.err)
+	}
+	if err := <-exited; err != nil {
+		t.Fatalf("server exit: %v\n%s", err, output.String())
+	}
+	if strings.Contains(output.String(), secret) {
+		t.Fatal("startup log exposed CONFIG_SECRET")
+	}
+	assertNoWAL(t, dbPath)
+
+	db, err = database.Open(&config.Config{SqlitePath: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if count := countImages(db); count != 2 {
+		t.Fatalf("images after shutdown = %d, want 2", count)
 	}
 }

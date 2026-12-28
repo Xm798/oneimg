@@ -71,15 +71,30 @@ func (c *Config) loadDatabaseEnvironment() error {
 	return nil
 }
 
-// LoadMigration reads existing configuration without creating files or secrets.
-func LoadMigration() (*Config, error) {
+func loadExistingEnv() error {
 	path := envFilePath()
 	if _, err := os.Stat(path); err == nil {
 		if err := godotenv.Load(path); err != nil {
-			return nil, errors.New("cannot load existing environment file")
+			return errors.New("cannot load existing environment file")
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, errors.New("cannot inspect environment file")
+		return errors.New("cannot inspect environment file")
+	}
+	return nil
+}
+
+// LoadServerPort resolves the listening port without creating files or secrets.
+func LoadServerPort() (string, error) {
+	if err := loadExistingEnv(); err != nil {
+		return "", err
+	}
+	return serverPort(), nil
+}
+
+// LoadMigration reads existing configuration without creating files or secrets.
+func LoadMigration() (*Config, error) {
+	if err := loadExistingEnv(); err != nil {
+		return nil, err
 	}
 	c := &Config{SqlitePath: getEnv("SQLITE_PATH", "./data/data.db"), ConfigSecret: strings.TrimSpace(os.Getenv("CONFIG_SECRET"))}
 	if err := c.loadDatabaseEnvironment(); err != nil {

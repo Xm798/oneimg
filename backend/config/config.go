@@ -188,7 +188,7 @@ func NewConfig() {
 	}
 
 	// 3. 解析配置项
-	port := getEnv("SERVER_PORT", getEnv("PORT", "8080"))
+	port := serverPort()
 	appURL := getEnv("APP_URL", "http://localhost:"+port)
 
 	// SQLite 配置
@@ -241,6 +241,10 @@ func NewConfig() {
 	}
 
 	log.Println("✅ 配置初始化完成")
+}
+
+func serverPort() string {
+	return getEnv("SERVER_PORT", getEnv("PORT", "8080"))
 }
 
 func processLimit(key string, maximum int) (int, error) {

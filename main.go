@@ -8,6 +8,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"oneimg/backend/app"
+	"oneimg/backend/config"
 	"oneimg/backend/routes"
 	"oneimg/backend/utils/dbmigrate"
 	"oneimg/backend/utils/localimport"
@@ -75,9 +77,36 @@ func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, gra
 	return runErr
 }
 
+// checkHealth resolves the port the same way the server does, so the container
+// health check follows SERVER_PORT from both the environment and data/.env.
+func checkHealth() error {
+	port, err := config.LoadServerPort()
+	if err != nil {
+		return err
+	}
+	// Shorter than the HEALTHCHECK timeout in the Dockerfile, so the reason reaches the health log.
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %s", resp.Status)
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "db-migrate" {
 		os.Exit(dbmigrate.RunCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := checkHealth(); err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	system := app.Init()
 
@@ -99,6 +128,6 @@ func main() {
 	srv := newHTTPServer(":"+port, r)
 	log.Printf("Server starting on :%s", port)
 	if err := serveGracefully(ctx, srv, nil, 30*time.Second, system.Database.Close); err != nil {
-		log.Fatal("Failed to start server:", err)
+		log.Fatalf("Server stopped: %v", err)
 	}
 }
