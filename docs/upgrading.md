@@ -303,7 +303,7 @@ SQLite 默认启用 WAL 模式，并发写入时最多等待 5 秒，减少 `dat
 - 新增免认证的 `GET` / `HEAD /healthz`：数据库可用返回 `200`，不可用返回 `503`，不含其他信息。镜像新增 `HEALTHCHECK`，端口跟随 `SERVER_PORT`（包括写在 `data/.env` 中的值）。
 - 收到停止信号后，应用最多等待 30 秒让进行中的请求完成。Docker 默认 10 秒后强制结束容器，**已有的 `docker-compose.yml` 需在 `oneimg` 服务下添加 `stop_grace_period: 40s`**，`docker run` 使用 `--stop-timeout 40`，见[健康检查与停止](deployment.md#健康检查与停止)。
 - 容器启动时只修改属主不匹配的文件，不跟随符号链接。
-- `import-local` 只能导入本地存储，并跳过符号链接。此前用 `--bucket-id` 登记到远端存储的本地图片仍可正常访问和删除，无需处理。
+- `import-local` 只能导入本地存储，并跳过符号链接。此前用 `--bucket-id` 登记到远端存储的本地图片仍可正常访问和删除，无需处理；删除这类图片时，仍被其他记录使用的本地文件现在会保留，此前可能被一并删除。
 - `seo_icon` 只接受空值、站内路径和 `http(s)` 地址，其他值返回 `422 validation_error`；已保存的值不变。
 
 ### 升级至 v4.5.2 之后版本的存储客户端
