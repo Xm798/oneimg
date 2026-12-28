@@ -753,3 +753,42 @@ func TestImageStoragesIncludesUnavailableUploadTargets(t *testing.T) {
 		t.Fatalf("admin storage ids = %v, want [2 3 5]", ids)
 	}
 }
+
+func TestGetRecordsQueryCountIsIndependentOfImageCount(t *testing.T) {
+	db := newServiceTestDB(t)
+	user := createServiceTestUser(t, db, "owner", "password", models.RoleUser)
+	if err := db.Create(&models.Settings{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, name := range []string{"a", "b", "c"} {
+		image := models.Image{Url: "/uploads/" + name + ".png", FileName: name + ".png", Storage: "default", BucketId: 1, UserId: user.ID}
+		if err := db.Create(&image).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, image.Id)
+	}
+	queries := 0
+	if err := db.Callback().Query().After("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }); err != nil {
+		t.Fatal(err)
+	}
+	images := NewImageService(db)
+
+	single, err := images.GetRecords(ids[:1])
+	if err != nil || len(single) != 1 {
+		t.Fatal(len(single), err)
+	}
+	perImage := queries
+	queries = 0
+	// A batch repeats an ID when it contains the same file twice.
+	records, err := images.GetRecords([]int{ids[0], ids[1], ids[0], ids[2], 9999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queries != perImage {
+		t.Errorf("%d queries for three images, %d for one", queries, perImage)
+	}
+	if len(records) != 3 || records[ids[1]].Image.FileName != "b.png" || records[ids[1]].UploaderRole != models.RoleUser {
+		t.Fatalf("records = %+v", records)
+	}
+}

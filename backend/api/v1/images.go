@@ -182,7 +182,7 @@ func (s *Server) deleteImage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := s.svc(c).Images.Get(id)
+	found, err := s.svc(c).Images.GetMany([]int{id})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
 		return
@@ -192,7 +192,7 @@ func (s *Server) deleteImage(c *gin.Context) {
 		return
 	}
 	principal, _ := principalFrom(c)
-	if !services.CanAccessImage(*principal.User, item.Image, "image:delete") {
+	if !services.CanAccessImage(*principal.User, found[0], "image:delete") {
 		writeProblem(c, http.StatusForbidden, "image_delete_denied", "无权删除该图片")
 		return
 	}
@@ -220,7 +220,7 @@ func (s *Server) changeSingleImageTag(c *gin.Context, add bool) {
 	if !ok {
 		return
 	}
-	item, err := s.svc(c).Images.Get(imageID)
+	found, err := s.svc(c).Images.GetMany([]int{imageID})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
 		return
@@ -234,7 +234,7 @@ func (s *Server) changeSingleImageTag(c *gin.Context, add bool) {
 	if add {
 		permission = "image:tag:add"
 	}
-	if !services.CanAccessImage(*principal.User, item.Image, permission) {
+	if !services.CanAccessImage(*principal.User, found[0], permission) {
 		writeProblem(c, http.StatusForbidden, "image_tag_denied", "无权修改图片标签")
 		return
 	}
@@ -413,6 +413,16 @@ func (s *Server) uploadImages(c *gin.Context) {
 		writeInternalProblem(c, "upload_failed", "无法处理上传批次", err)
 		return
 	}
+	uploaded := make([]int, 0, len(results))
+	for _, result := range results {
+		if result.Error == nil {
+			uploaded = append(uploaded, result.ImageID)
+		}
+	}
+	records, err := s.svc(c).Images.GetRecords(uploaded)
+	if err != nil {
+		logFailure(c, "internal error", "image_read_failed", err, redactError)
+	}
 	items := make([]uploadFileDTO, 0, len(results))
 	succeeded := 0
 	for _, result := range results {
@@ -424,8 +434,8 @@ func (s *Server) uploadImages(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{Code: code, Detail: detail}
 		} else {
-			record, readErr := s.svc(c).Images.Get(result.ImageID)
-			if readErr != nil {
+			record, ok := records[result.ImageID]
+			if !ok {
 				dto.Error = &struct {
 					Code   string `json:"code"`
 					Detail string `json:"detail"`

@@ -162,6 +162,23 @@ func (s *ImageService) Get(id int) (ImageRecord, error) {
 	return items[0], nil
 }
 
+// GetRecords returns the records that exist, keyed by image ID.
+func (s *ImageService) GetRecords(ids []int) (map[int]ImageRecord, error) {
+	var images []models.Image
+	if err := s.db.Where("id IN ?", uniqueInts(ids)).Find(&images).Error; err != nil {
+		return nil, err
+	}
+	records, err := s.attachMetadata(images)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[int]ImageRecord, len(records))
+	for _, record := range records {
+		result[record.Image.Id] = record
+	}
+	return result, nil
+}
+
 func (s *ImageService) GetMany(ids []int) ([]models.Image, error) {
 	items := make([]models.Image, 0)
 	err := s.db.Where("id IN ?", uniqueInts(ids)).Find(&items).Error
