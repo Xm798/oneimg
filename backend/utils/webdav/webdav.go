@@ -212,8 +212,6 @@ func (c *WebDAVClient) WebDAVMkdirAll(ctx context.Context, dirPath string) error
 		statusCode := resp.StatusCode
 		DrainAndClose(resp.Body)
 
-		log.Printf("创建目录 %s 响应状态码：%d", currentPath, statusCode)
-
 		// 兼容更多状态码：201=创建成功，405=已存在，204=无内容（部分服务器返回）
 		if statusCode != 201 && statusCode != 405 && statusCode != 204 {
 			return fmt.Errorf("创建目录 %s 失败：%w", currentPath, StatusError(statusCode))

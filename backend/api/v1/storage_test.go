@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
@@ -111,23 +113,39 @@ func TestStorageFailuresLogTheirCauseOnce(t *testing.T) {
 	if err := db.Create(&models.Buckets{Id: 2, Name: "remote", Type: "s3", Config: config}).Error; err != nil {
 		t.Fatal(err)
 	}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" {
+			w.WriteHeader(http.StatusMultiStatus)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer gateway.Close()
+	if err := db.Create(&models.Buckets{Id: 3, Name: "gateway", Type: "webdav", Config: map[string]any{"webdav_url": gateway.URL}}).Error; err != nil {
+		t.Fatal(err)
+	}
 	image := models.Image{Url: "/uploads/a.png", FileName: "a.png", MimeType: "image/png", Storage: "s3", BucketId: 2, UserId: user.ID, Width: 1, Height: 1}
 	if err := db.Create(&image).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	var form bytes.Buffer
-	writer := multipart.NewWriter(&form)
-	part, err := writer.CreatePart(textproto.MIMEHeader{
-		"Content-Disposition": {`form-data; name="images"; filename="new.png"`},
-		"Content-Type":        {"image/png"},
-	})
-	if err != nil {
-		t.Fatal(err)
+	uploadForm := func(bucketID string) (string, []byte) {
+		var form bytes.Buffer
+		writer := multipart.NewWriter(&form)
+		part, err := writer.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="images"; filename="new.png"`},
+			"Content-Type":        {"image/png"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(testPNGBytes(t, 8, 8))
+		_ = writer.WriteField("bucket_id", bucketID)
+		_ = writer.Close()
+		return writer.FormDataContentType(), form.Bytes()
 	}
-	_, _ = part.Write(testPNGBytes(t, 8, 8))
-	_ = writer.WriteField("bucket_id", "2")
-	_ = writer.Close()
+	rejectedType, rejectedForm := uploadForm("2")
+	uncertainType, uncertainForm := uploadForm("3")
 	connection, err := json.Marshal(map[string]any{"name": "remote", "type": "s3", "config": config})
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +161,8 @@ func TestStorageFailuresLogTheirCauseOnce(t *testing.T) {
 		code, cause               string
 	}{
 		{"connection test", http.MethodPost, "application/json", connection, server.testStorageConnection, 0, http.StatusBadGateway, "storage_connection_failed", "PutObject AccessDenied HTTP 403"},
-		{"upload", http.MethodPost, writer.FormDataContentType(), form.Bytes(), server.uploadImages, 0, http.StatusOK, "file_upload_failed", "PutObject AccessDenied HTTP 403"},
+		{"rejected upload", http.MethodPost, rejectedType, rejectedForm, server.uploadImages, 0, http.StatusOK, "file_upload_failed", "PutObject AccessDenied HTTP 403"},
+		{"upload with uncertain outcome", http.MethodPost, uncertainType, uncertainForm, server.uploadImages, 0, http.StatusOK, "file_upload_failed", "HTTP 502"},
 		{"delete image", http.MethodDelete, "", nil, server.deleteImage, image.Id, http.StatusBadGateway, "storage_delete_failed", "DeleteObject AccessDenied HTTP 403"},
 		{"purge storage", http.MethodDelete, "", nil, server.deleteStorage, 2, http.StatusBadGateway, "storage_delete_failed", "DeleteObject AccessDenied HTTP 403"},
 	} {
@@ -160,6 +179,68 @@ func TestStorageFailuresLogTheirCauseOnce(t *testing.T) {
 				t.Fatalf("response %d %s", recorder.Code, recorder.Body.String())
 			}
 			if logged := logs.String(); strings.Count(logged, tc.cause) != 1 || !strings.Contains(logged, "code="+tc.code) || strings.Contains(logged, "private") || strings.Contains(logged, upstream.URL) {
+				t.Fatalf("log = %q", logged)
+			}
+		})
+	}
+}
+
+func TestStorageConnectionTestExplainsFailure(t *testing.T) {
+	server, user := setupTestServer(t, 0)
+	const unsupported = "存储服务器不支持“仅在文件不存在时写入”，无法用于上传"
+	for _, tc := range []struct {
+		name, storageType string
+		put               http.HandlerFunc
+		timeout           time.Duration
+		status            int
+		code, detail      string
+		cause             string
+	}{
+		{"WebDAV ignores the condition", "webdav", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}, time.Minute, http.StatusBadGateway, "storage_connection_failed", unsupported, "storage does not support conditional creation"},
+		{"S3 refuses the condition", "s3", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte("<Error><Code>NotImplemented</Code></Error>"))
+		}, time.Minute, http.StatusBadGateway, "storage_connection_failed", unsupported, "PutObject NotImplemented HTTP 501"},
+		{"rejected write", "webdav", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		}, time.Minute, http.StatusBadGateway, "storage_connection_failed", "存储连接测试失败", "HTTP 403"},
+		{"timeout", "webdav", func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}, 200 * time.Millisecond, http.StatusGatewayTimeout, "storage_connection_timeout", "存储连接测试超时", "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					tc.put(w, r)
+				}
+			}))
+			defer upstream.Close()
+			body, err := json.Marshal(map[string]any{"name": "remote", "type": tc.storageType, "config": map[string]any{
+				"webdav_url": upstream.URL, "webdav_user": "u", "webdav_pass": "p", "s3_endpoint": upstream.URL, "s3_bucket": "b", "s3_access_key": "ak", "s3_secret_key": "sk",
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.timeout)
+			defer cancel()
+			logs := captureLog(t)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/storage-connection-tests", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+			server.testStorageConnection(c)
+			var problem Problem
+			if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+				t.Fatal(err)
+			}
+			if recorder.Code != tc.status || problem.Code != tc.code || problem.Detail != tc.detail {
+				t.Fatalf("response %d %+v", recorder.Code, problem)
+			}
+			if logged := logs.String(); strings.Count(logged, "\n") != 1 || !strings.Contains(logged, "code="+tc.code+" err="+tc.cause+"\n") {
 				t.Fatalf("log = %q", logged)
 			}
 		})

@@ -185,6 +185,7 @@ func (s *Server) testStorageConnection(c *gin.Context) {
 	detail, err := s.svc(c).Storage.TestConnection(ctx, *actor, services.StorageInput{Name: input.Name, Type: input.Type, CapacityBytes: input.CapacityBytes, Config: input.Config}, input.ID)
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.Header("Retry-After", "5")
+		logStorageFailure(c, "storage_connection_timeout", err)
 		writeProblem(c, http.StatusGatewayTimeout, "storage_connection_timeout", "存储连接测试超时")
 		return
 	}
@@ -244,6 +245,7 @@ func handleStorageError(c *gin.Context, err error) bool {
 	case errors.Is(err, services.ErrStorageTypeInvalid), errors.Is(err, services.ErrStorageConfigInvalid), errors.Is(err, services.ErrStorageCapacity):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "存储配置无效")
 	case errors.Is(err, context.DeadlineExceeded):
+		logStorageFailure(c, "storage_delete_timeout", err)
 		writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "存储清理超时，已完成批次的清理结果已保存，可重试删除操作继续完成")
 	case errors.Is(err, services.ErrStorageDelete):
 		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作", err)

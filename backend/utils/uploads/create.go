@@ -62,7 +62,8 @@ attempts:
 		}
 		if err != nil {
 			if errors.Is(err, storageobject.ErrOutcomeUncertain) {
-				logUncertainObject(err, bucket.Id, key)
+				// The caller logs why the upload failed.
+				log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q", bucket.Id, key)
 			}
 			return nil, err
 		}
@@ -96,7 +97,7 @@ attempts:
 				RemoveCreatedObjects(store, bucket.Id, result.CreatedObjects)
 				continue attempts
 			case errors.Is(err, storageobject.ErrOutcomeUncertain):
-				logUncertainObject(err, bucket.Id, derived.key)
+				log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q cause=%q", bucket.Id, derived.key, storage.FailureCause(err))
 			default:
 				log.Printf("%s写入失败 bucket=%d key=%q cause=%q", derived.label, bucket.Id, derived.key, storage.FailureCause(err))
 			}
@@ -123,8 +124,4 @@ func RemoveCreatedObjects(store storage.Store, bucketID int, objects []interface
 			log.Printf("对象清理失败，需核查孤儿对象 bucket=%d key=%q cause=%q", bucketID, object.Key, storage.FailureCause(err))
 		}
 	}
-}
-
-func logUncertainObject(err error, bucket int, key string) {
-	log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q cause=%q", bucket, key, storage.FailureCause(err))
 }
