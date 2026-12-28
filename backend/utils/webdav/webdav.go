@@ -299,7 +299,12 @@ func (c *WebDAVClient) WebDAVCreate(ctx context.Context, rawPath string, body io
 	case http.StatusOK, http.StatusNoContent:
 		return errors.Join(storageobject.ErrConditionalUnsupported, storageobject.ErrOutcomeUncertain)
 	default:
-		return fmt.Errorf("conditional WebDAV create failed: status %d", resp.StatusCode)
+		err := fmt.Errorf("conditional WebDAV create failed: status %d", resp.StatusCode)
+		// A gateway can report 5xx after the backend has already stored the object.
+		if resp.StatusCode >= http.StatusInternalServerError {
+			return errors.Join(storageobject.ErrOutcomeUncertain, err)
+		}
+		return err
 	}
 }
 

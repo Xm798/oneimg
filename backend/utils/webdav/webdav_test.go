@@ -58,7 +58,7 @@ func TestConditionalCreateAndEncodedHistoricalPaths(t *testing.T) {
 	for _, test := range []struct {
 		status int
 		err    error
-	}{{201, nil}, {412, storageobject.ErrConflict}, {204, storageobject.ErrConditionalUnsupported}} {
+	}{{201, nil}, {412, storageobject.ErrConflict}, {204, storageobject.ErrConditionalUnsupported}, {504, storageobject.ErrOutcomeUncertain}} {
 		status = test.status
 		err := c.WebDAVCreate(context.Background(), `/name"#?%2F.png`, bytes.NewReader([]byte("data")))
 		if !errors.Is(err, test.err) {
