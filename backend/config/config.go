@@ -202,6 +202,9 @@ func NewConfig() {
 	sessionSecret := getEnv("SESSION_SECRET", generateRandomSecret(32))
 	// CONFIG_SECRET 不能使用未持久化的随机值，否则加密数据会在重启后失效。
 	configSecret := strings.TrimSpace(os.Getenv("CONFIG_SECRET"))
+	if configSecret == "" {
+		log.Println("⚠️ CONFIG_SECRET 未设置：个人 Token、Passkey 和加密的存储凭据均不可用。从旧版本升级时，请将其设为原 SESSION_SECRET 的值，见升级指南「密钥与凭据」")
+	}
 	passkeyRPID := strings.TrimSpace(getEnv("PASSKEY_RP_ID", ""))
 	passkeyOrigins := splitCommaSeparated(getEnv("PASSKEY_ORIGINS", ""))
 	passkeyRPName := strings.TrimSpace(getEnv("PASSKEY_RP_NAME", "OneImg"))

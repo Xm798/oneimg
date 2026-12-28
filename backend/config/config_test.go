@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/joho/godotenv"
@@ -112,9 +115,27 @@ func TestNewConfigDoesNotInventEphemeralConfigSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
 	NewConfig()
 	if App.ConfigSecret != "" {
 		t.Fatal("missing CONFIG_SECRET was replaced by an ephemeral secret")
+	}
+	if !strings.Contains(logged.String(), "CONFIG_SECRET 未设置") {
+		t.Fatalf("missing CONFIG_SECRET was not reported: %q", logged.String())
+	}
+	if strings.Contains(logged.String(), App.SessionSecret) {
+		t.Fatal("startup log exposed SESSION_SECRET")
+	}
+
+	logged.Reset()
+	t.Setenv("CONFIG_SECRET", "configured-secret")
+	NewConfig()
+	if strings.Contains(logged.String(), "CONFIG_SECRET") || strings.Contains(logged.String(), "configured-secret") {
+		t.Fatalf("configured CONFIG_SECRET was reported: %q", logged.String())
 	}
 }
 
