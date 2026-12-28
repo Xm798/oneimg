@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiFetch } from '@/api/client.ts'
+import { api, ApiError } from '@/api/client.ts'
 import { confirm } from '@/components/ui/confirm'
 import { toast } from '@/components/ui/toast'
 import { clearSession } from '@/composables/useSession'
@@ -21,9 +21,10 @@ export const useLogout = () => {
     })) return
     pending.value = true
     try {
-      const response = await apiFetch('/api/v1/auth/logout', { method: 'POST' })
-      // 401 说明会话已经失效，同样按已退出处理
-      if (!response.ok && response.status !== 401) throw new Error(`退出登录失败：${response.status}`)
+      await api.logout().catch(error => {
+        // 401 说明会话已经失效，同样按已退出处理
+        if (!(error instanceof ApiError && error.problem.status === 401)) throw error
+      })
       clearSession()
       toast.success('已退出登录')
       await router.push('/login')

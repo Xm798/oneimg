@@ -134,18 +134,6 @@ generatedClient.interceptors.request.use(request => {
 
 export { generatedClient }
 
-export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers)
-  const method = (init.method || 'GET').toUpperCase()
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    const token = csrfToken()
-    if (token) headers.set('X-OneImg-CSRF', token)
-  }
-  let target = typeof input === 'string' ? input : input.toString()
-  if (target.startsWith('/api/v1/')) target = `${baseURL}${target}`
-  return fetch(target, { ...init, headers, credentials: 'include' })
-}
-
 function parseQueryParams<T extends Record<string, unknown>>(query: string): T | undefined {
   if (!query) return undefined
   const params = new URLSearchParams(query)

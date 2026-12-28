@@ -1,5 +1,5 @@
 import { reactive, readonly } from 'vue'
-import { apiFetch } from '@/api/client.ts'
+import { api, errorMessage } from '@/api/client.ts'
 import { toast } from '@/components/ui/toast'
 
 /** 默认站点名称；管理员在系统设置里改过名称时，品牌区下方仍注明 OneImg */
@@ -57,11 +57,8 @@ let failureNotified = false
 export const loadSiteConfig = () => {
   loading ??= (async () => {
     try {
-      const response = await apiFetch('/api/v1/public/config')
-      if (!response.ok) throw new Error(`请求失败：${response.status} ${response.statusText}`)
-      const result = await response.json()
-      const data = result?.data?.site
-      if (!data) throw new Error(result?.detail || '获取站点信息失败：无数据')
+      const data = (await api.getPublicConfig()).site as Record<string, string> | undefined
+      if (!data) throw new Error('public config has no site data')
       Object.assign(site, {
         title: data.title || site.title,
         description: data.description || '',
@@ -76,7 +73,7 @@ export const loadSiteConfig = () => {
     } catch (error) {
       loading = null
       console.error('获取站点信息失败:', error)
-      if (!failureNotified) toast.error(error instanceof Error ? error.message : '获取站点信息失败：网络异常')
+      if (!failureNotified) toast.error(errorMessage(error, '获取站点信息失败'))
       failureNotified = true
     }
     return readonly(site)
