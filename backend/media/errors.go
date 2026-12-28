@@ -16,6 +16,10 @@ import (
 // RequestID is installed by routes so media does not import api/v1.
 var RequestID = func(*gin.Context) string { return "" }
 
+// statusClientClosedRequest is nginx's code for a client that left before the
+// response. Only the access log sees it.
+const statusClientClosedRequest = 499
+
 const truncatedKey = "media_truncated"
 
 // AbortTruncated drops the connection after a media body ended early, so that
@@ -51,11 +55,18 @@ func bucketFailure(code string, bucket models.Buckets) *mediaFailure {
 }
 
 func writeError(c *gin.Context, status int, detail string, failure *mediaFailure) {
+	if failure != nil && clientDisconnected(c) {
+		writeStatus(c, status, failure)
+		return
+	}
 	resetErrorHeaders(c, failure)
 	c.AbortWithStatusJSON(status, mediaError(status, detail))
 }
 
 func writeStatus(c *gin.Context, status int, failure *mediaFailure) {
+	if failure != nil && clientDisconnected(c) {
+		status = statusClientClosedRequest
+	}
 	resetErrorHeaders(c, failure)
 	c.AbortWithStatus(status)
 }

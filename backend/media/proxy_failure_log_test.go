@@ -18,6 +18,7 @@ import (
 	"oneimg/backend/storage"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const logSecret = "never-log-this"
@@ -255,4 +256,43 @@ func TestLocalReadFailureAbortsConnection(t *testing.T) {
 		t.Fatal("failed read reached the client as a complete response")
 	}
 	assertFailureLog(t, logs.String(), "default", "bad file descriptor")
+}
+
+func TestDisconnectDuringLookupIsNotLoggedAsFailure(t *testing.T) {
+	for _, table := range []string{"settings", "buckets"} {
+		t.Run(table, func(t *testing.T) {
+			db := mediaDB(t)
+			for _, row := range []any{
+				&models.Buckets{Id: 7, Name: "local", Type: "default"},
+				&models.Image{Url: "/uploads/a.png", FileName: "a", MimeType: "image/png", Storage: "default", BucketId: 7, Width: 1, Height: 1},
+			} {
+				if err := db.DB.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if err := db.DB.Callback().Query().Before("gorm:query").Register("disconnect", func(tx *gorm.DB) {
+				if tx.Statement.Table == table {
+					cancel()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			logs := captureLog(t)
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/uploads/a.png", nil).WithContext(ctx)
+			if !ImageProxy(c) {
+				t.Fatal("request not handled")
+			}
+			c.Writer.WriteHeaderNow()
+			if ctx.Err() == nil {
+				t.Fatal("lookup did not run")
+			}
+			if w.Code != statusClientClosedRequest || w.Body.Len() != 0 || logs.Len() != 0 {
+				t.Fatalf("status %d, body %q, log %q", w.Code, w.Body.String(), logs.String())
+			}
+		})
+	}
 }
