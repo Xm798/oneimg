@@ -367,6 +367,10 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 	failThumb7Once := true
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" && r.URL.Path == "/dav/" {
+			w.WriteHeader(http.StatusMultiStatus)
+			return
+		}
 		if r.Method != http.MethodDelete {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

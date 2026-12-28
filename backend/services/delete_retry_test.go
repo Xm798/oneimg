@@ -140,6 +140,10 @@ func s3DeleteBackend(t *testing.T) deleteBackend {
 func webdavDeleteBackend(t *testing.T) deleteBackend {
 	objects := &remoteObjects{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" && r.URL.Path == "/" {
+			w.WriteHeader(http.StatusMultiStatus)
+			return
+		}
 		if r.Method != http.MethodDelete {
 			t.Errorf("unexpected WebDAV method %s", r.Method)
 			w.WriteHeader(http.StatusMethodNotAllowed)

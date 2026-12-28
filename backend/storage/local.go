@@ -69,10 +69,15 @@ func (localStore) Delete(_ context.Context, key string) error {
 		return err
 	}
 	err = os.Remove(fullPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return storageobject.ErrNotFound
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return err
+	// Nothing removes storage directories, so a missing one means that the
+	// volume is not mounted rather than that the file was deleted.
+	if _, err := os.Stat(filepath.Dir(fullPath)); err != nil {
+		return fmt.Errorf("storage directory is unavailable: %w", err)
+	}
+	return storageobject.ErrNotFound
 }
 
 func (localStore) TestConnection(_ context.Context) (string, error) {

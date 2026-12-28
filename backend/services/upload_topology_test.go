@@ -195,6 +195,10 @@ func TestOtherWorkProceedsWhileAnUploadIsBlocked(t *testing.T) {
 	}
 	writeAccountingFile(t, "uploads/a.png", []byte("a"))
 	writeAccountingFile(t, "uploads/b.png", []byte("b"))
+	// The fake store writes no files, and the purge needs their directories to exist.
+	if err := db.Model(&models.Settings{}).Where("1 = 1").Updates(map[string]any{"default_path": "uploads", "thumbnail": false}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	upload := func(store *fakeTopologyStore, bucketID, side int) error {
 		header := makeSizedPNGHeader(t, "photo.png", side)

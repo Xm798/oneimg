@@ -68,43 +68,52 @@ func TestConditionalCreateAndEncodedHistoricalPaths(t *testing.T) {
 }
 
 func TestWebDAVDeleteStatusClassification(t *testing.T) {
-	var status atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete {
-			t.Errorf("unexpected method %s", r.Method)
-		}
-		w.WriteHeader(int(status.Load()))
-	}))
-	defer upstream.Close()
-	c := Client(Config{BaseURL: upstream.URL})
-
+	const ok = http.StatusMultiStatus
 	for _, tc := range []struct {
-		code        int
-		wantNil     bool
-		wantMissing bool
+		name         string
+		status, root int
+		wantNil      bool
+		wantMissing  bool
+		wantProbes   int
 	}{
-		{http.StatusOK, true, false},
-		{http.StatusNoContent, true, false},
-		{http.StatusNotFound, false, true},
-		{http.StatusGone, false, true},
-		{http.StatusUnauthorized, false, false},
-		{http.StatusForbidden, false, false},
-		{http.StatusInternalServerError, false, false},
+		{"deleted with a body", http.StatusOK, ok, true, false, 0},
+		{"deleted", http.StatusNoContent, ok, true, false, 0},
+		{"missing", http.StatusNotFound, ok, false, true, 1},
+		{"gone", http.StatusGone, ok, false, true, 1},
+		{"wrong base URL", http.StatusNotFound, http.StatusNotFound, false, false, 2},
+		{"wrong base URL gone", http.StatusGone, http.StatusGone, false, false, 2},
+		{"base URL of an ordinary website", http.StatusNotFound, http.StatusOK, false, false, 2},
+		{"root denied", http.StatusNotFound, http.StatusForbidden, false, false, 2},
+		{"unauthorized", http.StatusUnauthorized, ok, false, false, 0},
+		{"forbidden", http.StatusForbidden, ok, false, false, 0},
+		{"server error", http.StatusInternalServerError, ok, false, false, 0},
 	} {
-		status.Store(int32(tc.code))
-		err := c.WebDAVDelete(context.Background(), "/uploads/a.png")
-		if tc.wantNil {
-			if err != nil {
-				t.Fatalf("status %d => err %v, want nil", tc.code, err)
+		t.Run(tc.name, func(t *testing.T) {
+			probes := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodDelete:
+					w.WriteHeader(tc.status)
+				case r.Method == "PROPFIND" && r.URL.Path == "/dav/" && r.Header.Get("Depth") == "0":
+					probes++
+					w.WriteHeader(tc.root)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer upstream.Close()
+			c := Client(Config{BaseURL: upstream.URL + "/dav"})
+			// A purge can meet many missing objects in one batch.
+			for range 2 {
+				err := c.WebDAVDelete(context.Background(), "/uploads/a.png")
+				if (err == nil) != tc.wantNil || errors.Is(err, storageobject.ErrNotFound) != tc.wantMissing {
+					t.Fatalf("WebDAVDelete = %v, want nil=%v missing=%v", err, tc.wantNil, tc.wantMissing)
+				}
 			}
-			continue
-		}
-		if err == nil {
-			t.Fatalf("status %d => nil, want error", tc.code)
-		}
-		if gotMissing := errors.Is(err, storageobject.ErrNotFound); gotMissing != tc.wantMissing {
-			t.Fatalf("status %d => ErrNotFound=%v (err=%v), want %v", tc.code, gotMissing, err, tc.wantMissing)
-		}
+			if probes != tc.wantProbes {
+				t.Fatalf("root checked %d times, want %d", probes, tc.wantProbes)
+			}
+		})
 	}
 }
 

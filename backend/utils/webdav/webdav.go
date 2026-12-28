@@ -286,9 +286,30 @@ func (c *WebDAVClient) WebDAVDelete(ctx context.Context, rawPath string) error {
 		return nil
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		if err := c.verifyRoot(ctx); err != nil {
+			return fmt.Errorf("cannot establish WebDAV object absence: %w", err)
+		}
 		return storageobject.ErrNotFound
 	}
 	return fmt.Errorf("删除失败：%w", StatusError(resp.StatusCode))
+}
+
+// verifyRoot tells a missing object from a base URL that leads nowhere. It checks
+// the root because servers can drop a collection with its last object.
+func (c *WebDAVClient) verifyRoot(ctx context.Context) error {
+	const root = ""
+	if _, known := c.knownDirs.Load(root); known {
+		return nil
+	}
+	exists, err := c.WebDAVStat(ctx, root)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return StatusError(http.StatusNotFound)
+	}
+	c.knownDirs.Store(root, struct{}{})
+	return nil
 }
 
 // WebDAVMedia bounds connection/header waits but leaves streaming lifetime to the request context.

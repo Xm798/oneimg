@@ -244,6 +244,34 @@ func TestLocalCreateLeavesNothingWhenInterrupted(t *testing.T) {
 	}
 }
 
+func TestLocalDeleteNeedsTheDirectoryOfAMissingFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ctx, store := context.Background(), NewLocalStore()
+	for key, dir := range map[string]string{
+		"/uploads/2026/12/a.png":     "uploads/2026/12",
+		"/thumbnails/2026/12/a.webp": "data/thumbnails/2026/12",
+	} {
+		// An unmounted volume shows up as a missing or an empty root.
+		root := strings.TrimSuffix(dir, "/2026/12")
+		for _, create := range []string{"", root} {
+			if create != "" {
+				if err := os.MkdirAll(create, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := DeleteIdempotent(ctx, store, key); err == nil {
+				t.Fatalf("deleting %s without its directory succeeded", key)
+			}
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := DeleteIdempotent(ctx, store, key); err != nil {
+			t.Fatalf("deleting missing %s = %v, want nil", key, err)
+		}
+	}
+}
+
 // contractHTTPServer is an object server for the S3 and WebDAV suites.
 type contractHTTPServer struct {
 	mu         sync.Mutex
