@@ -584,6 +584,30 @@ func TestImportDuplicateCheckScopedToBucket(t *testing.T) {
 	}
 }
 
+func TestImportSkipsLocalFileRegisteredInRemoteBucket(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "uploads")
+	writeFile(t, filepath.Join(root, "2026", "07", "a.png"), encodePNG(t))
+	db := testDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "other-s3", Type: "s3", Config: map[string]any{}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Image{
+		Url: "/uploads/2026/07/a.png", FileName: "a.png", OriginalFileName: "a.png", OriginalFileSize: 10, FileSize: 10,
+		BucketId: 2, UserId: 1, Storage: "default", ContentHash: "known",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	summary, err := NewImporter(db, quietOptions(root, filepath.Join(tmp, "data"))).Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Imported != 0 || summary.SkippedExisting != 1 {
+		t.Fatalf("summary = %+v, want the registered file skipped", summary)
+	}
+}
+
 func TestImportAllowedTypesSemantics(t *testing.T) {
 	tests := []struct {
 		name         string

@@ -2,6 +2,8 @@ package services
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -102,6 +104,7 @@ func physicalIdentity(bucket models.Buckets, key string) (string, error) {
 }
 
 func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error) {
+	bucket = storage.BucketForImage(bucket, image)
 	var keys []string
 	for _, value := range []string{image.Url, image.Thumbnail, image.Poster} {
 		if value == "" {
@@ -131,74 +134,69 @@ func findReferencedPhysicalKeys(
 	allBuckets []models.Buckets,
 ) (map[string]bool, error) {
 	targetKeySet := make(map[string]bool, len(images)*3)
-	targetValues := make([]string, 0, len(images)*3)
-	seenTargetVal := make(map[string]struct{}, len(images)*3)
+	targetValues := make(map[string][]string)
 	for _, img := range images {
+		effective := storage.BucketForImage(bucket, img)
 		for _, value := range []string{img.Url, img.Thumbnail, img.Poster} {
 			if value == "" {
 				continue
 			}
-			key, err := physicalIdentity(bucket, value)
+			key, err := physicalIdentity(effective, value)
 			if err != nil {
 				return nil, err
 			}
 			targetKeySet[key] = true
-			if _, ok := seenTargetVal[value]; !ok {
-				seenTargetVal[value] = struct{}{}
-				targetValues = append(targetValues, value)
-			}
+			targetValues[effective.Type] = append(targetValues[effective.Type], value)
 		}
 	}
 	referenced := make(map[string]bool)
-	if len(targetKeySet) == 0 {
-		return referenced, nil
-	}
 
-	targetNS, err := storage.BucketNamespace(bucket)
-	if err != nil {
-		return nil, err
-	}
-
-	ownerByID := make(map[int]models.Buckets)
-	candidateSet := make(map[string]struct{}, len(targetValues)*4)
-	candidateValues := make([]string, 0, len(targetValues)*4)
-
-	for _, owner := range allBuckets {
-		if !storage.SameFamily(bucket.Type, owner.Type) {
-			continue
+	var targetNamespaces []storage.Namespace
+	candidateSet := make(map[string]struct{})
+	for storageType, values := range targetValues {
+		target := bucket
+		target.Type = storageType
+		targetNS, err := storage.BucketNamespace(target)
+		if err != nil {
+			return nil, err
 		}
-		ownerNS, nsErr := storage.BucketNamespace(owner)
-		if nsErr != nil {
-			var probe models.Image
-			probeErr := db.Select("id").Where("bucket_id = ?", owner.Id).Limit(1).Take(&probe).Error
-			if probeErr == nil {
-				return nil, nsErr
+		targetNamespaces = append(targetNamespaces, targetNS)
+		// Local records can sit in a bucket of any type. They all share one
+		// namespace, which targetNS covers when the target is local.
+		ownerNamespaces := []storage.Namespace{targetNS}
+		for _, owner := range allBuckets {
+			if !storage.SameFamily(storageType, owner.Type) {
+				continue
 			}
-			if !errors.Is(probeErr, gorm.ErrRecordNotFound) {
-				return nil, probeErr
+			ownerNS, nsErr := storage.BucketNamespace(owner)
+			if nsErr != nil {
+				var probe models.Image
+				probeErr := db.Select("id").Where("bucket_id = ?", owner.Id).Limit(1).Take(&probe).Error
+				if probeErr == nil {
+					return nil, nsErr
+				}
+				if !errors.Is(probeErr, gorm.ErrRecordNotFound) {
+					return nil, probeErr
+				}
+				continue
 			}
-			continue
+			if targetNS.Overlaps(ownerNS) {
+				ownerNamespaces = append(ownerNamespaces, ownerNS)
+			}
 		}
-		if !targetNS.Overlaps(ownerNS) {
-			continue
-		}
-		ownerMatched := false
-		for _, rawVal := range targetValues {
-			for _, cand := range targetNS.KeyAliases(rawVal, ownerNS) {
-				ownerMatched = true
-				if _, ok := candidateSet[cand]; !ok {
-					candidateSet[cand] = struct{}{}
-					candidateValues = append(candidateValues, cand)
+		for _, ownerNS := range ownerNamespaces {
+			for _, value := range values {
+				for _, alias := range targetNS.KeyAliases(value, ownerNS) {
+					candidateSet[alias] = struct{}{}
 				}
 			}
 		}
-		if ownerMatched {
-			ownerByID[owner.Id] = owner
-		}
 	}
+	candidateValues := slices.Sorted(maps.Keys(candidateSet))
 
-	if len(ownerByID) == 0 || len(candidateValues) == 0 {
-		return referenced, nil
+	bucketByID := make(map[int]models.Buckets, len(allBuckets))
+	for _, owner := range allBuckets {
+		bucketByID[owner.Id] = owner
 	}
 
 	excludedSet := make(map[int]struct{}, len(excludedIDs))
@@ -218,7 +216,7 @@ func findReferencedPhysicalKeys(
 
 		for _, column := range []string{"url", "thumbnail", "poster"} {
 			var rows []models.Image
-			query := db.Select("id", "bucket_id", "url", "thumbnail", "poster").
+			query := db.Select("id", "bucket_id", "storage", "url", "thumbnail", "poster").
 				Where(column+" IN ?", candChunk)
 			if useSQLExclude {
 				query = query.Where("id NOT IN ?", excludedIDs)
@@ -230,8 +228,15 @@ func findReferencedPhysicalKeys(
 				if _, skip := excludedSet[row.Id]; skip {
 					continue
 				}
-				owner, ok := ownerByID[row.BucketId]
+				owner, ok := bucketByID[row.BucketId]
 				if !ok {
+					continue
+				}
+				// Unusable buckets of the target's storage family were rejected above.
+				// An error here means that the record's bucket has no config for the
+				// record's storage type, so the record names no object.
+				rowNS, err := storage.BucketNamespace(storage.BucketForImage(owner, row))
+				if err != nil || !slices.ContainsFunc(targetNamespaces, rowNS.Overlaps) {
 					continue
 				}
 				keys, err := imageObjectKeys(row, owner)
@@ -261,11 +266,12 @@ func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buc
 		return image, err
 	}
 	target := image
+	effective := storage.BucketForImage(bucket, image)
 	for _, field := range []*string{&target.Url, &target.Thumbnail, &target.Poster} {
 		if *field == "" {
 			continue
 		}
-		key, err := physicalIdentity(bucket, *field)
+		key, err := physicalIdentity(effective, *field)
 		if err != nil {
 			return target, err
 		}
@@ -277,6 +283,7 @@ func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buc
 }
 
 func distinctDeletionTarget(image models.Image, bucket models.Buckets, seen map[string]bool) (models.Image, error) {
+	bucket = storage.BucketForImage(bucket, image)
 	for _, field := range []*string{&image.Url, &image.Thumbnail, &image.Poster} {
 		if *field == "" {
 			continue

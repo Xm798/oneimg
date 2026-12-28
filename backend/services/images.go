@@ -294,13 +294,7 @@ func deleteStoredImage(ctx context.Context, image models.Image, bucket models.Bu
 	if image.Url == "" && strings.TrimSpace(image.Thumbnail) == "" && strings.TrimSpace(image.Poster) == "" {
 		return nil
 	}
-	// The record names where its file is: up to v4.5.2, import-local could register
-	// local images in a remote bucket.
-	targetBucket := bucket
-	if image.Storage != "" {
-		targetBucket.Type = image.Storage
-	}
-	store, err := storage.DefaultFactory.Open(targetBucket)
+	store, err := storage.DefaultFactory.Open(storage.BucketForImage(bucket, image))
 	if err != nil {
 		return err
 	}

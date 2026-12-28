@@ -114,10 +114,7 @@ func ImageProxy(c *gin.Context) bool {
 		imageUrl = imageModel.Url
 	}
 
-	// The record names where its file is: up to v4.5.2, import-local could register
-	// local images in a remote bucket.
-	openBucket := bucket
-	openBucket.Type = imageModel.Storage
+	openBucket := storage.BucketForImage(bucket, imageModel)
 	store, err := storage.DefaultFactory.Open(openBucket)
 	if err != nil {
 		code := "media_store_open"

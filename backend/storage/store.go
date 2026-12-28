@@ -83,6 +83,16 @@ func (defaultFactory) Open(bucket models.Buckets) (Store, error) {
 	}
 }
 
+// BucketForImage returns bucket as the storage that holds image's objects. The
+// record names where its file is: up to v4.5.2, import-local could register local
+// images in a remote bucket.
+func BucketForImage(bucket models.Buckets, image models.Image) models.Buckets {
+	if image.Storage != "" {
+		bucket.Type = image.Storage
+	}
+	return bucket
+}
+
 // DeleteIdempotent deletes key and treats storageobject.ErrNotFound as success.
 func DeleteIdempotent(ctx context.Context, store Store, key string) error {
 	err := store.Delete(ctx, key)

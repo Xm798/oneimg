@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -194,5 +195,100 @@ func TestDeleteRemovesLocalFileRegisteredInRemoteBucket(t *testing.T) {
 				t.Fatalf("local file was kept: %v", err)
 			}
 		})
+	}
+}
+
+func TestLocalFileSharedWithRecordInRemoteBucketSurvivesDeletion(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("remote storage received %s %s", r.Method, r.URL.Path)
+	}))
+	defer remote.Close()
+	const localBucket, remoteBucket = 3, 2
+	remove := map[string]func(*gorm.DB, models.Image) error{
+		"delete": func(db *gorm.DB, record models.Image) error {
+			return NewImageService(db).Delete(context.Background(), record.Id)
+		},
+		"purge": func(db *gorm.DB, record models.Image) error {
+			return NewStorageService(db).Delete(context.Background(), record.BucketId, true)
+		},
+	}
+	for name, first := range remove {
+		for direction, removeRemoteFirst := range map[string]bool{"remote bucket first": true, "local bucket first": false} {
+			t.Run(name+"/"+direction, func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				db := newServiceTestDB(t)
+				if err := db.Create(&[]models.Buckets{
+					{Id: remoteBucket, Name: "dav", Type: "webdav", Config: map[string]any{"webdav_url": remote.URL}},
+					{Id: localBucket, Name: "local", Type: "default"},
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				files := []string{"uploads/shared.png", "data/thumbnails/shared.webp"}
+				for _, file := range files {
+					writeAccountingFile(t, file, []byte("local"))
+				}
+				records := []models.Image{
+					{Url: "/uploads/shared.png", Thumbnail: "/thumbnails/shared.webp", Storage: "default", BucketId: remoteBucket},
+					{Url: "uploads/shared.png", Thumbnail: "data/thumbnails/shared.webp", Storage: "default", BucketId: localBucket},
+				}
+				if err := db.Create(&records).Error; err != nil {
+					t.Fatal(err)
+				}
+				if !removeRemoteFirst {
+					records[0], records[1] = records[1], records[0]
+				}
+
+				if err := first(db, records[0]); err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range files {
+					if _, err := os.Stat(file); err != nil {
+						t.Errorf("file still used by the other record was removed: %v", err)
+					}
+				}
+				if err := NewImageService(db).Delete(context.Background(), records[1].Id); err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range files {
+					if _, err := os.Stat(file); !os.IsNotExist(err) {
+						t.Errorf("%s was kept after its last record: %v", file, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPurgeSeparatesLocalAndRemoteObjectsWithTheSameKey(t *testing.T) {
+	t.Chdir(t.TempDir())
+	objects := &remoteObjects{}
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		objects.remove(strings.TrimPrefix(r.URL.Path, "/"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer remote.Close()
+	const key = "/uploads/same.png"
+	backend := objects.backend("webdav", nil)
+	backend.put(key)
+	writeAccountingFile(t, "uploads/same.png", []byte("local"))
+
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "dav", Type: "webdav", Config: map[string]any{"webdav_url": remote.URL}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]models.Image{
+		{Url: key, Storage: "default", BucketId: 2},
+		{Url: key, Storage: "webdav", BucketId: 2},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := NewStorageService(db).Delete(context.Background(), 2, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("uploads/same.png"); !os.IsNotExist(err) {
+		t.Errorf("local file was kept: %v", err)
+	}
+	if backend.exists(key) {
+		t.Error("remote object was kept")
 	}
 }

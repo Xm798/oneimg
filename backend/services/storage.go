@@ -444,8 +444,9 @@ func (s *StorageService) purgeOneBatch(
 	for i, img := range images {
 		batchIDs = append(batchIDs, img.Id)
 		seenOnImage := make(map[string]struct{}, 3)
+		effective := storage.BucketForImage(*bucket, img)
 		if img.Url != "" {
-			key, err := physicalIdentity(*bucket, img.Url)
+			key, err := physicalIdentity(effective, img.Url)
 			if err != nil {
 				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
 			}
@@ -454,7 +455,7 @@ func (s *StorageService) purgeOneBatch(
 			seenOnImage[key] = struct{}{}
 		}
 		if strings.TrimSpace(img.Thumbnail) != "" {
-			key, err := physicalIdentity(*bucket, img.Thumbnail)
+			key, err := physicalIdentity(effective, img.Thumbnail)
 			if err != nil {
 				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
 			}
@@ -463,7 +464,7 @@ func (s *StorageService) purgeOneBatch(
 			seenOnImage[key] = struct{}{}
 		}
 		if strings.TrimSpace(img.Poster) != "" {
-			key, err := physicalIdentity(*bucket, img.Poster)
+			key, err := physicalIdentity(effective, img.Poster)
 			if err != nil {
 				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
 			}

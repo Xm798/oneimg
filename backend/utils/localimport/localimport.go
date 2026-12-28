@@ -216,7 +216,8 @@ func (i *Importer) importFile(root, path string, summary *Summary) error {
 	}
 
 	var existing models.Image
-	result := i.db.Where("url = ? AND bucket_id = ?", imageURL, i.options.BucketID).Limit(1).Find(&existing)
+	// Up to v4.5.2, imports could register local files in a remote bucket.
+	result := i.db.Where("url = ? AND (bucket_id = ? OR storage = ?)", imageURL, i.options.BucketID, "default").Limit(1).Find(&existing)
 	if result.Error != nil && result.Error != gorm.ErrRecordNotFound {
 		return fmt.Errorf("check existing image failed (%s)", database.ErrorCode(result.Error))
 	}
