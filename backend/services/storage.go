@@ -302,9 +302,9 @@ func (s *StorageService) Update(id int, input StorageInput) (models.Buckets, err
 	if input.CapacityBytes > 0 && input.CapacityBytes < existing.Usage {
 		return existing, ErrStorageCapacity
 	}
-	identityChanged, err := storageIdentityChanged(existing.Type, oldConfig, input.Config)
+	identityChanged, err := storage.LocationChanged(existing.Type, oldConfig, input.Config)
 	if err != nil {
-		return existing, err
+		return existing, fmt.Errorf("%w: %w", ErrStorageConfigInvalid, err)
 	}
 	encrypted, err := secureconfig.EncryptBucketConfigValues(input.Config)
 	if err != nil {

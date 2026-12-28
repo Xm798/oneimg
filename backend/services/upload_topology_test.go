@@ -765,13 +765,23 @@ func TestConfigVersionNormalizationEdgeCases(t *testing.T) {
 	}
 
 	// IPv6 default port alias should also not change identity.
-	changed, err := storageIdentityChanged(
+	changed, err := storage.LocationChanged(
 		"webdav",
 		map[string]any{"webdav_url": "https://[2001:db8::1]/media"},
 		map[string]any{"webdav_url": "https://[2001:DB8::1]:443/media/"},
 	)
 	if err != nil || changed {
 		t.Fatalf("IPv6 WebDAV equivalent URL reported changed=%v err=%v, want false, nil", changed, err)
+	}
+
+	// A location that cannot be used is replaced like any other.
+	changed, err = storage.LocationChanged(
+		"webdav",
+		map[string]any{"webdav_url": "dav.example.test/media"},
+		map[string]any{"webdav_url": "https://dav.example.test/media"},
+	)
+	if err != nil || !changed {
+		t.Fatalf("repairing an unusable URL reported changed=%v err=%v, want true, nil", changed, err)
 	}
 
 	// 2. FTP: host case / password-only -> NO bump; ftp_user change -> BUMP.

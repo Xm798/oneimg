@@ -161,17 +161,6 @@ func TestEndpointUpdateCannotChangeCrossBucketReferencesDuringDeletion(t *testin
 	}
 }
 
-func TestPhysicalEndpointDefaultPortIPv6Alias(t *testing.T) {
-	a, err := normalizedPhysicalEndpoint("https://[2001:db8::1]")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := normalizedPhysicalEndpoint("https://[2001:db8::1]:443")
-	if err != nil || a != b {
-		t.Fatal("default-port IPv6 alias escaped reference checking", a, b, err)
-	}
-}
-
 func TestHistoricalCrossReferencesAndConcurrentDeletion(t *testing.T) {
 	t.Chdir(t.TempDir())
 	db := newServiceTestDB(t)

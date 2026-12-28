@@ -2,21 +2,12 @@ package services
 
 import (
 	"errors"
-	"net"
-	"net/url"
-	"path"
-	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 
 	"gorm.io/gorm"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
-	"oneimg/backend/utils/ftp"
-	"oneimg/backend/utils/secureconfig"
-	"oneimg/backend/utils/storageobject"
 )
 
 // Endpoint changes must not race a cross-bucket reference snapshot during deletion.
@@ -110,10 +101,6 @@ func physicalIdentity(bucket models.Buckets, key string) (string, error) {
 	return storage.PhysicalIdentity(bucket, key)
 }
 
-func normalizedPhysicalEndpoint(raw string) (string, error) {
-	return storage.NormalizedPhysicalEndpoint(raw)
-}
-
 func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error) {
 	var keys []string
 	for _, value := range []string{image.Url, image.Thumbnail, image.Poster} {
@@ -133,137 +120,6 @@ const (
 	refLookupCandidateChunkSize = 400
 	refLookupExcludedSQLMax     = 250
 )
-
-type physicalNamespace struct {
-	family      string
-	endpoint    string
-	bucket      string
-	basePath    string
-	rawBasePath string
-}
-
-func sameStorageFamily(a, b string) bool {
-	if a == b {
-		return true
-	}
-	return (a == "s3" || a == "r2") && (b == "s3" || b == "r2")
-}
-
-func bucketPhysicalNamespace(bucket models.Buckets) (physicalNamespace, error) {
-	if bucket.Type == "default" {
-		return physicalNamespace{family: "default"}, nil
-	}
-	get := func(key string) string { return secureconfig.GetString(bucket.Config, key) }
-	if bucket.Type == "s3" || bucket.Type == "r2" {
-		prefix := bucket.Type
-		endpoint, err := normalizedPhysicalEndpoint(get(prefix + "_endpoint"))
-		bucketName := get(prefix + "_bucket")
-		if err != nil || bucketName == "" {
-			return physicalNamespace{}, errors.New("unknown physical bucket identity")
-		}
-		return physicalNamespace{family: "object", endpoint: endpoint, bucket: bucketName}, nil
-	}
-	if bucket.Type == "webdav" {
-		u, err := url.Parse(get("webdav_url"))
-		if err != nil {
-			return physicalNamespace{}, err
-		}
-		endpoint, err := normalizedPhysicalEndpoint(u.Scheme + "://" + u.Host)
-		if err != nil {
-			return physicalNamespace{}, err
-		}
-		rawBase := strings.Trim(u.Path, "/")
-		return physicalNamespace{
-			family:      "webdav",
-			endpoint:    endpoint,
-			basePath:    path.Clean("/" + rawBase),
-			rawBasePath: rawBase,
-		}, nil
-	}
-	if bucket.Type == "ftp" {
-		host := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(get("ftp_host")), "["), "]"))
-		port := secureconfig.GetInt(bucket.Config, "ftp_port")
-		if port == 0 {
-			port = 21
-		}
-		if host == "" {
-			return physicalNamespace{}, errors.New("unknown FTP identity")
-		}
-		return physicalNamespace{family: "ftp", endpoint: net.JoinHostPort(host, strconv.Itoa(port))}, nil
-	}
-	return physicalNamespace{}, errors.New("unsupported physical identity")
-}
-
-func (n physicalNamespace) sharesNamespace(other physicalNamespace) bool {
-	if n.family != other.family {
-		return false
-	}
-	switch n.family {
-	case "default":
-		return true
-	case "object":
-		return n.endpoint == other.endpoint && n.bucket == other.bucket
-	case "webdav", "ftp":
-		return n.endpoint == other.endpoint
-	default:
-		return false
-	}
-}
-
-func candidateColumnValues(targetNS physicalNamespace, targetRaw string, ownerNS physicalNamespace) []string {
-	var out []string
-	add := func(v string) {
-		if v != "" {
-			out = append(out, v)
-		}
-	}
-	switch targetNS.family {
-	case "default":
-		rel, err := storageobject.SafeLocalPath(targetRaw)
-		if err == nil {
-			clean := filepath.ToSlash(rel)
-			add(clean)
-			add("/" + clean)
-			if strings.HasPrefix(clean, "data/thumbnails/") {
-				thumbRel := strings.TrimPrefix(clean, "data/")
-				add(thumbRel)
-				add("/" + thumbRel)
-			}
-		}
-		add(targetRaw)
-	case "object":
-		trimmed := strings.TrimPrefix(targetRaw, "/")
-		add(trimmed)
-		add("/" + trimmed)
-		add(targetRaw)
-	case "webdav":
-		targetFull := path.Clean("/" + targetNS.rawBasePath + "/" + strings.ReplaceAll(targetRaw, "\\", "/"))
-		if ownerNS.basePath == "/" {
-			rel := strings.TrimPrefix(targetFull, "/")
-			if rel != "" {
-				add(rel)
-				add("/" + rel)
-			} else {
-				add("/")
-			}
-		} else if strings.HasPrefix(targetFull, ownerNS.basePath+"/") {
-			rel := strings.TrimPrefix(targetFull, ownerNS.basePath+"/")
-			add(rel)
-			add("/" + rel)
-		} else if targetFull == ownerNS.basePath {
-			add("/")
-		}
-		if ownerNS.basePath == targetNS.basePath {
-			add(targetRaw)
-		}
-	case "ftp":
-		objPath := ftp.ObjectPath(targetRaw)
-		add(objPath)
-		add("/" + objPath)
-		add(targetRaw)
-	}
-	return out
-}
 
 // findReferencedPhysicalKeys checks whether any non-excluded image row across all matching buckets
 // still references the physical objects of images in bucket, using bounded indexed queries.
@@ -298,7 +154,7 @@ func findReferencedPhysicalKeys(
 		return referenced, nil
 	}
 
-	targetNS, err := bucketPhysicalNamespace(bucket)
+	targetNS, err := storage.BucketNamespace(bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -308,10 +164,10 @@ func findReferencedPhysicalKeys(
 	candidateValues := make([]string, 0, len(targetValues)*4)
 
 	for _, owner := range allBuckets {
-		if !sameStorageFamily(bucket.Type, owner.Type) {
+		if !storage.SameFamily(bucket.Type, owner.Type) {
 			continue
 		}
-		ownerNS, nsErr := bucketPhysicalNamespace(owner)
+		ownerNS, nsErr := storage.BucketNamespace(owner)
 		if nsErr != nil {
 			var probe models.Image
 			probeErr := db.Select("id").Where("bucket_id = ?", owner.Id).Limit(1).Take(&probe).Error
@@ -323,12 +179,12 @@ func findReferencedPhysicalKeys(
 			}
 			continue
 		}
-		if !targetNS.sharesNamespace(ownerNS) {
+		if !targetNS.Overlaps(ownerNS) {
 			continue
 		}
 		ownerMatched := false
 		for _, rawVal := range targetValues {
-			for _, cand := range candidateColumnValues(targetNS, rawVal, ownerNS) {
+			for _, cand := range targetNS.KeyAliases(rawVal, ownerNS) {
 				ownerMatched = true
 				if _, ok := candidateSet[cand]; !ok {
 					candidateSet[cand] = struct{}{}
