@@ -143,7 +143,13 @@ func (s *Server) deleteStorage(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
-	if err := s.svc(c).Storage.Delete(ctx, id, purgeObjects); handleStorageError(c, err) {
+	err := s.svc(c).Storage.Delete(ctx, id, purgeObjects)
+	if errors.Is(err, context.DeadlineExceeded) {
+		logStorageFailure(c, "storage_delete_timeout", err)
+		writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "存储清理超时，已完成批次的清理结果已保存，可重试删除操作继续完成")
+		return
+	}
+	if handleStorageError(c, err) {
 		return
 	}
 	writeNoContent(c)
@@ -244,9 +250,6 @@ func handleStorageError(c *gin.Context, err error) bool {
 		writeProblem(c, http.StatusConflict, "storage_is_upload_default", "该存储是当前系统默认存储，请先在存储页切换默认存储后再删除或停用")
 	case errors.Is(err, services.ErrStorageTypeInvalid), errors.Is(err, services.ErrStorageConfigInvalid), errors.Is(err, services.ErrStorageCapacity):
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "存储配置无效")
-	case errors.Is(err, context.DeadlineExceeded):
-		logStorageFailure(c, "storage_delete_timeout", err)
-		writeProblem(c, http.StatusGatewayTimeout, "storage_delete_timeout", "存储清理超时，已完成批次的清理结果已保存，可重试删除操作继续完成")
 	case errors.Is(err, services.ErrStorageDelete):
 		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，已完成批次的清理结果已保存，剩余记录和存储桶已保留，可重试删除操作", err)
 	case errors.Is(err, services.ErrStorageConnection):

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"oneimg/backend/config"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/services"
@@ -53,7 +54,7 @@ func TestStorageDTOIncludesExactnessAndOptionalFilesystem(t *testing.T) {
 	}
 }
 
-func TestHandleStorageErrorMapsDefaultStorageDeletion(t *testing.T) {
+func TestHandleStorageErrorStatusAndCode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		err    error
@@ -62,7 +63,8 @@ func TestHandleStorageErrorMapsDefaultStorageDeletion(t *testing.T) {
 	}{
 		{services.ErrDefaultStorage, http.StatusForbidden, "default_storage_protected"},
 		{fmt.Errorf("wrapped: %w", services.ErrStorageInUseAsDefault), http.StatusConflict, "storage_is_upload_default"},
-		{fmt.Errorf("%w: %w", services.ErrStorageDelete, context.DeadlineExceeded), http.StatusGatewayTimeout, "storage_delete_timeout"},
+		{fmt.Errorf("%w: %w", services.ErrStorageConnection, context.DeadlineExceeded), http.StatusBadGateway, "storage_connection_failed"},
+		{fmt.Errorf("query: %w", context.DeadlineExceeded), http.StatusInternalServerError, "storage_operation_failed"},
 		{fmt.Errorf("%w: upstream 500", services.ErrStorageDelete), http.StatusBadGateway, "storage_delete_failed"},
 		{fmt.Errorf("%w: %w", services.ErrStorageConnection, storageobject.ErrConditionalUnsupported), http.StatusBadGateway, "storage_connection_failed"},
 	} {
@@ -82,6 +84,49 @@ func TestHandleStorageErrorMapsDefaultStorageDeletion(t *testing.T) {
 		if recorder.Code != tc.status || body.Code != tc.code || body.Detail == "" {
 			t.Fatalf("%v => %d %+v", tc.err, recorder.Code, body)
 		}
+	}
+}
+
+func TestOnlyStorageDeletionReportsDeleteTimeout(t *testing.T) {
+	server, user := setupTestServer(t, 0)
+	previous := config.App
+	config.App = &config.Config{ConfigSecret: "test-config"}
+	t.Cleanup(func() { config.App = previous })
+	if err := database.GetDB().DB.Create(&models.Buckets{Id: 2, Name: "remote", Type: "webdav", Config: map[string]any{"webdav_url": "http://127.0.0.1:1"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	body := `{"name":"other","type":"webdav","config":{"webdav_url":"http://127.0.0.1:1","webdav_user":"u","webdav_pass":"p"}}`
+	for _, tc := range []struct {
+		name, query, body string
+		handler           gin.HandlerFunc
+		status            int
+		code              string
+	}{
+		{"delete", "", "", server.deleteStorage, http.StatusGatewayTimeout, "storage_delete_timeout"},
+		{"purge", "?purge_objects=true", "", server.deleteStorage, http.StatusGatewayTimeout, "storage_delete_timeout"},
+		{"get", "", "", server.getStorage, http.StatusInternalServerError, "storage_operation_failed"},
+		{"create", "", body, server.createStorage, http.StatusInternalServerError, "storage_operation_failed"},
+		{"update", "", body, server.updateStorage, http.StatusInternalServerError, "storage_operation_failed"},
+		{"disable", "", "", server.disableStorage, http.StatusInternalServerError, "storage_operation_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			defer cancel()
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/storage-buckets/2"+tc.query, strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Params = gin.Params{{Key: "id", Value: "2"}}
+			setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+			tc.handler(c)
+			var problem Problem
+			if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+				t.Fatal(err)
+			}
+			if recorder.Code != tc.status || problem.Code != tc.code {
+				t.Fatalf("response %d %q, want %d %q", recorder.Code, problem.Code, tc.status, tc.code)
+			}
+		})
 	}
 }
 
