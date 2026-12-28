@@ -124,6 +124,10 @@ func (r objectReferences) blocker(keys []string) (imageID int, blocked bool) {
 	return 0, false
 }
 
+func logUnresolvableImages(bucketID int, imageIDs ...int) {
+	log.Printf("无法确定存储 %d 中图片 %v 的文件位置，已保留其文件和记录", bucketID, imageIDs)
+}
+
 func logUnclearReference(imageID, blocker int) {
 	log.Printf("无法确定记录 %d 的同名文件所在位置，已保留图片 %d 的文件和记录", blocker, imageID)
 }

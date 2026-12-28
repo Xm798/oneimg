@@ -197,6 +197,10 @@ func (s *Server) deleteImage(c *gin.Context) {
 		return
 	}
 	err = s.svc(c).Images.Delete(c.Request.Context(), id)
+	if errors.Is(err, services.ErrObjectUnresolvable) {
+		writeProblem(c, http.StatusConflict, "storage_object_unresolvable", "无法确定图片的文件位置，或另一条记录可能使用同一文件，已保留文件和记录；请按服务器日志中的图片 ID 修正路径或存储配置后重试")
+		return
+	}
 	if errors.Is(err, services.ErrStorageDelete) {
 		writeStorageFailure(c, "storage_delete_failed", "物理文件删除失败，数据库记录已保留", err)
 		return

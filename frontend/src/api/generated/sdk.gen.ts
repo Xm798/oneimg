@@ -343,6 +343,11 @@ export const uploadImages = <ThrowOnError extends boolean = false>(options: Opti
 
 /**
  * 删除图片
+ *
+ * 删除图片记录及其中未被其他记录使用的物理文件。
+ * 存储拒绝删除，或无法确认文件已不存在时返回 502 storage_delete_failed，记录保留，可重试。
+ * 图片的文件位置无法确定，或位置无法确定的另一条记录可能使用同一文件时，返回 409 storage_object_unresolvable，文件和记录保留；修正路径或存储配置前重试不会成功。
+ *
  */
 export const deleteImage = <ThrowOnError extends boolean = false>(options: Options<DeleteImageData, ThrowOnError>): RequestResult<DeleteImageResponses, DeleteImageErrors, ThrowOnError> => (options.client ?? client).delete<DeleteImageResponses, DeleteImageErrors, ThrowOnError>({
     security: [{

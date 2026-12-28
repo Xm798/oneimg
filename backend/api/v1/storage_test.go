@@ -368,3 +368,34 @@ func TestStorageConnectionTestReportsNonConnectionErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteImageReportsAnUnresolvableLocationAsConflict(t *testing.T) {
+	server, user := setupTestServer(t, 0)
+	if err := database.GetDB().DB.Create(&models.Buckets{Id: 2, Name: "remote", Type: "webdav", Config: map[string]any{"webdav_url": "http://127.0.0.1:1"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := models.Image{Url: "/uploads/../secret.png", Storage: "webdav", BucketId: 2, UserId: user.ID}
+	if err := database.GetDB().DB.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/images/"+itoa(image.Id), nil)
+	c.Params = gin.Params{{Key: "id", Value: itoa(image.Id)}}
+	setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
+	server.deleteImage(c)
+	var problem Problem
+	if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.Code != http.StatusConflict || problem.Code != "storage_object_unresolvable" {
+		t.Fatalf("response %d %s", recorder.Code, recorder.Body.String())
+	}
+	if want := fmt.Sprintf("图片 [%d]", image.Id); !strings.Contains(logs.String(), want) {
+		t.Fatalf("log = %q, want %q", logs.String(), want)
+	}
+	if err := database.GetDB().DB.First(&image, image.Id).Error; err != nil {
+		t.Fatalf("record: %v, want it kept", err)
+	}
+}

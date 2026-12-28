@@ -1112,6 +1112,14 @@ export type DeleteImageErrors = {
     /**
      * RFC 9457 问题详情
      */
+    409: Problem;
+    /**
+     * RFC 9457 问题详情
+     */
+    502: Problem;
+    /**
+     * RFC 9457 问题详情
+     */
     default: Problem;
 };
 

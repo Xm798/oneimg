@@ -145,8 +145,8 @@ func TestBrokenBucketBlocksOnlyObjectsOfTheSameName(t *testing.T) {
 	if err := NewImageService(db).Delete(context.Background(), records[1].Id); err != nil {
 		t.Fatalf("unrelated delete: %v", err)
 	}
-	if err := NewImageService(db).Delete(context.Background(), records[2].Id); !errors.Is(err, ErrStorageDelete) {
-		t.Fatalf("delete of an object that the broken bucket may use = %v, want ErrStorageDelete", err)
+	if err := NewImageService(db).Delete(context.Background(), records[2].Id); !errors.Is(err, ErrObjectUnresolvable) {
+		t.Fatalf("delete of an object that the broken bucket may use = %v, want ErrObjectUnresolvable", err)
 	}
 	var kept *UnresolvableImagesError
 	if err := NewStorageService(db).Delete(context.Background(), 3, true); !errors.As(err, &kept) || kept.Count != 1 {

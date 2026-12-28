@@ -17,6 +17,10 @@ var ErrImageListQuery = errors.New("invalid image list query")
 
 var ErrStorageDelete = errors.New("stored image could not be deleted")
 
+// ErrObjectUnresolvable means that the location of an image, or of another record
+// that may share its objects, cannot be determined, so that retrying is pointless.
+var ErrObjectUnresolvable = fmt.Errorf("%w: object location cannot be determined", ErrStorageDelete)
+
 type ImageService struct{ db *gorm.DB }
 
 type ImageListQuery struct {
@@ -285,7 +289,8 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	defer unlockBucket()
 	keys, err := imageObjectKeys(image, bucket)
 	if err != nil {
-		return fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
+		logUnresolvableImages(bucket.Id, image.Id)
+		return ErrObjectUnresolvable
 	}
 	unlock := lockObjects(keys)
 	defer unlock()
@@ -298,7 +303,7 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	}
 	if blocker, blocked := references.blocker(keys); blocked {
 		logUnclearReference(image.Id, blocker)
-		return fmt.Errorf("%w: another record may use the same object", ErrStorageDelete)
+		return ErrObjectUnresolvable
 	}
 	target, err := deletionTarget(image, bucket, func(key string) bool { return references.used[key] })
 	if err != nil {

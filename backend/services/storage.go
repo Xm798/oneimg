@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"slices"
 	"strings"
@@ -492,7 +491,7 @@ func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, 
 		return false
 	})
 	if len(unresolvable) > 0 {
-		log.Printf("无法确定存储 %d 中图片 %v 的文件位置，已保留其文件和记录", bucket.Id, unresolvable)
+		logUnresolvableImages(bucket.Id, unresolvable...)
 	}
 
 	unlock := lockObjects(batchKeys)

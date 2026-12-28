@@ -240,16 +240,17 @@ const deleteImages = async (targets: Image[]) => {
   })
   if (!ok) return
   let failed = 0
+  let lastError: unknown
   const queue = [...allowed]
   // 没有批量删除接口，同时最多发 3 个请求
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
     for (let image = queue.shift(); image; image = queue.shift()) {
-      try { await api.deleteImage(image.id) } catch { failed += 1 }
+      try { await api.deleteImage(image.id) } catch (error) { failed += 1; lastError = error }
     }
   }))
   const deleted = allowed.length - failed
   if (deleted) toast.success(`已删除 ${deleted} 个文件`)
-  if (failed) toast.error(`${failed} 个文件删除失败`)
+  if (failed) toast.error(allowed.length === 1 ? errorMessage(lastError, '删除失败') : `${failed} 个文件删除失败`)
   if (inspectId.value && allowed.some(image => image.id === inspectId.value)) inspectOpen.value = false
   await loadImages()
   void loadTags(true).catch(() => undefined)
