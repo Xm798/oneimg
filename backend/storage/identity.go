@@ -35,75 +35,44 @@ func NormalizedPhysicalEndpoint(raw string) (string, error) {
 // PhysicalIdentity computes the canonical physical object identity for a bucket and key
 // without establishing any remote network connection.
 func PhysicalIdentity(bucket models.Buckets, key string) (string, error) {
-	switch bucket.Type {
+	n, err := BucketNamespace(bucket)
+	if err != nil {
+		return "", err
+	}
+	switch n.family {
 	case "default":
-		return localPhysicalIdentity(key)
-	case "s3", "r2":
-		prefix := bucket.Type
-		endpoint := secureconfig.GetString(bucket.Config, prefix+"_endpoint")
-		bucketName := secureconfig.GetString(bucket.Config, prefix+"_bucket")
-		return objectPhysicalIdentity(endpoint, bucketName, key)
+		rel, err := storageobject.SafeLocalPath(key)
+		if err != nil {
+			return "", err
+		}
+		full, err := filepath.Abs(rel)
+		if err != nil {
+			return "", err
+		}
+		return "local:" + full, nil
+	case "s3":
+		cleanKey, err := validateObjectKey(key)
+		if err != nil {
+			return "", err
+		}
+		return "object:" + n.endpoint + "/" + n.bucket + "/" + cleanKey, nil
 	case "webdav":
-		return webdavPhysicalIdentity(secureconfig.GetString(bucket.Config, "webdav_url"), key)
-	case "ftp":
-		host := secureconfig.GetString(bucket.Config, "ftp_host")
-		port := secureconfig.GetInt(bucket.Config, "ftp_port")
-		return ftpPhysicalIdentity(host, port, key)
+		cleanKey, err := webdav.ValidatePath(key)
+		if err != nil {
+			return "", err
+		}
+		if cleanKey == "" {
+			return "", storageobject.ErrInvalidPath
+		}
+		return "webdav:" + n.endpoint + path.Join(n.basePath, cleanKey), nil
 	default:
-		return "", errors.New("unsupported physical identity")
+		cleanKey, err := ftp.ValidateObjectPath(key)
+		if err != nil {
+			return "", err
+		}
+		// The namespace leaves out the account: different accounts may expose the same filesystem.
+		return "ftp:" + n.endpoint + "/" + cleanKey, nil
 	}
-}
-
-func localPhysicalIdentity(key string) (string, error) {
-	rel, err := storageobject.SafeLocalPath(key)
-	if err != nil {
-		return "", err
-	}
-	full, err := filepath.Abs(rel)
-	if err != nil {
-		return "", err
-	}
-	return "local:" + full, nil
-}
-
-func objectPhysicalIdentity(rawEndpoint, bucketName, key string) (string, error) {
-	cleanKey, err := validateObjectKey(key)
-	if err != nil {
-		return "", err
-	}
-	endpoint, err := NormalizedPhysicalEndpoint(rawEndpoint)
-	if err != nil || bucketName == "" {
-		return "", errors.New("unknown physical bucket identity")
-	}
-	return "object:" + endpoint + "/" + bucketName + "/" + cleanKey, nil
-}
-
-func webdavPhysicalIdentity(rawBaseURL, key string) (string, error) {
-	cleanKey, err := webdav.ValidatePath(key)
-	if err != nil {
-		return "", err
-	}
-	if cleanKey == "" {
-		return "", storageobject.ErrInvalidPath
-	}
-	endpoint, basePath, err := webdavBase(rawBaseURL)
-	if err != nil {
-		return "", err
-	}
-	return "webdav:" + endpoint + path.Join(basePath, cleanKey), nil
-}
-
-func ftpPhysicalIdentity(rawHost string, port int, key string) (string, error) {
-	cleanKey, err := ftp.ValidateObjectPath(key)
-	if err != nil {
-		return "", err
-	}
-	address, err := ftpAddress(rawHost, port)
-	if err != nil {
-		return "", err
-	}
-	// Ignore account identity conservatively: different accounts may expose the same filesystem.
-	return "ftp:" + address + "/" + cleanKey, nil
 }
 
 func webdavBase(raw string) (endpoint, basePath string, err error) {

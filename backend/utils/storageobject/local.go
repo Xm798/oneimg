@@ -40,16 +40,7 @@ func SafeLocalPath(key string) (string, error) {
 		rel = filepath.FromSlash(clean)
 	}
 
-	absBase, err := filepath.Abs(".")
-	if err != nil {
-		return "", err
-	}
-	absTarget, err := filepath.Abs(rel)
-	if err != nil {
-		return "", ErrInvalidPath
-	}
-	relCheck, err := filepath.Rel(absBase, absTarget)
-	if err != nil || relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(rel) {
 		return "", ErrInvalidPath
 	}
 	return rel, nil
