@@ -17,6 +17,7 @@
 | `frontend/src/` | Vue 页面、组件及 API 调用 |
 | `api/openapi.yaml` | 公共 API 契约源文件 |
 | `frontend/src/api/generated/` | 从契约生成的 TypeScript 客户端，不手工编辑 |
+| `frontend/tests/unit/` | 前端 API 客户端与工具函数的单元测试，使用 Node.js 内置测试运行器 |
 | `frontend/tests/security/` | Playwright 三浏览器安全回归 |
 | `internal/securityfixture/` | 临时数据库与媒体的浏览器测试服务 |
 | `internal/imagebudgetprobe/` | 隔离 Linux 容器中的正常图像内存探针 |
@@ -38,8 +39,6 @@ cd ..
 ```bash
 RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oneimg-dev.XXXXXX")
 CGO_ENABLED=1 go build -o "${RUN_DIR}/oneimg" .
-mkdir -p "${RUN_DIR}/frontend"
-cp -R frontend/dist "${RUN_DIR}/frontend/dist"
 printf '本次临时运行目录：%s\n' "${RUN_DIR}"
 
 (

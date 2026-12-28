@@ -154,7 +154,7 @@ SQLite 为默认数据库，无需额外配置。v4.5.0 起可选择 PostgreSQL 
 | `DB_CONN_MAX_LIFETIME` | `30m` | 正持续时间 |
 | `DB_CONN_MAX_IDLE_TIME` | `5m` | 正持续时间 |
 
-SQLite 每个数据库文件只支持单个应用进程访问，默认启用 WAL 模式，运行时会在 `data.db` 同目录生成 `data.db-wal` 和 `data.db-shm` 伴随文件；数据库目录必须位于本地文件系统，不支持 NFS、SMB 等网络文件系统。不要让多个 OneImg 实例或外部写入进程同时打开同一个 SQLite 文件；备份 SQLite 时应先停止应用，或使用 `sqlite3 data.db ".backup ..."` / `VACUUM INTO` 创建一致副本，切勿在应用运行期间只复制单个 `data.db`。
+SQLite 每个数据库文件只支持单个应用进程访问，默认启用 WAL 模式，运行时会在 `data.db` 同目录生成 `data.db-wal` 和 `data.db-shm` 伴随文件；数据库目录必须位于本地文件系统，不支持 NFS、SMB 等网络文件系统。不要让多个 OneImg 实例或外部写入进程同时打开同一个 SQLite 文件；备份方法见[SQLite 备份与恢复](#sqlite-备份与恢复)。
 
 PostgreSQL URL 的 `connect_timeout` 默认 5 秒，支持 1–300 秒；初次连接检查也受此限制。连接失败或结构迁移失败会停止启动，不能通过自动创建 SQLite 绕过失败。已有业务对象但没有受支持迁移标记的 PostgreSQL schema 会被拒绝，应按[停机迁移](upgrading.md#sqlite-迁移到-postgresql)重新准备空目标。
 
@@ -188,6 +188,15 @@ DATABASE_URL=postgresql://oneimg:URL_ENCODED_PASSWORD@db.example.com:5432/oneimg
 密码中的保留字符须进行 URL 百分号编码。头像、初始密码和恢复码默认仍写入 `/app/data`，`data` 和 `uploads` 照常持久化。
 
 未指定 `sslmode` 时采用 `verify-full`，验证 CA 和主机名；公共 CA 签发的证书使用镜像内置的根证书。私有 CA 使用 `sslrootcert`，双向 TLS 可再配置 `sslcert`、`sslkey`，证书须挂载到容器内（例如 `/run/certs/ca.pem`），私钥只向运行用户开放。仅显式 `sslmode=disable` 关闭 TLS，用于隔离网络；不支持 `require`、跳过主机名验证或旧的跳过证书校验开关。
+
+### SQLite 备份与恢复
+
+尚未合并的写入保存在 `data.db-wal` 中，应用运行期间只复制 `data.db` 会丢失这部分数据。使用以下任一方式：
+
+- 停止 OneImg 和其他写入进程，复制完整的 `data` 与 `uploads`；如果仍有 `data.db-wal` 和 `data.db-shm`，与 `data.db` 一起复制。
+- 用 `sqlite3 data.db ".backup '/backup/oneimg.db'"` 或 `VACUUM INTO '/backup/oneimg.db'` 生成独立的一致副本。这只包含数据库，配置、头像、缩略图和本地媒体仍需另外备份。
+
+恢复时先停止应用，保留现有目录的副本，再把备份恢复到空目录。不要用备份的 `data.db` 覆盖仍有旧 `data.db-wal`、`data.db-shm` 的目录：它们属于被替换的数据库，与备份混用可能损坏数据。
 
 ### PostgreSQL 备份与恢复
 
