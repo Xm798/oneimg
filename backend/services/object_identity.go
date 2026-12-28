@@ -1,10 +1,11 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
-	"sort"
+	"strings"
 	"sync"
 
 	"gorm.io/gorm"
@@ -15,102 +16,83 @@ import (
 // Endpoint changes must not race a cross-bucket reference snapshot during deletion.
 var storageTopology sync.RWMutex
 
-type identityLock struct {
-	mu   sync.Mutex
-	refs int
+// keyedLocks hands out one lock per key and forgets it once nobody holds it.
+type keyedLocks[K comparable] struct {
+	sync.Mutex
+	entries map[K]*keyedLock
 }
 
-var objectLocks = struct {
-	sync.Mutex
-	entries map[string]*identityLock
-}{entries: map[string]*identityLock{}}
-
-type bucketLock struct {
+type keyedLock struct {
 	mu   sync.RWMutex
 	refs int
 }
 
-var bucketLocks = struct {
-	sync.Mutex
-	entries map[int]*bucketLock
-}{entries: map[int]*bucketLock{}}
+var (
+	objectLocks = keyedLocks[string]{entries: map[string]*keyedLock{}}
+	bucketLocks = keyedLocks[int]{entries: map[int]*keyedLock{}}
+)
 
-func lockBucket(id int, exclusive bool) func() {
-	bucketLocks.Lock()
-	entry := bucketLocks.entries[id]
+func (l *keyedLocks[K]) lock(key K, exclusive bool) (unlock func()) {
+	l.Lock()
+	entry := l.entries[key]
 	if entry == nil {
-		entry = &bucketLock{}
-		bucketLocks.entries[id] = entry
+		entry = &keyedLock{}
+		l.entries[key] = entry
 	}
 	entry.refs++
-	bucketLocks.Unlock()
+	l.Unlock()
+	unlockEntry := entry.mu.RUnlock
 	if exclusive {
 		entry.mu.Lock()
+		unlockEntry = entry.mu.Unlock
 	} else {
 		entry.mu.RLock()
 	}
 	return func() {
-		if exclusive {
-			entry.mu.Unlock()
-		} else {
-			entry.mu.RUnlock()
-		}
-		bucketLocks.Lock()
-		defer bucketLocks.Unlock()
+		unlockEntry()
+		l.Lock()
+		defer l.Unlock()
 		entry.refs--
 		if entry.refs == 0 {
-			delete(bucketLocks.entries, id)
+			delete(l.entries, key)
 		}
 	}
 }
 
-func lockObjects(keys []string) func() {
-	sort.Strings(keys)
-	var releases []func()
-	last := ""
+func lockBucket(id int, exclusive bool) (unlock func()) { return bucketLocks.lock(id, exclusive) }
+
+// lockObjects takes the locks in sorted order so that overlapping sets cannot deadlock.
+func lockObjects(keys []string) (unlock func()) {
+	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
+	releases := make([]func(), 0, len(keys))
 	for _, key := range keys {
-		if key == last {
-			continue
-		}
-		last = key
-		objectLocks.Lock()
-		entry := objectLocks.entries[key]
-		if entry == nil {
-			entry = &identityLock{}
-			objectLocks.entries[key] = entry
-		}
-		entry.refs++
-		objectLocks.Unlock()
-		entry.mu.Lock()
-		releases = append(releases, func() {
-			entry.mu.Unlock()
-			objectLocks.Lock()
-			defer objectLocks.Unlock()
-			entry.refs--
-			if entry.refs == 0 {
-				delete(objectLocks.entries, key)
-			}
-		})
+		releases = append(releases, objectLocks.lock(key, true))
 	}
 	return func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+		for _, release := range slices.Backward(releases) {
+			release()
 		}
 	}
 }
 
-func physicalIdentity(bucket models.Buckets, key string) (string, error) {
-	return storage.PhysicalIdentity(bucket, key)
+// imageObjects lists the fields of image that name a stored object. Legacy
+// records can hold blank values, which name none.
+func imageObjects(image *models.Image) []*string {
+	var fields []*string
+	for _, field := range []*string{&image.Url, &image.Thumbnail, &image.Poster} {
+		if strings.TrimSpace(*field) != "" {
+			fields = append(fields, field)
+		}
+	}
+	return fields
 }
 
+// imageObjectKeys returns the physical identities of the objects of an image in bucket.
 func imageObjectKeys(image models.Image, bucket models.Buckets) ([]string, error) {
 	bucket = storage.BucketForImage(bucket, image)
 	var keys []string
-	for _, value := range []string{image.Url, image.Thumbnail, image.Poster} {
-		if value == "" {
-			continue
-		}
-		key, err := physicalIdentity(bucket, value)
+	for _, field := range imageObjects(&image) {
+		key, err := storage.PhysicalIdentity(bucket, *field)
 		if err != nil {
 			return nil, err
 		}
@@ -136,17 +118,16 @@ func findReferencedPhysicalKeys(
 	targetKeySet := make(map[string]bool, len(images)*3)
 	targetValues := make(map[string][]string)
 	for _, img := range images {
-		effective := storage.BucketForImage(bucket, img)
-		for _, value := range []string{img.Url, img.Thumbnail, img.Poster} {
-			if value == "" {
-				continue
-			}
-			key, err := physicalIdentity(effective, value)
-			if err != nil {
-				return nil, err
-			}
+		keys, err := imageObjectKeys(img, bucket)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range keys {
 			targetKeySet[key] = true
-			targetValues[effective.Type] = append(targetValues[effective.Type], value)
+		}
+		storageType := storage.BucketForImage(bucket, img).Type
+		for _, field := range imageObjects(&img) {
+			targetValues[storageType] = append(targetValues[storageType], *field)
 		}
 	}
 	referenced := make(map[string]bool)
@@ -207,13 +188,7 @@ func findReferencedPhysicalKeys(
 
 	// Buckets are filtered in Go: a bucket_id condition could make the planner
 	// scan a whole bucket instead of using the selective path indexes.
-	for cStart := 0; cStart < len(candidateValues); cStart += refLookupCandidateChunkSize {
-		cEnd := cStart + refLookupCandidateChunkSize
-		if cEnd > len(candidateValues) {
-			cEnd = len(candidateValues)
-		}
-		candChunk := candidateValues[cStart:cEnd]
-
+	for candChunk := range slices.Chunk(candidateValues, refLookupCandidateChunkSize) {
 		for _, column := range []string{"url", "thumbnail", "poster"} {
 			var rows []models.Image
 			query := db.Select("id", "bucket_id", "storage", "url", "thumbnail", "poster").
@@ -255,7 +230,9 @@ func findReferencedPhysicalKeys(
 	return referenced, nil
 }
 
-// Cross-check both columns and all logical buckets: a legacy key may be shared across owners.
+// unreferencedImageObjects reduces image to the objects that no other record
+// uses. It checks every column of all logical buckets: a legacy key may be
+// shared across owners.
 func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buckets, excluded []int) (models.Image, error) {
 	var buckets []models.Buckets
 	if err := db.Find(&buckets).Error; err != nil {
@@ -265,38 +242,61 @@ func unreferencedImageObjects(db *gorm.DB, image models.Image, bucket models.Buc
 	if err != nil {
 		return image, err
 	}
-	target := image
-	effective := storage.BucketForImage(bucket, image)
-	for _, field := range []*string{&target.Url, &target.Thumbnail, &target.Poster} {
-		if *field == "" {
-			continue
-		}
-		key, err := physicalIdentity(effective, *field)
-		if err != nil {
-			return target, err
-		}
-		if referenced[key] {
-			*field = ""
-		}
-	}
-	return target, nil
+	return deletionTarget(image, bucket, func(key string) bool { return referenced[key] })
 }
 
-func distinctDeletionTarget(image models.Image, bucket models.Buckets, seen map[string]bool) (models.Image, error) {
+// deletionTarget reduces image to the objects that deleting it removes: each
+// distinct object once, except those that are still in use.
+func deletionTarget(image models.Image, bucket models.Buckets, inUse func(key string) bool) (models.Image, error) {
 	bucket = storage.BucketForImage(bucket, image)
-	for _, field := range []*string{&image.Url, &image.Thumbnail, &image.Poster} {
-		if *field == "" {
-			continue
-		}
-		key, err := physicalIdentity(bucket, *field)
+	seen := make(map[string]bool, 3)
+	for _, field := range imageObjects(&image) {
+		key, err := storage.PhysicalIdentity(bucket, *field)
 		if err != nil {
 			return image, err
 		}
-		if seen[key] {
+		if seen[key] || inUse(key) {
 			*field = ""
-		} else {
-			seen[key] = true
 		}
+		seen[key] = true
 	}
 	return image, nil
+}
+
+// bucketStores keeps the stores opened for one bucket, by storage type, so that
+// a purge does not log in again for every image.
+type bucketStores map[string]storage.Store
+
+func (s bucketStores) close() {
+	for _, store := range s {
+		_ = store.Close()
+	}
+}
+
+func (s bucketStores) deleteImage(ctx context.Context, image models.Image, bucket models.Buckets) error {
+	objects := imageObjects(&image)
+	if len(objects) == 0 {
+		return nil
+	}
+	bucket = storage.BucketForImage(bucket, image)
+	store := s[bucket.Type]
+	if store == nil {
+		var err error
+		if store, err = storage.DefaultFactory.Open(bucket); err != nil {
+			return err
+		}
+		s[bucket.Type] = store
+	}
+	for _, key := range objects {
+		if err := storage.DeleteIdempotent(ctx, store, *key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteStoredImage(ctx context.Context, image models.Image, bucket models.Buckets) error {
+	stores := bucketStores{}
+	defer stores.close()
+	return stores.deleteImage(ctx, image, bucket)
 }

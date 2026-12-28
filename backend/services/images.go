@@ -8,7 +8,6 @@ import (
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
-	"oneimg/backend/storage"
 	"oneimg/backend/utils/publicurl"
 
 	"gorm.io/gorm"
@@ -280,38 +279,8 @@ func (s *ImageService) Delete(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	target, err = distinctDeletionTarget(target, bucket, map[string]bool{})
-	if err != nil {
-		return err
-	}
 	if err := deleteStoredImage(ctx, target, bucket); err != nil {
 		return fmt.Errorf("%w: %w", ErrStorageDelete, err)
 	}
 	return commitDeletedImages(s.db, image.BucketId, []models.Image{image})
-}
-
-func deleteStoredImage(ctx context.Context, image models.Image, bucket models.Buckets) error {
-	if image.Url == "" && strings.TrimSpace(image.Thumbnail) == "" && strings.TrimSpace(image.Poster) == "" {
-		return nil
-	}
-	store, err := storage.DefaultFactory.Open(storage.BucketForImage(bucket, image))
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-
-	if image.Url != "" {
-		if err := storage.DeleteIdempotent(ctx, store, image.Url); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(image.Thumbnail) != "" && image.Thumbnail != image.Url {
-		if err := storage.DeleteIdempotent(ctx, store, image.Thumbnail); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(image.Poster) != "" && image.Poster != image.Url && image.Poster != image.Thumbnail {
-		return storage.DeleteIdempotent(ctx, store, image.Poster)
-	}
-	return nil
 }

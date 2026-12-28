@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"oneimg/backend/models"
+	"oneimg/backend/storage"
 	"oneimg/backend/utils/s3"
 
 	"github.com/aws/smithy-go"
@@ -205,7 +206,7 @@ func TestBatchedBucketPurgeSharedObjectsAndCrossBucketOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s3Key, err := physicalIdentity(buckets[3], s3Img.Url)
+	s3Key, err := storage.PhysicalIdentity(buckets[3], s3Img.Url)
 	if err != nil || !referenced[s3Key] {
 		t.Fatalf("expected s3/r2 cross-bucket reference to be detected: referenced=%v err=%v", referenced, err)
 	}

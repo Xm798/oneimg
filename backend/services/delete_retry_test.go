@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"oneimg/backend/models"
@@ -25,6 +26,7 @@ type deleteBackend struct {
 	fail       func(key string)
 	heal       func(key string)
 	exists     func(key string) bool
+	logins     func() int
 }
 
 type remoteObjects struct {
@@ -153,6 +155,7 @@ func ftpDeleteBackend(t *testing.T) deleteBackend {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	var logins atomic.Int32
 	serve := func(conn net.Conn) {
 		defer conn.Close()
 		reply := func(line string) { _, _ = fmt.Fprintf(conn, "%s\r\n", line) }
@@ -164,6 +167,7 @@ func ftpDeleteBackend(t *testing.T) deleteBackend {
 			case "USER":
 				reply("331 password required")
 			case "PASS":
+				logins.Add(1)
 				reply("230 logged in")
 			case "TYPE", "NOOP", "OPTS":
 				reply("200 OK")
@@ -199,9 +203,11 @@ func ftpDeleteBackend(t *testing.T) deleteBackend {
 			go serve(conn)
 		}
 	}()
-	return objects.backend("ftp", map[string]any{
+	backend := objects.backend("ftp", map[string]any{
 		"ftp_host": "127.0.0.1", "ftp_port": listener.Addr().(*net.TCPAddr).Port, "ftp_user": "test", "ftp_pass": "test-only",
 	})
+	backend.logins = func() int { return int(logins.Load()) }
+	return backend
 }
 
 func TestInterruptedDeleteAndPurgeCanBeRetriedOnEveryBackend(t *testing.T) {

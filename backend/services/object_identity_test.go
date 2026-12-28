@@ -292,3 +292,49 @@ func TestPurgeSeparatesLocalAndRemoteObjectsWithTheSameKey(t *testing.T) {
 		t.Error("remote object was kept")
 	}
 }
+
+func TestBlankObjectKeysAreIgnoredByDeletion(t *testing.T) {
+	for name, remove := range map[string]func(*gorm.DB, int) error{
+		"image": func(db *gorm.DB, id int) error { return NewImageService(db).Delete(context.Background(), id) },
+		"purge": func(db *gorm.DB, _ int) error { return NewStorageService(db).Delete(context.Background(), 2, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			db := newServiceTestDB(t)
+			if err := db.Create(&models.Buckets{Id: 2, Name: "local", Type: "default"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			writeAccountingFile(t, "uploads/a.png", []byte("local"))
+			record := models.Image{Url: "/uploads/a.png", Thumbnail: " ", Poster: "\t", Storage: "default", BucketId: 2}
+			if err := db.Create(&record).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := remove(db, record.Id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat("uploads/a.png"); !os.IsNotExist(err) {
+				t.Fatalf("main object was kept: %v", err)
+			}
+		})
+	}
+}
+
+func TestPurgeReusesOneFTPConnectionPerBatch(t *testing.T) {
+	backend := ftpDeleteBackend(t)
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "ftp", Type: "ftp", Config: backend.config}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"/a.png", "/b.png", "/c.png"} {
+		backend.put(key)
+		if err := db.Create(&models.Image{Url: key, Storage: "ftp", BucketId: 2}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := NewStorageService(db).Delete(context.Background(), 2, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := backend.logins(); got != 1 {
+		t.Fatalf("purge logged in %d times, want 1", got)
+	}
+}

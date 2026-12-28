@@ -84,41 +84,27 @@ func loadStorageAggregates(db *gorm.DB) (map[int]storageAggregate, error) {
 }
 
 func localStoredBytes(image models.Image, uploadsRoot, dataRoot string) (int64, bool) {
-	mainPath, ok := storedPath(uploadsRoot, image.Url, "uploads")
-	if !ok {
+	if strings.TrimSpace(image.Url) == "" {
 		return 0, false
 	}
-	mainInfo, err := os.Stat(mainPath)
-	if err != nil || !mainInfo.Mode().IsRegular() {
-		return 0, false
-	}
-	total := mainInfo.Size()
-	if strings.TrimSpace(image.Thumbnail) != "" {
-		thumbnailRoot := filepath.Join(dataRoot, "thumbnails")
-		thumbnailPath, ok := storedPath(thumbnailRoot, image.Thumbnail, "thumbnails")
+	var total int64
+	for _, object := range []struct{ key, root, prefix string }{
+		{image.Url, uploadsRoot, "uploads"},
+		{image.Thumbnail, filepath.Join(dataRoot, "thumbnails"), "thumbnails"},
+		{image.Poster, uploadsRoot, "uploads"},
+	} {
+		if strings.TrimSpace(object.key) == "" {
+			continue
+		}
+		path, ok := storedPath(object.root, object.key, object.prefix)
 		if !ok {
 			return 0, false
 		}
-		thumbnailInfo, err := os.Stat(thumbnailPath)
-		if err != nil || !thumbnailInfo.Mode().IsRegular() {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
 			return 0, false
 		}
-		total, err = database.StorageBytes(total, thumbnailInfo.Size())
-		if err != nil {
-			return 0, false
-		}
-	}
-	if strings.TrimSpace(image.Poster) != "" {
-		posterPath, ok := storedPath(uploadsRoot, image.Poster, "uploads")
-		if !ok {
-			return 0, false
-		}
-		posterInfo, err := os.Stat(posterPath)
-		if err != nil || !posterInfo.Mode().IsRegular() {
-			return 0, false
-		}
-		total, err = database.StorageBytes(total, posterInfo.Size())
-		if err != nil {
+		if total, err = database.StorageBytes(total, info.Size()); err != nil {
 			return 0, false
 		}
 	}

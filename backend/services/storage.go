@@ -81,13 +81,6 @@ func NewStorageService(db *gorm.DB) *StorageService {
 	}
 }
 
-func (s *StorageService) effectivePurgeBatchSize() int {
-	if s.purgeBatchSize > 0 {
-		return s.purgeBatchSize
-	}
-	return defaultPurgeBatchSize
-}
-
 func (s *StorageService) WithContext(ctx context.Context) *StorageService {
 	if s == nil {
 		return nil
@@ -401,10 +394,8 @@ func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) 
 }
 
 func (s *StorageService) purgeBucketInBatches(ctx context.Context, bucket *models.Buckets) error {
-	batchSize := s.effectivePurgeBatchSize()
-	disabledMarked := bucket.Disabled
 	for {
-		done, err := s.purgeOneBatch(ctx, bucket, batchSize, &disabledMarked)
+		done, err := s.purgeOneBatch(ctx, bucket)
 		if err != nil {
 			return err
 		}
@@ -414,17 +405,13 @@ func (s *StorageService) purgeBucketInBatches(ctx context.Context, bucket *model
 	}
 }
 
-func (s *StorageService) purgeOneBatch(
-	ctx context.Context,
-	bucket *models.Buckets,
-	batchSize int,
-	disabledMarked *bool,
-) (bool, error) {
+// purgeOneBatch deletes the next images of bucket and reports whether none are left.
+func (s *StorageService) purgeOneBatch(ctx context.Context, bucket *models.Buckets) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
 	}
 	var images []models.Image
-	if err := s.db.Where("bucket_id = ?", bucket.Id).Order("id ASC").Limit(batchSize).Find(&images).Error; err != nil {
+	if err := s.db.Where("bucket_id = ?", bucket.Id).Order("id ASC").Limit(s.purgeBatchSize).Find(&images).Error; err != nil {
 		return false, err
 	}
 	if len(images) == 0 {
@@ -433,56 +420,24 @@ func (s *StorageService) purgeOneBatch(
 
 	batchIDs := make([]int, 0, len(images))
 	batchKeys := make([]string, 0, len(images)*3)
-	inBatchRefs := make(map[string]int, len(images)*3)
-	type imgKeys struct {
-		urlKey    string
-		thumbKey  string
-		posterKey string
-	}
-	imageKeyMap := make([]imgKeys, len(images))
-
+	lastUse := make(map[string]int, len(images)*3)
 	for i, img := range images {
 		batchIDs = append(batchIDs, img.Id)
-		seenOnImage := make(map[string]struct{}, 3)
-		effective := storage.BucketForImage(*bucket, img)
-		if img.Url != "" {
-			key, err := physicalIdentity(effective, img.Url)
-			if err != nil {
-				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
-			}
-			imageKeyMap[i].urlKey = key
-			batchKeys = append(batchKeys, key)
-			seenOnImage[key] = struct{}{}
+		keys, err := imageObjectKeys(img, *bucket)
+		if err != nil {
+			return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
 		}
-		if strings.TrimSpace(img.Thumbnail) != "" {
-			key, err := physicalIdentity(effective, img.Thumbnail)
-			if err != nil {
-				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
-			}
-			imageKeyMap[i].thumbKey = key
-			batchKeys = append(batchKeys, key)
-			seenOnImage[key] = struct{}{}
-		}
-		if strings.TrimSpace(img.Poster) != "" {
-			key, err := physicalIdentity(effective, img.Poster)
-			if err != nil {
-				return false, fmt.Errorf("%w: physical identity is unavailable", ErrStorageDelete)
-			}
-			imageKeyMap[i].posterKey = key
-			batchKeys = append(batchKeys, key)
-			seenOnImage[key] = struct{}{}
-		}
-		for key := range seenOnImage {
-			inBatchRefs[key]++
+		batchKeys = append(batchKeys, keys...)
+		for _, key := range keys {
+			lastUse[key] = i
 		}
 	}
 
-	if !*disabledMarked {
+	if !bucket.Disabled {
 		if err := s.db.Model(&models.Buckets{}).Where("id = ?", bucket.Id).Update("disabled", true).Error; err != nil {
 			return false, err
 		}
 		bucket.Disabled = true
-		*disabledMarked = true
 	}
 
 	unlock := lockObjects(batchKeys)
@@ -497,54 +452,37 @@ func (s *StorageService) purgeOneBatch(
 		return false, err
 	}
 
+	stores := bucketStores{}
+	defer stores.close()
 	purged := make([]models.Image, 0, len(images))
+	var stopErr error
 	for i, img := range images {
-		if err := ctx.Err(); err != nil {
-			if commitErr := commitDeletedImages(s.db, bucket.Id, purged); commitErr != nil {
-				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
-			}
-			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
+		if stopErr = ctx.Err(); stopErr != nil {
+			break
 		}
-
-		keys := imageKeyMap[i]
-		seenOnImage := make(map[string]struct{}, 3)
-		if keys.urlKey != "" {
-			seenOnImage[keys.urlKey] = struct{}{}
+		// An object shared within the batch goes with its last record, so that a
+		// purge that stops halfway leaves no record without its object.
+		target, err := deletionTarget(img, *bucket, func(key string) bool {
+			return externallyReferenced[key] || lastUse[key] > i
+		})
+		if err != nil {
+			stopErr = err
+			break
 		}
-		if keys.thumbKey != "" {
-			seenOnImage[keys.thumbKey] = struct{}{}
-		}
-		if keys.posterKey != "" {
-			seenOnImage[keys.posterKey] = struct{}{}
-		}
-		for key := range seenOnImage {
-			inBatchRefs[key]--
-		}
-
-		target := img
-		if keys.urlKey == "" || externallyReferenced[keys.urlKey] || inBatchRefs[keys.urlKey] > 0 {
-			target.Url = ""
-		}
-		if keys.thumbKey == "" || keys.thumbKey == keys.urlKey || externallyReferenced[keys.thumbKey] || inBatchRefs[keys.thumbKey] > 0 {
-			target.Thumbnail = ""
-		}
-		if keys.posterKey == "" || keys.posterKey == keys.urlKey || keys.posterKey == keys.thumbKey || externallyReferenced[keys.posterKey] || inBatchRefs[keys.posterKey] > 0 {
-			target.Poster = ""
-		}
-
-		if err := deleteStoredImage(ctx, target, *bucket); err != nil {
-			if commitErr := commitDeletedImages(s.db, bucket.Id, purged); commitErr != nil {
-				return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, err, commitErr)
-			}
-			return false, fmt.Errorf("%w: %w", ErrStorageDelete, err)
+		if stopErr = stores.deleteImage(ctx, target, *bucket); stopErr != nil {
+			break
 		}
 		purged = append(purged, img)
 	}
 
-	if err := commitDeletedImages(s.db, bucket.Id, purged); err != nil {
-		return false, err
+	commitErr := commitDeletedImages(s.db, bucket.Id, purged)
+	switch {
+	case stopErr != nil && commitErr != nil:
+		return false, fmt.Errorf("%w: %w (commit partial purge failed: %v)", ErrStorageDelete, stopErr, commitErr)
+	case stopErr != nil:
+		return false, fmt.Errorf("%w: %w", ErrStorageDelete, stopErr)
 	}
-	return false, nil
+	return false, commitErr
 }
 
 // commitDetached runs fn in a transaction that outlives the caller's request,
