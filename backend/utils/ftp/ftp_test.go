@@ -160,7 +160,7 @@ func TestCreateReadDeleteUseLoginRelativeKeys(t *testing.T) {
 	}
 }
 
-func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSize func(arg string) string) (string, int, func()) {
+func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSize func(arg string) string, onList func(arg string) string) (string, int, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -178,6 +178,11 @@ func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSi
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 				reply := func(value string) { _, _ = fmt.Fprintf(c, "%s\r\n", value) }
 				reply("220 test FTP")
+				data, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return
+				}
+				defer data.Close()
 				scanner := bufio.NewScanner(c)
 				for scanner.Scan() {
 					command, arg, _ := strings.Cut(scanner.Text(), " ")
@@ -190,6 +195,22 @@ func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSi
 						reply("211 no extensions")
 					case "TYPE", "OPTS", "NOOP":
 						reply("200 OK")
+					case "EPSV":
+						reply(fmt.Sprintf("229 Entering Extended Passive Mode (|||%d|)", data.Addr().(*net.TCPAddr).Port))
+					case "LIST":
+						listing := onList(arg)
+						if strings.HasPrefix(listing, "550 ") {
+							reply(listing)
+							continue
+						}
+						reply("150 listing")
+						conn, err := data.Accept()
+						if err != nil {
+							return
+						}
+						_, _ = conn.Write([]byte(listing))
+						_ = conn.Close()
+						reply("226 complete")
 					case "DELE":
 						resp := onDele(arg)
 						if resp == "" {
@@ -198,7 +219,11 @@ func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSi
 						}
 						reply(resp)
 					case "SIZE":
-						reply(onSize(arg))
+						resp := onSize(arg)
+						if resp == "" {
+							return
+						}
+						reply(resp)
 					case "QUIT":
 						reply("221 goodbye")
 						return
@@ -219,19 +244,27 @@ func startMockDeleteFTPServer(t *testing.T, onDele func(arg string) string, onSi
 }
 
 func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
+	const present = "-rw-r--r-- 1 owner group 6 Jan 01 00:00 a.png\r\n"
+	const other = "-rw-r--r-- 1 owner group 6 Jan 01 00:00 b.png\r\n"
 	cases := []struct {
 		name        string
 		deleResp    string
-		sizeResp    string
+		sizeResp    string // empty drops the connection
+		listResp    string
 		wantNil     bool
 		wantMissing bool
 	}{
-		{name: "deleted ok", deleResp: "250 deleted", wantNil: true},
-		{name: "550 no such file", deleResp: "550 No such file or directory", wantMissing: true},
-		{name: "550 permission denied", deleResp: "550 Permission denied", wantMissing: false},
-		{name: "530 auth failure", deleResp: "530 Not logged in", wantMissing: false},
-		{name: "generic 550 but SIZE confirms exists", deleResp: "550 Delete operation failed.", sizeResp: "213 42", wantMissing: false},
-		{name: "generic 550 and SIZE fails", deleResp: "550 Delete operation failed.", sizeResp: "550 Could not get file size.", wantMissing: true},
+		{name: "deleted", deleResp: "250 deleted", wantNil: true},
+		{name: "missing", deleResp: "550 No such file or directory", sizeResp: "550 Could not get file size.", listResp: other, wantMissing: true},
+		{name: "missing from an empty directory", deleResp: "550 Delete operation failed.", sizeResp: "550 Could not get file size.", wantMissing: true},
+		{name: "missing without SIZE support", deleResp: "550 Delete operation failed.", sizeResp: "502 not implemented", listResp: other, wantMissing: true},
+		{name: "missing directory", deleResp: "550 No such file or directory", sizeResp: "550 No such file or directory", listResp: "550 No such file or directory"},
+		{name: "SIZE shows the file", deleResp: "550 Delete operation failed.", sizeResp: "213 42", listResp: other},
+		{name: "listing shows the file", deleResp: "550 Delete operation failed.", sizeResp: "502 not implemented", listResp: other + present},
+		{name: "SIZE refused for an existing file", deleResp: "550 Permission denied", sizeResp: "550 Permission denied", listResp: present},
+		{name: "connection lost", deleResp: "550 Delete operation failed.", listResp: other},
+		{name: "not logged in", deleResp: "530 Not logged in", sizeResp: "550 no", listResp: other},
+		{name: "busy", deleResp: "450 File not found or busy", sizeResp: "550 no", listResp: other},
 	}
 
 	for _, tc := range cases {
@@ -239,6 +272,7 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 			host, port, cleanup := startMockDeleteFTPServer(t,
 				func(string) string { return tc.deleResp },
 				func(string) string { return tc.sizeResp },
+				func(string) string { return tc.listResp },
 			)
 			defer cleanup()
 			client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})
@@ -274,6 +308,7 @@ func TestDeleteImageContextClassificationAndCancellation(t *testing.T) {
 		host, port, cleanup := startMockDeleteFTPServer(t,
 			func(string) string { return "" }, // hang until server stops
 			func(string) string { return "550 unsupported" },
+			func(string) string { return "" },
 		)
 		defer cleanup()
 		client := NewFTPUtil(FTPConfig{Host: host, Port: port, User: "test", Password: "test-only", Timeout: 5})

@@ -9,6 +9,7 @@ import (
 	"net/textproto"
 	"oneimg/backend/utils/storageobject"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,19 +79,15 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 		return err
 	}
 	defer f.WatchControl(ctx)()
-	dir := path.Dir(cleanPath)
-	if err := f.makeDirRecursive(client, dir); err != nil {
+	if err := f.makeDirRecursive(client, path.Dir(cleanPath)); err != nil {
 		return err
 	}
-	entries, err := client.List(dir)
+	exists, err := listed(client, cleanPath)
 	if err != nil {
 		return fmt.Errorf("cannot establish FTP object absence: %w", err)
 	}
-	base := path.Base(cleanPath)
-	for _, entry := range entries {
-		if entry.Name == base {
-			return storageobject.ErrConflict
-		}
+	if exists {
+		return storageobject.ErrConflict
 	}
 	if err := client.Stor(cleanPath, body); err != nil {
 		return fmt.Errorf("%w: %w", storageobject.ErrOutcomeUncertain, err)
@@ -252,46 +249,52 @@ func (f *FTPUtil) DeleteImageContext(ctx context.Context, remotePath string) err
 	defer f.WatchControl(ctx)()
 
 	if err := client.Delete(cleanPath); err != nil {
+		err = verifyAbsent(client, cleanPath, err)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		return classifyFTPDeleteError(ctx, client, cleanPath, err)
+		if errors.Is(err, storageobject.ErrNotFound) {
+			return err
+		}
+		return fmt.Errorf("删除图片失败: %w", err)
 	}
 
 	return nil
 }
 
-func classifyFTPDeleteError(ctx context.Context, client *ftp.ServerConn, remotePath string, err error) error {
-	msg := strings.ToLower(err.Error())
-	var protoErr *textproto.Error
-	hasProto := errors.As(err, &protoErr)
-
-	if (hasProto && protoErr.Code == 530) || strings.Contains(msg, "530") ||
-		containsAny(msg, "permission", "denied", "forbidden", "access", "read-only", "readonly") {
-		return fmt.Errorf("删除图片失败: %w", err)
+// verifyAbsent returns storageobject.ErrNotFound when the server shows that
+// remotePath does not exist, and refusal when a DELE failed for another reason.
+// A 550 reply means both "no such file" and "permission denied".
+func verifyAbsent(client *ftp.ServerConn, remotePath string, refusal error) error {
+	var reply *textproto.Error
+	if !errors.As(refusal, &reply) || reply.Code != ftp.StatusFileUnavailable {
+		return refusal
 	}
-	if containsAny(msg, "no such file", "not found", "does not exist", "doesn't exist", "cannot find") {
-		return storageobject.ErrNotFound
+	_, err := client.FileSize(remotePath)
+	if err == nil {
+		return refusal
 	}
-	if (hasProto && protoErr.Code == 550) || strings.Contains(msg, "550") {
-		if _, sizeErr := client.FileSize(remotePath); sizeErr == nil {
-			return fmt.Errorf("删除图片失败: %w", err)
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return storageobject.ErrNotFound
+	if !errors.As(err, &reply) {
+		return err
 	}
-	return fmt.Errorf("删除图片失败: %w", err)
+	// Servers also refuse SIZE for existing files, or do not implement it.
+	found, err := listed(client, remotePath)
+	if err != nil {
+		return fmt.Errorf("cannot establish FTP object absence: %w", err)
+	}
+	if found {
+		return refusal
+	}
+	return storageobject.ErrNotFound
 }
 
-func containsAny(value string, needles ...string) bool {
-	for _, needle := range needles {
-		if strings.Contains(value, needle) {
-			return true
-		}
+func listed(client *ftp.ServerConn, remotePath string) (bool, error) {
+	entries, err := client.List(path.Dir(remotePath))
+	if err != nil {
+		return false, err
 	}
-	return false
+	name := path.Base(remotePath)
+	return slices.ContainsFunc(entries, func(entry *ftp.Entry) bool { return entry.Name == name }), nil
 }
 
 // Close 关闭FTP连接

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,17 @@ func (o *remoteObjects) remove(key string) (found, failed bool) {
 	found = o.keys[key]
 	delete(o.keys, key)
 	return found, false
+}
+
+func (o *remoteObjects) names(dir string) (names []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for key, exists := range o.keys {
+		if exists && path.Dir(key) == dir {
+			names = append(names, path.Base(key))
+		}
+	}
+	return names
 }
 
 func (o *remoteObjects) backend(bucketType string, config map[string]any) deleteBackend {
@@ -159,6 +171,11 @@ func ftpDeleteBackend(t *testing.T) deleteBackend {
 	serve := func(conn net.Conn) {
 		defer conn.Close()
 		reply := func(line string) { _, _ = fmt.Fprintf(conn, "%s\r\n", line) }
+		data, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return
+		}
+		defer data.Close()
 		reply("220 ready")
 		scanner := bufio.NewScanner(conn)
 		for scanner.Scan() {
@@ -171,6 +188,19 @@ func ftpDeleteBackend(t *testing.T) deleteBackend {
 				reply("230 logged in")
 			case "TYPE", "NOOP", "OPTS":
 				reply("200 OK")
+			case "EPSV":
+				reply(fmt.Sprintf("229 Entering Extended Passive Mode (|||%d|)", data.Addr().(*net.TCPAddr).Port))
+			case "LIST":
+				reply("150 listing")
+				listing, err := data.Accept()
+				if err != nil {
+					return
+				}
+				for _, name := range objects.names(argument) {
+					_, _ = fmt.Fprintf(listing, "-rw-r--r-- 1 owner group 6 Jan 01 00:00 %s\r\n", name)
+				}
+				_ = listing.Close()
+				reply("226 complete")
 			case "SIZE":
 				if objects.exists(argument) {
 					reply("213 6")
