@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -75,7 +76,34 @@ func writeProblem(c *gin.Context, status int, code, detail string, fields ...Fie
 	})
 }
 
+// statusClientClosedRequest is recorded in access logs when the client went
+// away, so an aborted request is not mistaken for a server or upstream failure.
+const statusClientClosedRequest = 499
+
+func clientGone(c *gin.Context) bool {
+	return c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled)
+}
+
+// causedByCancel includes sql.ErrTxDone: database/sql rolls a transaction back
+// when its context ends and may report only that.
+func causedByCancel(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone)
+}
+
 func writeInternalProblem(c *gin.Context, code, detail string, err error) {
+	gone := clientGone(c)
+	// A failure unrelated to the disconnect is still logged.
+	if !gone || !causedByCancel(err) {
+		logInternalError(c, code, err)
+	}
+	if gone {
+		c.AbortWithStatus(statusClientClosedRequest)
+		return
+	}
+	writeProblem(c, http.StatusInternalServerError, code, detail)
+}
+
+func logInternalError(c *gin.Context, code string, err error) {
 	method := ""
 	path := ""
 	if c.Request != nil {
@@ -86,7 +114,6 @@ func writeInternalProblem(c *gin.Context, code, detail string, err error) {
 	}
 	log.Printf("internal error request_id=%s method=%s path=%s code=%s err=%s",
 		sanitizeLogField(RequestID(c)), method, path, code, redactError(err))
-	writeProblem(c, http.StatusInternalServerError, code, detail)
 }
 
 var (

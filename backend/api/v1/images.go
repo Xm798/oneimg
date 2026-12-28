@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"context"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -532,13 +531,9 @@ func writeUploadTargetProblem(c *gin.Context, err error) bool {
 	return true
 }
 
-// statusClientClosedRequest is recorded in access logs when the client went
-// away mid-import, so it is not mistaken for an upstream failure.
-const statusClientClosedRequest = 499
-
 func writeImportProblem(c *gin.Context, err error) {
 	// A canceled request also fails the outbound fetch, so it is checked first.
-	if errors.Is(c.Request.Context().Err(), context.Canceled) {
+	if clientGone(c) {
 		c.AbortWithStatus(statusClientClosedRequest)
 		return
 	}

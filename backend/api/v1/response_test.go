@@ -3,8 +3,10 @@ package v1
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -21,15 +23,7 @@ import (
 func TestWriteInternalProblemLogsRequestIDAndRedactsSecrets(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	var buf bytes.Buffer
-	origOut := log.Writer()
-	origFlags := log.Flags()
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(origOut)
-		log.SetFlags(origFlags)
-	})
+	buf := captureLog(t)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -85,18 +79,10 @@ func TestWriteInternalProblemLogsRequestIDAndRedactsSecrets(t *testing.T) {
 	}
 }
 
-func TestHTTPListImagesPropagatesCanceledContextAndLogs500WithRequestID(t *testing.T) {
+func TestHTTPListImagesSeparatesClientAbortFromServerFailure(t *testing.T) {
 	server, user := setupTestServer(t, 0)
 
-	var buf bytes.Buffer
-	origOut := log.Writer()
-	origFlags := log.Flags()
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(origOut)
-		log.SetFlags(origFlags)
-	})
+	buf := captureLog(t)
 
 	// 1. Canceled HTTP request context must abort the DB query in listImages.
 	canceledCtx, cancel := context.WithCancel(context.Background())
@@ -109,12 +95,11 @@ func TestHTTPListImagesPropagatesCanceledContextAndLogs500WithRequestID(t *testi
 	setPrincipal(c, &Principal{User: &user, AuthMethod: "session"})
 	server.listImages(c)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("canceled listImages status = %d, want 500, body = %s", rec.Code, rec.Body.String())
+	if status := c.Writer.Status(); status != statusClientClosedRequest || rec.Body.Len() != 0 {
+		t.Fatalf("canceled listImages status = %d, want 499 without a body, body = %s", status, rec.Body.String())
 	}
-	logged := buf.String()
-	if !strings.Contains(logged, "req-cancel-test") || !strings.Contains(logged, "image_list_failed") || !strings.Contains(logged, "context canceled") {
-		t.Fatalf("canceled request log = %q, want request_id + image_list_failed + context canceled", logged)
+	if buf.Len() != 0 {
+		t.Fatalf("client abort was logged: %q", buf.String())
 	}
 
 	// 2. End-to-end 500 via RequestIDMiddleware when DB table is missing.
@@ -141,4 +126,44 @@ func TestHTTPListImagesPropagatesCanceledContextAndLogs500WithRequestID(t *testi
 	if !strings.Contains(logged2, "req-500-test") || !strings.Contains(logged2, "image_list_failed") {
 		t.Fatalf("500 log = %q, want req-500-test and image_list_failed", logged2)
 	}
+}
+
+func TestWriteInternalProblemOnCanceledRequestLogsOnlyUnrelatedErrors(t *testing.T) {
+	buf := captureLog(t)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tt := range []struct {
+		name   string
+		ctx    context.Context
+		err    error
+		status int
+		logged bool
+	}{
+		{"query aborted by the client", canceled, fmt.Errorf("query: %w", context.Canceled), 499, false},
+		{"transaction rolled back by the client's disconnect", canceled, sql.ErrTxDone, 499, false},
+		{"real failure while the client left", canceled, errors.New("disk full"), 499, true},
+		{"internal cancellation with the client connected", t.Context(), context.Canceled, 500, true},
+		{"deadline with the client connected", t.Context(), context.DeadlineExceeded, 500, true},
+	} {
+		buf.Reset()
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequestWithContext(tt.ctx, http.MethodGet, "/api/v1/images", nil)
+		writeInternalProblem(c, "image_list_failed", "读取图片列表失败", tt.err)
+		if status := c.Writer.Status(); status != tt.status || strings.Contains(buf.String(), "internal error") != tt.logged {
+			t.Errorf("%s: status %d, log %q", tt.name, status, buf.String())
+		}
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	out, flags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+	return &buf
 }

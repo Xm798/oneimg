@@ -2,10 +2,17 @@ package routes
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +22,7 @@ import (
 	"oneimg/backend/utils/passkeys"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gorilla/securecookie"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -95,6 +103,87 @@ func TestLoginRegeneratesSessionID(t *testing.T) {
 	}
 }
 
+// passkeyAssertion signs a login challenge as a software authenticator would.
+func passkeyAssertion(t *testing.T, key *ecdsa.PrivateKey, credentialID, userHandle []byte, challenge string) string {
+	t.Helper()
+	clientData, err := json.Marshal(map[string]any{"type": "webauthn.get", "challenge": challenge, "origin": "http://localhost:8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const userPresentAndVerified = 0x05
+	rpHash := sha256.Sum256([]byte("localhost"))
+	authData := append(rpHash[:], userPresentAndVerified, 0, 0, 0, 1)
+	clientHash := sha256.Sum256(clientData)
+	digest := sha256.Sum256(append(slices.Clone(authData), clientHash[:]...))
+	signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	body, err := json.Marshal(map[string]any{
+		"id": encode(credentialID), "rawId": encode(credentialID), "type": "public-key",
+		"response": map[string]any{
+			"authenticatorData": encode(authData), "clientDataJSON": encode(clientData),
+			"signature": encode(signature), "userHandle": encode(userHandle),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func TestPasskeyLoginRegeneratesSessionID(t *testing.T) {
+	router, system := passkeyRouter(t)
+	var user models.User
+	if err := system.Database.DB.Where("username = ?", "tester").First(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	point, err := key.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// COSE_Key (RFC 9053): EC2, ES256, P-256, then the x and y coordinates.
+	cose := append([]byte{0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20}, point[1:33]...)
+	cose = append(append(cose, 0x22, 0x58, 0x20), point[33:]...)
+	credentialID := []byte("software-authenticator")
+	if _, err := system.Services.Passkeys.Create(user.ID, "key", &webauthn.Credential{ID: credentialID, PublicKey: cose}); err != nil {
+		t.Fatal(err)
+	}
+
+	options := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/options", "")
+	ceremony := sessionCookies(options)
+	var payload struct {
+		Data struct {
+			Options struct {
+				Challenge string `json:"challenge"`
+			} `json:"options"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(options.Body.Bytes(), &payload); err != nil || len(ceremony) != 1 {
+		t.Fatal(err, options.Code, options.Body.String())
+	}
+	assertion := passkeyAssertion(t, key, credentialID, passkeys.UserHandle(user.ID), payload.Data.Options.Challenge)
+	login := send(router, http.MethodPost, "/api/v1/auth/passkeys/login/verify", assertion, ceremony[0])
+	issued := sessionCookies(login)
+	if login.Code != http.StatusOK || len(issued) != 1 {
+		t.Fatalf("login %d, %d session cookies: %s", login.Code, len(issued), login.Body.String())
+	}
+	if sessionID(t, issued[0]) == sessionID(t, ceremony[0]) {
+		t.Fatal("session ID survived passkey login")
+	}
+	if w := send(router, http.MethodGet, "/api/v1/me", "", ceremony[0]); w.Code != http.StatusUnauthorized {
+		t.Fatal("pre-login ID authenticated", w.Code)
+	}
+	if w := send(router, http.MethodGet, "/api/v1/me", "", issued[0]); w.Code != http.StatusOK {
+		t.Fatal("new session rejected", w.Code)
+	}
+}
+
 func TestFailedPasskeyVerifyWritesNoSessionCookie(t *testing.T) {
 	router, _ := passkeyRouter(t)
 	ceremony := sessionCookies(send(router, http.MethodPost, "/api/v1/auth/passkeys/login/options", ""))
@@ -143,7 +232,7 @@ func TestCanceledRequestKeepsSession(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/me", nil)
 	req.AddCookie(session[0])
 	router.ServeHTTP(canceled, req)
-	if canceled.Code != http.StatusInternalServerError || len(sessionCookies(canceled)) != 0 {
+	if canceled.Code != 499 || len(sessionCookies(canceled)) != 0 {
 		t.Fatal(canceled.Code, canceled.Header())
 	}
 
