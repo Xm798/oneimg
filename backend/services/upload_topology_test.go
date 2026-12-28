@@ -200,6 +200,85 @@ func newUploadTestGinContext(user models.User) *gin.Context {
 	return c
 }
 
+func TestOtherWorkProceedsWhileAnUploadIsBlocked(t *testing.T) {
+	t.Chdir(t.TempDir())
+	db, user := setupUploadTopologyEnv(t)
+	if err := db.Create(&models.Buckets{Id: 2, Name: "other", Type: "default", Config: map[string]any{}, ConfigVersion: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	size := int64(10)
+	records := []models.Image{
+		{Url: "/uploads/a.png", Storage: "default", BucketId: 1, FileSize: size, StorageBytes: &size},
+		{Url: "/uploads/b.png", Storage: "default", BucketId: 2, FileSize: size, StorageBytes: &size},
+	}
+	if err := db.Create(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.Buckets{}).Where("id IN ?", []int{1, 2}).Update("usage", size).Error; err != nil {
+		t.Fatal(err)
+	}
+	writeAccountingFile(t, "uploads/a.png", []byte("a"))
+	writeAccountingFile(t, "uploads/b.png", []byte("b"))
+
+	upload := func(store *fakeTopologyStore, bucketID, side int) error {
+		header, cleanup := makeSizedPNGHeader(t, "photo.png", side)
+		defer cleanup()
+		service := NewUploadService(db)
+		service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
+		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, bucketID, nil)
+		if err != nil {
+			return err
+		}
+		return results[0].Error
+	}
+
+	entered, resume := make(chan string, 1), make(chan struct{})
+	blocked := make(chan error, 1)
+	go func() {
+		blocked <- upload(&fakeTopologyStore{bucketType: "default", entered: entered, resume: resume}, 1, 8)
+	}()
+	<-entered
+
+	others := make(chan error, 1)
+	go func() {
+		others <- errors.Join(
+			upload(&fakeTopologyStore{bucketType: "default"}, 1, 9),
+			upload(&fakeTopologyStore{bucketType: "default"}, 2, 10),
+			NewImageService(db).Delete(context.Background(), records[0].Id),
+			NewImageService(db).Delete(context.Background(), records[1].Id),
+			NewStorageService(db).Delete(context.Background(), 2, true),
+		)
+	}()
+	select {
+	case err := <-others:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("uploads and deletes waited for a blocked upload")
+	}
+	close(resume)
+	if err := <-blocked; err != nil {
+		t.Fatal(err)
+	}
+
+	var images []models.Image
+	if err := db.Find(&images).Error; err != nil {
+		t.Fatal(err)
+	}
+	var stored uint64
+	for _, image := range images {
+		stored += imageStorageBytes(image)
+	}
+	var bucket models.Buckets
+	if err := db.First(&bucket, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 2 || bucket.Usage != stored {
+		t.Fatalf("images = %d, usage = %d, want 2 images and usage %d", len(images), bucket.Usage, stored)
+	}
+}
+
 func TestSetDisabledDoesNotBlockOnUploadAndRollsBackCommit(t *testing.T) {
 	db, user := setupUploadTopologyEnv(t)
 	storageSvc := NewStorageService(db)
