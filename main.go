@@ -7,13 +7,13 @@ package main
 import (
 	"context"
 	"embed"
-	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +22,7 @@ import (
 	"oneimg/backend/routes"
 	"oneimg/backend/utils/dbmigrate"
 	"oneimg/backend/utils/localimport"
+	"oneimg/backend/utils/shutdown"
 )
 
 // 导入静态资源
@@ -38,7 +39,23 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration, closeDB func() error) error {
+// shutdownTimes bounds the two phases of a shutdown: grace for requests to finish
+// by themselves, then hardWait for the cancelled rest to return.
+type shutdownTimes struct{ grace, hardWait time.Duration }
+
+func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, times shutdownTimes, closeDB func() error) error {
+	base, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+	srv.BaseContext = func(net.Listener) context.Context { return shutdown.BaseContext(base) }
+	// http.Server does not wait for the handlers of closed connections.
+	var running sync.RWMutex
+	handler := srv.Handler
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.RLock()
+		defer running.RUnlock()
+		handler.ServeHTTP(w, r)
+	})
+
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- srv.Serve(ln)
@@ -46,20 +63,25 @@ func serveGracefully(ctx context.Context, srv *http.Server, ln net.Listener, gra
 
 	var runErr error
 	select {
-	case err := <-serveErr:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			runErr = err
-		}
+	case runErr = <-serveErr:
 	case <-ctx.Done():
 		log.Println("收到退出信号，正在优雅关闭服务...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
-		shutdownErr := srv.Shutdown(shutdownCtx)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), times.grace)
+		runErr = srv.Shutdown(shutdownCtx)
 		cancel()
-		err := <-serveErr
-		if shutdownErr != nil {
-			runErr = shutdownErr
-		} else if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			runErr = err
+	}
+	if runErr != nil {
+		cancelRequests()
+		_ = srv.Close()
+		returned := make(chan struct{})
+		go func() {
+			running.Lock()
+			close(returned)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(times.hardWait):
+			log.Println("仍有请求未结束，强制关闭数据库")
 		}
 	}
 
@@ -116,6 +138,8 @@ func main() {
 	port := system.Config.Port
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Restores the default handling, so that a second signal ends the process.
+	context.AfterFunc(ctx, stop)
 
 	srv := newHTTPServer(":"+port, r)
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -124,7 +148,7 @@ func main() {
 		log.Fatalf("Server stopped: %v", err)
 	}
 	log.Printf("Server starting on :%s", port)
-	if err := serveGracefully(ctx, srv, ln, 30*time.Second, system.Database.Close); err != nil {
+	if err := serveGracefully(ctx, srv, ln, shutdownTimes{shutdown.Grace, shutdown.HardWait}, system.Database.Close); err != nil {
 		log.Fatalf("Server stopped: %v", err)
 	}
 }

@@ -31,7 +31,7 @@ func newWebDAVStore(bucket models.Buckets) (Store, error) {
 		BaseURL:  cfg.WebdavURL,
 		Username: cfg.WebdavUser,
 		Password: cfg.WebdavPass,
-		Timeout:  10 * time.Minute,
+		Timeout:  UploadTimeout,
 	})
 	return &webdavStore{client: client}, nil
 }

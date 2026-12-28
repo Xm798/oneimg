@@ -9,12 +9,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/storageobject"
 )
 
 var ErrUnsupportedStorageType = errors.New("unsupported storage type")
+
+// UploadTimeout is how long storing one object may take. Slow gateways answer
+// only after they have passed the whole object on.
+const UploadTimeout = 10 * time.Minute
 
 // MediaRequest describes a read-only public media fetch against a Store.
 type MediaRequest struct {

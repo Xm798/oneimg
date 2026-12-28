@@ -16,6 +16,7 @@ import (
 	"oneimg/backend/utils/publicurl"
 	"oneimg/backend/utils/s3"
 	"oneimg/backend/utils/secureconfig"
+	"oneimg/backend/utils/shutdown"
 
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
@@ -555,7 +556,7 @@ func (s *StorageService) purgeBatch(ctx context.Context, bucket models.Buckets, 
 // commitDetached runs fn in a transaction that outlives the caller's request,
 // for records that must follow a storage change that already happened.
 func commitDetached(db *gorm.DB, fn func(tx *gorm.DB) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(db.Statement.Context), detachedCommitTimeout)
+	ctx, cancel := shutdown.Detach(db.Statement.Context, detachedCommitTimeout)
 	defer cancel()
 	return db.WithContext(ctx).Transaction(fn)
 }

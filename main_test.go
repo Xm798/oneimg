@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func TestHTTPServerReadHeaderTimeoutDisconnectsSlowClient(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveGracefully(ctx, srv, ln, 2*time.Second, func() error { return nil })
+		done <- serveGracefully(ctx, srv, ln, shutdownTimes{2 * time.Second, time.Second}, func() error { return nil })
 	}()
 
 	conn, err := ln.DialContext(context.Background(), "pipe", "in-memory")
@@ -181,7 +182,7 @@ func TestServeGracefullyDrainsInFlightRequestBeforeClosingDB(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	serveDone := make(chan error, 1)
 	go func() {
-		serveDone <- serveGracefully(ctx, srv, ln, 5*time.Second, func() error {
+		serveDone <- serveGracefully(ctx, srv, ln, shutdownTimes{5 * time.Second, time.Second}, func() error {
 			record("db_closed")
 			close(dbClosed)
 			return nil
@@ -252,6 +253,62 @@ func TestServeGracefullyDrainsInFlightRequestBeforeClosingDB(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 2 || events[0] != "handler_done" || events[1] != "db_closed" {
 		t.Fatalf("shutdown event order = %v, want [handler_done db_closed]", events)
+	}
+}
+
+func TestServeCancelsRequestsAfterTheGracePeriodAndWaitsForThem(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		ignoresCancel bool
+		hardWait      time.Duration
+	}{
+		{"returns after the cancellation", false, 30 * time.Second},
+		{"ignores the cancellation", true, 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln := newPipeListener()
+			defer ln.Close()
+			entered, release := make(chan struct{}), make(chan struct{})
+			defer close(release)
+			var returned atomic.Bool
+			srv := newHTTPServer("", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				close(entered)
+				<-r.Context().Done()
+				if tc.ignoresCancel {
+					<-release
+				}
+				time.Sleep(50 * time.Millisecond)
+				returned.Store(true)
+			}))
+			returnedBeforeClose := make(chan bool, 1)
+			ctx, stop := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- serveGracefully(ctx, srv, ln, shutdownTimes{100 * time.Millisecond, tc.hardWait}, func() error {
+					returnedBeforeClose <- returned.Load()
+					return nil
+				})
+			}()
+			client := &http.Client{Transport: &http.Transport{DialContext: ln.DialContext}}
+			go func() {
+				if response, err := client.Get("http://in-memory/"); err == nil {
+					_ = response.Body.Close()
+				}
+			}()
+			<-entered
+			stop()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("serveGracefully() = %v, want context.DeadlineExceeded", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("shutdown did not end")
+			}
+			if got := <-returnedBeforeClose; got == tc.ignoresCancel {
+				t.Fatalf("database closed with the handler returned = %v", got)
+			}
+		})
 	}
 }
 
@@ -349,6 +406,58 @@ func encodedPNG(t *testing.T, size int) []byte {
 		t.Fatal(err)
 	}
 	return encoded.Bytes()
+}
+
+func TestSecondSignalEndsTheServerAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := ln.Addr().String()
+	_, port, _ := net.SplitHostPort(address)
+	_ = ln.Close()
+	writeEnvFile(t, dir, "SERVER_PORT="+port+"\nSESSION_SECRET=main-test-session\nCONFIG_SECRET=main-test-config-secret\n")
+	server := mainCommand(dir)
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- server.Wait() }()
+	t.Cleanup(func() { _ = server.Process.Kill() })
+
+	var conn net.Conn
+	for deadline := time.Now().Add(30 * time.Second); conn == nil; time.Sleep(20 * time.Millisecond) {
+		if conn, err = net.Dial("tcp", address); err != nil && time.Now().After(deadline) {
+			t.Fatal("server did not start")
+		}
+	}
+	defer conn.Close()
+	// The missing body keeps the request running.
+	if _, err := io.WriteString(conn, "POST /api/v1/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+
+	signal := func() {
+		if err := server.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signal()
+	select {
+	case err := <-exited:
+		t.Fatalf("server did not wait for the running request: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	signal()
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second signal did not end the server")
+	}
 }
 
 func TestImportAndTerminatedServerLeaveNoPendingWork(t *testing.T) {

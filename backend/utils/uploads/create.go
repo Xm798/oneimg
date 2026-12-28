@@ -13,13 +13,14 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
 	"oneimg/backend/utils/images"
+	"oneimg/backend/utils/shutdown"
 	"oneimg/backend/utils/storageobject"
 
 	"github.com/gin-gonic/gin"
 )
 
-// detachedStorageTimeout bounds storage calls that no longer follow the request.
-const detachedStorageTimeout = 30 * time.Second
+// cleanupTimeout bounds the removal of an upload that failed.
+const cleanupTimeout = 30 * time.Second
 
 // UploadWithStore uploads header using a caller-owned storage.Store.
 func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, store storage.Store) (*interfaces.ImageUploadResult, error) {
@@ -45,7 +46,6 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 	}
 	subdir = objectDir(images.ImageSvc.ReplaceMagicVariables(subdir, header.Filename, c.GetInt("user_role")), bucket.Type)
 	name := processed.UniqueFileName
-attempts:
 	for attempt := range 3 {
 		if attempt > 0 {
 			name = images.ImageSvc.BuildOutputFileName(header.Filename, processed.OutputExt, *setting, c.GetInt("user_role"))
@@ -74,50 +74,56 @@ attempts:
 			Width: processed.Width, Height: processed.Height, ContentHash: processed.ContentHash,
 			CreatedAt: time.Now().Format("2006-01-02 15:04:05"), CreatedObjects: []interfaces.CreatedObject{{Key: key}},
 		}
-		for _, derived := range []struct {
-			enabled bool
-			label   string
-			key     string
-			data    []byte
-			url     *string
-			size    *int64
-		}{
+		if conflict := createDerived(c.Request.Context(), store, bucket.Id, result, []derivedObject{
 			{setting.Thumbnail, "缩略图", thumb, processed.ThumbnailBytes, &result.ThumbnailURL, &result.ThumbnailSize},
 			{setting.AnimatedPoster, "动图首帧", poster, processed.PosterBytes, &result.PosterURL, &result.PosterSize},
-		} {
-			if !derived.enabled || len(derived.data) == 0 {
-				continue
-			}
-			err := createDerived(c.Request.Context(), store, derived.key, derived.data)
-			switch {
-			case err == nil:
-				*derived.url, *derived.size = derived.key, int64(len(derived.data))
-				result.CreatedObjects = append(result.CreatedObjects, interfaces.CreatedObject{Key: derived.key})
-			case errors.Is(err, storageobject.ErrConflict):
-				RemoveCreatedObjects(store, bucket.Id, result.CreatedObjects)
-				continue attempts
-			case errors.Is(err, storageobject.ErrOutcomeUncertain):
-				log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q cause=%q", bucket.Id, derived.key, storage.FailureCause(err))
-			default:
-				log.Printf("%s写入失败 bucket=%d key=%q cause=%q", derived.label, bucket.Id, derived.key, storage.FailureCause(err))
-			}
+		}); conflict {
+			RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, result.CreatedObjects)
+			continue
 		}
 		return result, nil
 	}
 	return nil, storageobject.ErrConflict
 }
 
-// createDerived stores a companion of an object that already exists, so it
-// finishes even when the client disconnects.
-func createDerived(ctx context.Context, store storage.Store, key string, data []byte) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedStorageTimeout)
+type derivedObject struct {
+	enabled bool
+	label   string
+	key     string
+	data    []byte
+	url     *string
+	size    *int64
+}
+
+// createDerived stores the companions of the object in result, which already
+// exists, so it finishes even when the client disconnects. A companion that
+// cannot be stored is left out. It reports whether one of the names is taken.
+func createDerived(ctx context.Context, store storage.Store, bucketID int, result *interfaces.ImageUploadResult, objects []derivedObject) (conflict bool) {
+	ctx, cancel := shutdown.Detach(ctx, storage.UploadTimeout)
 	defer cancel()
-	return store.Create(ctx, key, bytes.NewReader(data), "image/webp")
+	for _, derived := range objects {
+		if !derived.enabled || len(derived.data) == 0 {
+			continue
+		}
+		err := store.Create(ctx, derived.key, bytes.NewReader(derived.data), "image/webp")
+		switch {
+		case err == nil:
+			*derived.url, *derived.size = derived.key, int64(len(derived.data))
+			result.CreatedObjects = append(result.CreatedObjects, interfaces.CreatedObject{Key: derived.key})
+		case errors.Is(err, storageobject.ErrConflict):
+			return true
+		case errors.Is(err, storageobject.ErrOutcomeUncertain):
+			log.Printf("写入结果不确定，未尝试删除，需核查孤儿对象 bucket=%d key=%q cause=%q", bucketID, derived.key, storage.FailureCause(err))
+		default:
+			log.Printf("%s写入失败 bucket=%d key=%q cause=%q", derived.label, bucketID, derived.key, storage.FailureCause(err))
+		}
+	}
+	return false
 }
 
 // RemoveCreatedObjects deletes the objects of an upload that has no record.
-func RemoveCreatedObjects(store storage.Store, bucketID int, objects []interfaces.CreatedObject) {
-	ctx, cancel := context.WithTimeout(context.Background(), detachedStorageTimeout)
+func RemoveCreatedObjects(ctx context.Context, store storage.Store, bucketID int, objects []interfaces.CreatedObject) {
+	ctx, cancel := shutdown.Detach(ctx, cleanupTimeout)
 	defer cancel()
 	for _, object := range objects {
 		if err := storage.DeleteIdempotent(ctx, store, object.Key); err != nil {

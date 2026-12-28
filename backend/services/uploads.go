@@ -117,7 +117,7 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 					log.Printf("上传记录提交结果不确定，未删除对象，需核查 bucket=%d key=%q", bucket.Id, object.Key)
 				}
 			} else {
-				uploads.RemoveCreatedObjects(store, bucket.Id, uploaded.CreatedObjects)
+				uploads.RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, uploaded.CreatedObjects)
 			}
 			item.Error = commitErr
 			results = append(results, item)
