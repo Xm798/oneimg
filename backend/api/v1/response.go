@@ -126,13 +126,26 @@ func logFailure(c *gin.Context, kind, code string, err error, describe func(erro
 		kind, sanitizeLogField(RequestID(c)), method, path, code, describe(err))
 }
 
+const (
+	// secretKey matches names that end in a secret word, whatever their prefix:
+	// s3_secret_key, X-Amz-Security-Token, accessKeyId, password_hash.
+	secretKey = `[\w.-]*(?:password|passwd|passphrase|pwd|secret|token|authorization|(?:access|secret|private|api|encryption)[_-]?key(?:[_-]?id)?|(?:bootstrap|recovery)[_-]?code)(?:[_-]?hash)?`
+	// ambiguousKey matches words that also introduce ordinary messages, such as
+	// "invalid signature: ...", so a bare word needs "=" or quotes around it.
+	ambiguousKey = `(?:[\w.-]*[_-](?:pass|credential|signature)\\*["']?\s*[=:]|\b(?:pass|credential|signature)(?:\\*["']\s*:|\s*=))`
+	// secretValue covers quoted strings, including truncated ones and JSON inside
+	// a %q string, values in a dumped http.Header, and credentials that follow an
+	// authentication scheme.
+	secretValue = `(?:"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|\\"(?:[^"\\]|\\\\(?:\\.|[^\\]))*(?:\\")?|(?:\[?(?:basic|bearer|negotiate|token|apikey|aws4-hmac-sha256)\s+)?(?:\[REDACTED\w*\]|[^\s,;}\]])+)`
+)
+
 var (
 	patPattern       = regexp.MustCompile(`oneimg_pat_[A-Za-z0-9_-]+`)
 	encSecretPattern = regexp.MustCompile(`enc:v1:[A-Za-z0-9+/=_-]+`)
 	bearerPattern    = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)
 	postgresPattern  = regexp.MustCompile(`(?i)\bpostgres(?:ql)?://[^\s'"\)]+`)
 	urlCredsPattern  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s@'"\)]+:[^\s@'"\)]+@[^\s'"\)]+`)
-	kvSecretPattern  = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|access_key|secret_key|authorization)\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)`)
+	kvSecretPattern  = regexp.MustCompile(`(?i)(` + secretKey + `\\*["']?\s*[=:]\s*|` + ambiguousKey + `\s*)` + secretValue)
 )
 
 func sanitizeLogField(value string) string {
@@ -171,7 +184,7 @@ func redactSensitiveText(text string) string {
 	text = bearerPattern.ReplaceAllString(text, "Bearer [REDACTED]")
 	text = postgresPattern.ReplaceAllString(text, "[REDACTED_DSN]")
 	text = urlCredsPattern.ReplaceAllString(text, "[REDACTED_URL]")
-	text = kvSecretPattern.ReplaceAllString(text, "$1$2[REDACTED]")
+	text = kvSecretPattern.ReplaceAllString(text, "$1[REDACTED]")
 	runes := []rune(text)
 	if len(runes) > 256 {
 		text = string(runes[:256]) + "..."

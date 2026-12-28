@@ -22,8 +22,6 @@ import (
 )
 
 func TestWriteInternalProblemLogsRequestIDAndRedactsSecrets(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	buf := captureLog(t)
 
 	rec := httptest.NewRecorder()
@@ -69,23 +67,64 @@ func TestWriteInternalProblemLogsRequestIDAndRedactsSecrets(t *testing.T) {
 			t.Fatalf("log leaked secret %q: %s", secret, logged)
 		}
 	}
+}
 
-	// PostgreSQL errors must be collapsed to SQLSTATE code only.
-	pgSummary := redactError(&pgconn.PgError{Code: "23505", Message: "duplicate value secret-row"})
-	if pgSummary != "db(23505)" {
-		t.Fatalf("redactError(PgError) = %q, want db(23505)", pgSummary)
+func TestRedactErrorSummarizesKnownErrors(t *testing.T) {
+	if got := redactError(&pgconn.PgError{Code: "23505", Message: "duplicate value secret-row"}); got != "db(23505)" {
+		t.Errorf("PgError: %q, want only the SQLSTATE", got)
 	}
 	if got := redactError(nil); got != "unknown" {
-		t.Fatalf("redactError(nil) = %q, want unknown", got)
+		t.Errorf("nil: %q, want unknown", got)
 	}
 }
 
-func TestHTTPListImagesSeparatesClientAbortFromServerFailure(t *testing.T) {
+func TestRedactSensitiveText(t *testing.T) {
+	for _, tt := range []struct{ name, in, want string }{
+		{"JSON field", `body {"username":"u","password":"hunter2 x","role":1}`, `body {"username":"u","password":[REDACTED],"role":1}`},
+		{"JSON field with an escaped quote", `{"new_password": "hun\"ter2"}`, `{"new_password": [REDACTED]}`},
+		{"JSON field cut short", `{"password":"hunter2 x`, `{"password":[REDACTED]`},
+		{"JSON inside a quoted string", fmt.Sprintf("%q", `{"password":"hun\"ter2 x","role":1}`), `"{\"password\":[REDACTED],\"role\":1}"`},
+		{"JSON credential", `{"signature":"c2ln","id":"a"}`, `{"signature":[REDACTED],"id":"a"}`},
+		{"prefixed secret key", "s3_secret_key=hunter2 region=auto", "s3_secret_key=[REDACTED] region=auto"},
+		{"prefixed pass", "ftp_pass=hunter2; host=h", "ftp_pass=[REDACTED]; host=h"},
+		{"prefixed pass with a colon", "webdav_pass: hunter2", "webdav_pass: [REDACTED]"},
+		{"camel case", "accessKeyId=AKIA secretAccessKey=hunter2", "accessKeyId=[REDACTED] secretAccessKey=[REDACTED]"},
+		{"password hash", "password_hash=$2a$10$abc", "password_hash=[REDACTED]"},
+		{"environment variable", "CONFIG_SECRET='hunter2 x' TZ=UTC", "CONFIG_SECRET=[REDACTED] TZ=UTC"},
+		{"signed URL", `Get "https://s3/b?X-Amz-Date=1&X-Amz-Signature=abc": dial tcp: timeout`, `Get "https://s3/b?X-Amz-Date=1&X-Amz-Signature=[REDACTED] dial tcp: timeout`},
+		{"signed URL credential", "https://s3/b?X-Amz-Credential=AKIA%2F2026&X-Amz-Expires=60 failed", "https://s3/b?X-Amz-Credential=[REDACTED] failed"},
+		{"session token header", "X-Amz-Security-Token: abc failed", "X-Amz-Security-Token: [REDACTED] failed"},
+		{"basic authorization", "Authorization: Basic dTpwYXNz failed", "Authorization: [REDACTED] failed"},
+		{"bearer authorization", "Authorization: Bearer abc.def failed", "Authorization: [REDACTED] failed"},
+		{"proxy authorization", "Proxy-Authorization: basic dTpwYXNz", "Proxy-Authorization: [REDACTED]"},
+		{"JSON authorization", `{"Authorization":"Basic dTpwYXNz"}`, `{"Authorization":[REDACTED]}`},
+		{"dumped header", "map[Accept:[*/*] Authorization:[Basic dTpwYXNz]]", "map[Accept:[*/*] Authorization:[REDACTED]]]"},
+		{"AWS authorization", "Authorization: AWS4-HMAC-SHA256 Credential=AKIA/s3, SignedHeaders=host, Signature=abc", "Authorization: [REDACTED], SignedHeaders=host, Signature=[REDACTED]"},
+		{"token inside a secret field", "token=oneimg_pat_abc.def", "token=[REDACTED]"},
+	} {
+		if got := redactSensitiveText(tt.in); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	for _, message := range []string{
+		"open data/avatars/a.webp: permission denied",
+		"UNIQUE constraint failed: users.username",
+		"webauthn: invalid signature: key mismatch",
+		"cannot find credential: unknown ID",
+		"passkey: ceremony expired",
+		"second pass: 3 rows, bypass=true, token_id=5, max_tokens=8",
+		"duplicate key: images.url",
+		"basic authentication is required",
+	} {
+		if got := redactSensitiveText(message); got != message {
+			t.Errorf("ordinary message changed: %q => %q", message, got)
+		}
+	}
+}
+
+func TestListImagesClientAbortIsQuiet499(t *testing.T) {
 	server, user := setupTestServer(t, 0)
-
 	buf := captureLog(t)
-
-	// 1. Canceled HTTP request context must abort the DB query in listImages.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -102,9 +141,11 @@ func TestHTTPListImagesSeparatesClientAbortFromServerFailure(t *testing.T) {
 	if buf.Len() != 0 {
 		t.Fatalf("client abort was logged: %q", buf.String())
 	}
+}
 
-	// 2. End-to-end 500 via RequestIDMiddleware when DB table is missing.
-	buf.Reset()
+func TestListImagesDatabaseFailureIsLogged500(t *testing.T) {
+	server, user := setupTestServer(t, 0)
+	buf := captureLog(t)
 	if err := database.GetDB().DB.Migrator().DropTable(&models.Image{}); err != nil {
 		t.Fatal(err)
 	}
@@ -115,17 +156,17 @@ func TestHTTPListImagesSeparatesClientAbortFromServerFailure(t *testing.T) {
 		server.listImages(c)
 	})
 
-	rec2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/images", nil)
-	req2.Header.Set("X-Request-ID", "req-500-test")
-	engine.ServeHTTP(rec2, req2)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/images", nil)
+	req.Header.Set("X-Request-ID", "req-500-test")
+	engine.ServeHTTP(rec, req)
 
-	if rec2.Code != http.StatusInternalServerError {
-		t.Fatalf("dropped-table listImages status = %d, want 500, body = %s", rec2.Code, rec2.Body.String())
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("dropped-table listImages status = %d, want 500, body = %s", rec.Code, rec.Body.String())
 	}
-	logged2 := buf.String()
-	if !strings.Contains(logged2, "req-500-test") || !strings.Contains(logged2, "image_list_failed") {
-		t.Fatalf("500 log = %q, want req-500-test and image_list_failed", logged2)
+	logged := buf.String()
+	if !strings.Contains(logged, "req-500-test") || !strings.Contains(logged, "image_list_failed") {
+		t.Fatalf("500 log = %q, want req-500-test and image_list_failed", logged)
 	}
 }
 
