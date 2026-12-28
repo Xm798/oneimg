@@ -361,7 +361,7 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 	var mu sync.Mutex
 	objects := map[string]bool{}
 	deleteAttempts := map[string]int{}
-	failThumb7Once := true
+	failImg7Once := true
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "PROPFIND" && r.URL.Path == "/dav/" {
@@ -377,8 +377,8 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 		p := r.URL.Path
 		deleteAttempts[p]++
 
-		if p == "/dav/thumb-7.webp" && failThumb7Once {
-			failThumb7Once = false
+		if p == "/dav/img-7.png" && failImg7Once {
+			failImg7Once = false
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -441,7 +441,7 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 	svc.purgeBatchSize = 5
 
 	// First attempt: batch 1 (#1..#5) succeeds, image #6 succeeds (preserving shared-6-8),
-	// image #7 deletes /img-7.png then fails HTTP 500 on /thumb-7.webp.
+	// image #7 deletes /thumb-7.webp then fails HTTP 500 on /img-7.png.
 	err := svc.Delete(context.Background(), 2, true)
 	if !errors.Is(err, ErrStorageDelete) {
 		t.Fatalf("first attempt err = %v, want ErrStorageDelete", err)
@@ -468,16 +468,16 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 
 	mu.Lock()
 	sharedStillExists := objects["/dav/shared-6-8.png"]
-	img7AlreadyDeleted := !objects["/dav/img-7.png"]
+	thumb7AlreadyDeleted := !objects["/dav/thumb-7.webp"]
 	mu.Unlock()
 	if !sharedStillExists {
 		t.Fatal("shared-6-8.png was prematurely deleted while #8 still referenced it")
 	}
-	if !img7AlreadyDeleted {
-		t.Fatal("expected /dav/img-7.png to have been deleted before /dav/thumb-7.webp failed")
+	if !thumb7AlreadyDeleted {
+		t.Fatal("expected /dav/thumb-7.webp to have been deleted before /dav/img-7.png failed")
 	}
 
-	// Second attempt (retry): /img-7.png returns 404 (idempotent), /thumb-7.webp succeeds,
+	// Second attempt (retry): /thumb-7.webp returns 404 (idempotent), /img-7.png succeeds,
 	// /shared-6-8.png is deleted on #8, /already-gone-9.png returns 410 (idempotent).
 	if err := svc.Delete(context.Background(), 2, true); err != nil {
 		t.Fatalf("retry Delete failed: %v", err)
@@ -498,8 +498,8 @@ func TestBucketPurgeMidFailureIsResumableAndIdempotent(t *testing.T) {
 	if got := deleteAttempts["/dav/shared-6-8.png"]; got != 1 {
 		t.Fatalf("shared-6-8.png delete attempts = %d, want 1", got)
 	}
-	if got := deleteAttempts["/dav/img-7.png"]; got != 2 {
-		t.Fatalf("img-7.png delete attempts = %d, want 2 (204 then 404)", got)
+	if got := deleteAttempts["/dav/thumb-7.webp"]; got != 2 {
+		t.Fatalf("thumb-7.webp delete attempts = %d, want 2 (204 then 404)", got)
 	}
 }
 
@@ -573,5 +573,27 @@ func TestBucketPurgeContextDeadlineExceededPreservesPartialProgress(t *testing.T
 	mu.Unlock()
 	if err := NewStorageService(db).Delete(context.Background(), 2, true); err != nil {
 		t.Fatalf("retry after timeout failed: %v", err)
+	}
+}
+
+func TestLocalDeleteWithoutTheThumbnailDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Buckets{Id: 1, Name: "local", Type: "default"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := models.Image{Url: "/uploads/2026/a.png", Thumbnail: "/thumbnails/2026/a.webp", Storage: "default", BucketId: 1}
+	if err := db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	writeAccountingFile(t, "uploads/2026/a.png", []byte("main"))
+	if err := NewImageService(db).Delete(context.Background(), image.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("uploads/2026/a.png"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("main file: %v, want it deleted", err)
+	}
+	if err := db.First(&image, image.Id).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("record: %v, want it deleted", err)
 	}
 }

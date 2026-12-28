@@ -244,31 +244,40 @@ func TestLocalCreateLeavesNothingWhenInterrupted(t *testing.T) {
 	}
 }
 
-func TestLocalDeleteNeedsTheDirectoryOfAMissingFile(t *testing.T) {
-	t.Chdir(t.TempDir())
-	ctx, store := context.Background(), NewLocalStore()
-	for key, dir := range map[string]string{
-		"/uploads/2026/12/a.png":     "uploads/2026/12",
-		"/thumbnails/2026/12/a.webp": "data/thumbnails/2026/12",
+func TestLocalDeleteOfAMissingFileNeedsAMountedRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name, key string
+		file      string
+		dir       string
+		missing   bool
+	}{
+		{name: "missing root", key: "/uploads/2026/12/a.png"},
+		{name: "empty root", key: "/uploads/2026/12/a.png", dir: "uploads"},
+		{name: "empty root of a flat layout", key: "/uploads/a.png", dir: "uploads"},
+		{name: "empty directory", key: "/uploads/2026/12/a.png", dir: "uploads/2026/12", missing: true},
+		{name: "missing directory", key: "/uploads/2026/12/a.png", file: "uploads/2025/b.png", missing: true},
+		{name: "missing root of a custom directory", key: "/custom/a.png", file: "uploads/b.png"},
+		{name: "missing thumbnail directory", key: "/thumbnails/2026/12/a.webp", missing: true},
 	} {
-		// An unmounted volume shows up as a missing or an empty root.
-		root := strings.TrimSuffix(dir, "/2026/12")
-		for _, create := range []string{"", root} {
-			if create != "" {
-				if err := os.MkdirAll(create, 0o755); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := tc.dir
+			if tc.file != "" {
+				dir = path.Dir(tc.file)
+			}
+			if err := os.MkdirAll(dir, 0o755); dir != "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.file != "" {
+				if err := os.WriteFile(tc.file, []byte("x"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := DeleteIdempotent(ctx, store, key); err == nil {
-				t.Fatalf("deleting %s without its directory succeeded", key)
+			err := NewLocalStore().Delete(context.Background(), tc.key)
+			if err == nil || errors.Is(err, storageobject.ErrNotFound) != tc.missing {
+				t.Fatalf("Delete = %v, want missing = %v", err, tc.missing)
 			}
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := DeleteIdempotent(ctx, store, key); err != nil {
-			t.Fatalf("deleting missing %s = %v, want nil", key, err)
-		}
+		})
 	}
 }
 

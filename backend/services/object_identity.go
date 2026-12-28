@@ -312,7 +312,9 @@ func (s bucketStores) deleteImage(ctx context.Context, image models.Image, bucke
 		}
 		s[bucket.Type] = store
 	}
-	for _, key := range objects {
+	// The main object goes last, so that a deletion that fails before it leaves an
+	// image that can still be opened.
+	for _, key := range slices.Backward(objects) {
 		if err := storage.DeleteIdempotent(ctx, store, *key); err != nil {
 			return err
 		}

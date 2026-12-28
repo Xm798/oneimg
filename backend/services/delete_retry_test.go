@@ -286,26 +286,26 @@ func TestInterruptedDeleteAndPurgeCanBeRetriedOnEveryBackend(t *testing.T) {
 				}
 			}
 
-			backend.fail(records[0].Thumbnail)
+			backend.fail(records[0].Url)
 			if err := NewImageService(db).Delete(context.Background(), records[0].Id); !errors.Is(err, ErrStorageDelete) {
 				t.Fatalf("interrupted delete error = %v, want ErrStorageDelete", err)
 			}
-			if backend.exists(records[0].Url) {
-				t.Fatal("delete stopped before the main object, so the retry would not meet a missing object")
+			if backend.exists(records[0].Thumbnail) || !backend.exists(records[0].Url) {
+				t.Fatal("want the thumbnail gone, which the retry then misses, and the main object kept")
 			}
 			requireRemaining(records[0].Id, records[1].Id, records[2].Id, records[3].Id)
-			backend.heal(records[0].Thumbnail)
+			backend.heal(records[0].Url)
 			if err := NewImageService(db).Delete(context.Background(), records[0].Id); err != nil {
 				t.Fatalf("retried delete: %v", err)
 			}
 			requireRemaining(records[1].Id, records[2].Id, records[3].Id)
 
-			backend.fail(records[2].Thumbnail)
+			backend.fail(records[2].Url)
 			if err := NewStorageService(db).Delete(context.Background(), 2, true); !errors.Is(err, ErrStorageDelete) {
 				t.Fatalf("interrupted purge error = %v, want ErrStorageDelete", err)
 			}
 			requireRemaining(records[2].Id, records[3].Id)
-			backend.heal(records[2].Thumbnail)
+			backend.heal(records[2].Url)
 			if err := NewStorageService(db).Delete(context.Background(), 2, true); err != nil {
 				t.Fatalf("retried purge: %v", err)
 			}
