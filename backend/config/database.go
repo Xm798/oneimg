@@ -2,12 +2,8 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -29,44 +25,27 @@ func (c *Config) StateDirectory() string {
 	return "./data"
 }
 
-func (c *Config) loadDatabaseEnvironment() error {
-	c.DBType = strings.TrimSpace(getEnv("DB_TYPE", "sqlite"))
+func (c *Config) validateDatabase() error {
 	if c.DBType != "sqlite" && c.DBType != "postgres" {
 		return errors.New("DB_TYPE must be sqlite or postgres")
 	}
-	c.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
-	c.StateDir = strings.TrimSpace(os.Getenv("STATE_DIR"))
 	if c.DBType == "postgres" && c.DatabaseURL == "" {
 		return errors.New("DATABASE_URL is required for postgres")
 	}
-	var err error
-	for _, item := range []struct {
-		key      string
-		fallback int
-		out      *int
-	}{
-		{"DB_MAX_OPEN_CONNS", 10, &c.DBMaxOpenConns},
-		{"DB_MAX_IDLE_CONNS", 5, &c.DBMaxIdleConns},
-	} {
-		*item.out, err = strconv.Atoi(getEnv(item.key, strconv.Itoa(item.fallback)))
-		if err != nil || *item.out < 0 || (item.key == "DB_MAX_OPEN_CONNS" && *item.out == 0) {
-			return fmt.Errorf("%s is invalid", item.key)
-		}
+	if c.DBMaxOpenConns <= 0 {
+		return errors.New("DB_MAX_OPEN_CONNS must be positive")
+	}
+	if c.DBMaxIdleConns < 0 {
+		return errors.New("DB_MAX_IDLE_CONNS must not be negative")
 	}
 	if c.DBMaxIdleConns > c.DBMaxOpenConns {
 		return errors.New("DB_MAX_IDLE_CONNS exceeds DB_MAX_OPEN_CONNS")
 	}
-	for _, item := range []struct {
-		key, fallback string
-		out           *time.Duration
-	}{
-		{"DB_CONN_MAX_LIFETIME", "30m", &c.DBConnMaxLifetime},
-		{"DB_CONN_MAX_IDLE_TIME", "5m", &c.DBConnMaxIdleTime},
-	} {
-		*item.out, err = time.ParseDuration(getEnv(item.key, item.fallback))
-		if err != nil || *item.out <= 0 {
-			return fmt.Errorf("%s must be a positive duration", item.key)
-		}
+	if c.DBConnMaxLifetime <= 0 {
+		return errors.New("DB_CONN_MAX_LIFETIME must be a positive duration")
+	}
+	if c.DBConnMaxIdleTime <= 0 {
+		return errors.New("DB_CONN_MAX_IDLE_TIME must be a positive duration")
 	}
 	return nil
 }
@@ -96,8 +75,11 @@ func LoadMigration() (*Config, error) {
 	if err := loadExistingEnv(); err != nil {
 		return nil, err
 	}
-	c := &Config{SqlitePath: getEnv("SQLITE_PATH", "./data/data.db"), ConfigSecret: strings.TrimSpace(os.Getenv("CONFIG_SECRET"))}
-	if err := c.loadDatabaseEnvironment(); err != nil {
+	c, err := parseEnvironment()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.validateDatabase(); err != nil {
 		return nil, err
 	}
 	// The command always imports SQLite into PostgreSQL. An existing SQLite

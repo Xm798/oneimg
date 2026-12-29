@@ -299,6 +299,7 @@ SQLite 默认启用 WAL 模式，并发写入时最多等待 5 秒，减少 `dat
 ### 升级至 v5.0.0 的启动、健康检查与容器
 
 - 镜像地址由 `ghcr.io/mikusaa/oneimg` 改为 `ghcr.io/xm798/oneimg`，修改 `docker-compose.yml` 或 `docker run` 命令即可，挂载目录和配置不变。
+- `APP_URL` 缺少 `http://` 或 `https://`（例如 `127.0.0.1:8080`）时拒绝启动并提示原因；此前可以启动，但浏览器登录和其他写操作返回 `403 origin_not_allowed`。升级前请检查该值。
 - PostgreSQL 的结构迁移在同一个会话级锁内依次执行，同时启动的第二个进程会等待。部署仍须遵循单实例规则。
 - 启动时不再统计共享物理对象。删除记录或存储桶前仍会检查文件是否被其他记录引用。
 - 新增免认证的 `GET` / `HEAD /healthz`：数据库可用返回 `200`，不可用返回 `503`，不含其他信息。镜像新增 `HEALTHCHECK`，端口跟随 `SERVER_PORT`（包括写在 `data/.env` 中的值）。

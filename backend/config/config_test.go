@@ -5,8 +5,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -25,8 +28,10 @@ func TestCreateDefaultEnvUsesDataDirectory(t *testing.T) {
 	}
 	t.Setenv("ONEIMG_ENV_FILE", "")
 
-	CreateDefaultEnv()
 	envPath := filepath.Join("data", ".env")
+	if err := createDefaultEnv(envFilePath()); err != nil {
+		t.Fatal(err)
+	}
 	values, err := godotenv.Read(envPath)
 	if err != nil {
 		t.Fatal(err)
@@ -120,22 +125,140 @@ func TestNewConfigDoesNotInventEphemeralConfigSecret(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(previous) })
 
-	NewConfig()
-	if App.ConfigSecret != "" {
+	cfg, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConfigSecret != "" {
 		t.Fatal("missing CONFIG_SECRET was replaced by an ephemeral secret")
 	}
 	if !strings.Contains(logged.String(), "CONFIG_SECRET 未设置") {
 		t.Fatalf("missing CONFIG_SECRET was not reported: %q", logged.String())
 	}
-	if strings.Contains(logged.String(), App.SessionSecret) {
+	if strings.Contains(logged.String(), cfg.SessionSecret) {
 		t.Fatal("startup log exposed SESSION_SECRET")
 	}
 
 	logged.Reset()
 	t.Setenv("CONFIG_SECRET", "configured-secret")
-	NewConfig()
+	if _, err := NewConfig(); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(logged.String(), "CONFIG_SECRET") || strings.Contains(logged.String(), "configured-secret") {
 		t.Fatalf("configured CONFIG_SECRET was reported: %q", logged.String())
+	}
+}
+
+// configEnvironment isolates a test from the variables of the calling process.
+func configEnvironment(t *testing.T, values map[string]string) {
+	t.Helper()
+	fields := reflect.TypeFor[Config]()
+	keys := []string{"SERVER_PORT", "PORT"}
+	for i := range fields.NumField() {
+		if key := fields.Field(i).Tag.Get("env"); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		// Setenv restores the original value after the test.
+		t.Setenv(key, "")
+		_ = os.Unsetenv(key)
+	}
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+}
+
+func TestParseEnvironmentDefaults(t *testing.T) {
+	want := &Config{
+		Port: "8080", AppURL: "http://localhost:8080", SqlitePath: "./data/data.db", DBType: "sqlite",
+		DBMaxOpenConns: 10, DBMaxIdleConns: 5, DBConnMaxLifetime: 30 * time.Minute, DBConnMaxIdleTime: 5 * time.Minute,
+		DefaultUser: "admin", PasskeyRPName: "OneImg", ImageMaxPixels: 40000000, ImageMaxDimension: 16384,
+	}
+	empty := map[string]string{}
+	fields := reflect.TypeFor[Config]()
+	for i := range fields.NumField() {
+		if key := fields.Field(i).Tag.Get("env"); key != "" {
+			empty[key] = ""
+		}
+	}
+	for name, values := range map[string]map[string]string{"unset": nil, "empty": empty} {
+		t.Run(name, func(t *testing.T) {
+			configEnvironment(t, values)
+			got, err := parseEnvironment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("parseEnvironment() = %+v, want %+v", got, want)
+			}
+			if err := got.validate(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestParseEnvironmentValues(t *testing.T) {
+	configEnvironment(t, map[string]string{
+		"PORT": "9000", "SESSION_SECRET": " session ", "DEFAULT_PASS": " pass ", "CONFIG_SECRET": " config ",
+		"IMAGE_MAX_PIXELS": " 1000 ", "PASSKEY_ORIGINS": " https://a.example.com, ,https://b.example.com ", "TRUSTED_PROXIES": "127.0.0.1, 192.0.2.0/24",
+	})
+	cfg, err := parseEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Port != "9000" || cfg.AppURL != "http://localhost:9000" {
+		t.Fatalf("port = %q, app URL = %q", cfg.Port, cfg.AppURL)
+	}
+	if cfg.SessionSecret != " session " || cfg.DefaultPass != " pass " || cfg.ConfigSecret != "config" {
+		t.Fatal("surrounding spaces of a secret were handled differently")
+	}
+	if cfg.ImageMaxPixels != 1000 || !slices.Equal(cfg.PasskeyOrigins, []string{"https://a.example.com", "https://b.example.com"}) || !slices.Equal(cfg.TrustedProxies, []string{"127.0.0.1", "192.0.2.0/24"}) {
+		t.Fatalf("unexpected values: %+v", cfg)
+	}
+	t.Setenv("SERVER_PORT", "9001")
+	if cfg, err = parseEnvironment(); err != nil || cfg.Port != "9001" {
+		t.Fatal("SERVER_PORT does not take precedence over PORT", err)
+	}
+}
+
+func TestProcessEnvironmentTakesPrecedenceOverFile(t *testing.T) {
+	configEnvironment(t, map[string]string{"APP_URL": "https://process.example.com", "SESSION_SECRET": ""})
+	path := filepath.Join(t.TempDir(), ".env")
+	t.Setenv("ONEIMG_ENV_FILE", path)
+	if err := os.WriteFile(path, []byte("APP_URL=https://file.example.com\nSESSION_SECRET=from-file\nCONFIG_SECRET=from-file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppURL != "https://process.example.com" || cfg.ConfigSecret != "from-file" {
+		t.Fatal("environment precedence changed")
+	}
+	if cfg.SessionSecret == "" || cfg.SessionSecret == "from-file" {
+		t.Fatal("an explicit empty value no longer shadows the file")
+	}
+}
+
+func TestInvalidValuesAreReportedTogether(t *testing.T) {
+	configEnvironment(t, map[string]string{"IMAGE_MAX_PIXELS": "many", "DB_CONN_MAX_LIFETIME": "bad"})
+	_, err := parseEnvironment()
+	if err == nil || !strings.Contains(err.Error(), "IMAGE_MAX_PIXELS") || !strings.Contains(err.Error(), "DB_CONN_MAX_LIFETIME") {
+		t.Fatalf("parse error does not name every variable: %v", err)
+	}
+
+	configEnvironment(t, map[string]string{"APP_URL": "127.0.0.1:8080", "IMAGE_MAX_PIXELS": "40000001", "IMAGE_MAX_DIMENSION": "0", "TRUSTED_PROXIES": "localhost", "DB_TYPE": "mysql"})
+	cfg, err := parseEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cfg.validate()
+	for _, key := range []string{"APP_URL", "IMAGE_MAX_PIXELS", "IMAGE_MAX_DIMENSION", "TRUSTED_PROXIES", "DB_TYPE"} {
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("validation error does not name %s: %v", key, err)
+		}
 	}
 }
 

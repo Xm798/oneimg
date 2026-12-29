@@ -14,10 +14,19 @@ func cleanDatabaseEnvironment(t *testing.T) {
 	}
 }
 
+func loadDatabase() (*Config, error) {
+	cfg, err := parseEnvironment()
+	if err != nil {
+		return nil, err
+	}
+	return cfg, cfg.validateDatabase()
+}
+
 func TestDatabaseDefaultsAndValidation(t *testing.T) {
 	cleanDatabaseEnvironment(t)
-	cfg := &Config{SqlitePath: "/test/custom/oneimg.db"}
-	if err := cfg.loadDatabaseEnvironment(); err != nil {
+	t.Setenv("SQLITE_PATH", "/test/custom/oneimg.db")
+	cfg, err := loadDatabase()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.DatabaseType() != "sqlite" || cfg.StateDirectory() != "/test/custom" || cfg.DBMaxOpenConns != 10 || cfg.DBMaxIdleConns != 5 || cfg.DBConnMaxLifetime != 30*time.Minute || cfg.DBConnMaxIdleTime != 5*time.Minute {
@@ -31,21 +40,21 @@ func TestDatabaseDefaultsAndValidation(t *testing.T) {
 	} {
 		t.Run(item.key+"="+item.value, func(t *testing.T) {
 			t.Setenv(item.key, item.value)
-			if err := new(Config).loadDatabaseEnvironment(); err == nil {
+			if _, err := loadDatabase(); err == nil {
 				t.Fatal("invalid database environment accepted")
 			}
 		})
 	}
 	t.Setenv("DB_TYPE", "postgres")
-	if err := cfg.loadDatabaseEnvironment(); err == nil {
+	if _, err := loadDatabase(); err == nil {
 		t.Fatal("PostgreSQL URL was optional")
 	}
 	t.Setenv("DATABASE_URL", "postgres://localhost/oneimg")
-	if err := cfg.loadDatabaseEnvironment(); err != nil || cfg.StateDirectory() != "./data" {
+	if cfg, err = loadDatabase(); err != nil || cfg.StateDirectory() != "./data" {
 		t.Fatal("PostgreSQL state default", err)
 	}
 	t.Setenv("STATE_DIR", "/test/original-state")
-	if err := cfg.loadDatabaseEnvironment(); err != nil || cfg.StateDirectory() != "/test/original-state" {
+	if cfg, err = loadDatabase(); err != nil || cfg.StateDirectory() != "/test/original-state" {
 		t.Fatal("explicit state directory ignored", err)
 	}
 }

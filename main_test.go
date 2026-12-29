@@ -405,6 +405,18 @@ func encodedPNG(t *testing.T, size int) []byte {
 	return encoded.Bytes()
 }
 
+func TestInvalidAppURLStopsStartup(t *testing.T) {
+	dir := t.TempDir()
+	writeEnvFile(t, dir, "APP_URL=127.0.0.1:8080\nSESSION_SECRET=main-test-session\nCONFIG_SECRET=main-test-config-secret\n")
+	output, err := mainCommand(dir).CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "APP_URL") {
+		t.Fatalf("error = %v, output:\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "data", "data.db")); !os.IsNotExist(err) {
+		t.Fatalf("database was created before validation: %v", err)
+	}
+}
+
 func TestSecondSignalEndsTheServerAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

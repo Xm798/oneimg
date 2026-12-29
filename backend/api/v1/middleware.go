@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"oneimg/backend/models"
@@ -246,33 +245,13 @@ func (s *Server) OriginProtection() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		origin := strings.TrimSpace(c.GetHeader("Origin"))
-		if origin == "" {
-			c.Next()
-			return
-		}
-		if !sameOrigin(origin, s.services.Config.AppURL) && !(isLocalhostOrigin(origin) && isLocalhostOrigin(s.services.Config.AppURL)) {
+		if !s.services.Config.AllowsOrigin(c.GetHeader("Origin")) {
 			writeProblem(c, http.StatusForbidden, "origin_not_allowed", "请求来源不受信任")
 			c.Abort()
 			return
 		}
 		c.Next()
 	}
-}
-
-func sameOrigin(left, right string) bool {
-	a, errA := url.Parse(strings.TrimSpace(left))
-	b, errB := url.Parse(strings.TrimSpace(right))
-	return errA == nil && errB == nil && strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
-}
-
-func isLocalhostOrigin(value string) bool {
-	parsed, err := url.Parse(value)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(parsed.Hostname())
-	return (parsed.Scheme == "http" || parsed.Scheme == "https") && (host == "localhost" || host == "127.0.0.1" || host == "::1")
 }
 
 func isSafeMethod(method string) bool {

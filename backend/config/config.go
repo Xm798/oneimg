@@ -1,53 +1,60 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
 )
 
+// Config is filled from the environment variables named in the env tags.
+// Fields without a tag have fallbacks that depend on other variables.
 type Config struct {
 	Port   string
-	AppURL string
+	AppURL string `env:"APP_URL"`
 
-	SqlitePath        string
-	DBType            string
-	DatabaseURL       string
-	StateDir          string
-	DBMaxOpenConns    int
-	DBMaxIdleConns    int
-	DBConnMaxLifetime time.Duration
-	DBConnMaxIdleTime time.Duration
+	SqlitePath        string        `env:"SQLITE_PATH" envDefault:"./data/data.db"`
+	DBType            string        `env:"DB_TYPE" envDefault:"sqlite"`
+	DatabaseURL       string        `env:"DATABASE_URL"`
+	StateDir          string        `env:"STATE_DIR"`
+	DBMaxOpenConns    int           `env:"DB_MAX_OPEN_CONNS" envDefault:"10"`
+	DBMaxIdleConns    int           `env:"DB_MAX_IDLE_CONNS" envDefault:"5"`
+	DBConnMaxLifetime time.Duration `env:"DB_CONN_MAX_LIFETIME" envDefault:"30m"`
+	DBConnMaxIdleTime time.Duration `env:"DB_CONN_MAX_IDLE_TIME" envDefault:"5m"`
 
-	DefaultUser string
-	DefaultPass string
+	DefaultUser string `env:"DEFAULT_USER" envDefault:"admin"`
+	DefaultPass string `env:"DEFAULT_PASS"`
 
-	SessionSecret string
+	SessionSecret string `env:"SESSION_SECRET"`
 
-	ConfigSecret string
+	// ConfigSecret has no random fallback: data encrypted with one would be
+	// unreadable after a restart.
+	ConfigSecret string `env:"CONFIG_SECRET"`
 
-	PasskeyRPID       string
-	PasskeyOrigins    []string
-	PasskeyRPName     string
-	TrustedProxies    []string
-	ImageMaxPixels    int
-	ImageMaxDimension int
+	PasskeyRPID       string   `env:"PASSKEY_RP_ID"`
+	PasskeyOrigins    []string `env:"PASSKEY_ORIGINS"`
+	PasskeyRPName     string   `env:"PASSKEY_RP_NAME" envDefault:"OneImg"`
+	TrustedProxies    []string `env:"TRUSTED_PROXIES"`
+	ImageMaxPixels    int      `env:"IMAGE_MAX_PIXELS" envDefault:"40000000"`
+	ImageMaxDimension int      `env:"IMAGE_MAX_DIMENSION" envDefault:"16384"`
 }
 
-// SecureCookies reports whether cookies need the Secure attribute, which
-// browsers reject on plain HTTP deployments.
-func (c *Config) SecureCookies() bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.AppURL)), "https://")
-}
+const (
+	maxImagePixels    = 40000000
+	maxImageDimension = 16384
+)
 
 var App *Config
 
@@ -61,15 +68,7 @@ func envFilePath() string {
 	return filepath.Join("data", ".env")
 }
 
-// EnvExists also removes an empty directory that it finds in place of the file.
-func EnvExists() bool {
-	exists, err := ensureEnvPath(envFilePath())
-	if err != nil {
-		log.Fatalf("%v", err)
-	}
-	return exists
-}
-
+// ensureEnvPath also removes an empty directory that it finds in place of the file.
 func ensureEnvPath(envPath string) (bool, error) {
 	info, err := os.Stat(envPath)
 	if os.IsNotExist(err) {
@@ -95,10 +94,9 @@ func ensureEnvPath(envPath string) (bool, error) {
 	return true, nil
 }
 
-func CreateDefaultEnv() {
-	envPath := envFilePath()
+func createDefaultEnv(envPath string) error {
 	if err := os.MkdirAll(filepath.Dir(envPath), 0755); err != nil {
-		log.Fatalf("创建配置目录失败：%v", err)
+		return fmt.Errorf("创建配置目录失败：%w", err)
 	}
 
 	sessionSecret := generateRandomSecret(32)
@@ -142,11 +140,11 @@ PASSKEY_RP_NAME=OneImg
 	envContent = strings.Replace(envContent, "CONFIG_SECRET=", "CONFIG_SECRET="+configSecret, 1)
 
 	if info, err := os.Stat(envPath); err == nil && info.IsDir() {
-		log.Fatalf("无法写入.env文件：%s 是一个目录", envPath)
+		return fmt.Errorf("无法写入.env文件：%s 是一个目录", envPath)
 	}
 
 	if err := os.WriteFile(envPath, []byte(envContent), 0600); err != nil {
-		log.Fatalf("生成默认.env文件失败：%v", err)
+		return fmt.Errorf("生成默认.env文件失败：%w", err)
 	}
 
 	absPath, err := filepath.Abs(envPath)
@@ -154,95 +152,120 @@ PASSKEY_RP_NAME=OneImg
 		absPath = envPath
 	}
 	log.Printf("✅ 首次启动：自动生成.env文件（路径：%s）", absPath)
+	return nil
 }
 
 // length counts random bytes, before base64 encoding.
 func generateRandomSecret(length int) string {
 	bytes := make([]byte, length)
-	_, err := rand.Read(bytes)
-	if err != nil {
-		log.Fatalf("生成随机密钥失败：%v", err)
-	}
+	_, _ = rand.Read(bytes) // crypto/rand.Read never returns an error
 	return base64.URLEncoding.EncodeToString(bytes)
 }
 
-func NewConfig() {
-	if !EnvExists() {
-		CreateDefaultEnv()
-	}
-
+// NewConfig loads the server configuration, generating the environment file on
+// the first start.
+func NewConfig() (*Config, error) {
 	envPath := envFilePath()
-	err := godotenv.Load(envPath)
+	exists, err := ensureEnvPath(envPath)
 	if err != nil {
-		log.Fatalf("加载.env文件失败：%v", err)
+		return nil, err
+	}
+	if !exists {
+		if err := createDefaultEnv(envPath); err != nil {
+			return nil, err
+		}
+	}
+	if err := godotenv.Load(envPath); err != nil {
+		return nil, fmt.Errorf("加载.env文件失败：%w", err)
 	}
 
-	port := serverPort()
-	appURL := getEnv("APP_URL", "http://localhost:"+port)
-
-	sqlitePath := getEnv("SQLITE_PATH", "./data/data.db")
-
-	defaultUser := getEnv("DEFAULT_USER", "admin")
-	defaultPass := getEnv("DEFAULT_PASS", "")
-
-	sessionSecret := getEnv("SESSION_SECRET", generateRandomSecret(32))
-	// CONFIG_SECRET has no random fallback: data encrypted with one would be
-	// unreadable after a restart.
-	configSecret := strings.TrimSpace(os.Getenv("CONFIG_SECRET"))
-	if configSecret == "" {
+	c, err := parseEnvironment()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	if c.SessionSecret == "" {
+		c.SessionSecret = generateRandomSecret(32)
+	}
+	if c.ConfigSecret == "" {
 		log.Println("⚠️ CONFIG_SECRET 未设置：个人 Token、Passkey 和加密的存储凭据均不可用。从旧版本升级时，请将其设为原 SESSION_SECRET 的值，见升级指南「密钥与凭据」")
 	}
-	passkeyRPID := strings.TrimSpace(getEnv("PASSKEY_RP_ID", ""))
-	passkeyOrigins := splitCommaSeparated(getEnv("PASSKEY_ORIGINS", ""))
-	passkeyRPName := strings.TrimSpace(getEnv("PASSKEY_RP_NAME", "OneImg"))
-	trustedProxies, err := ParseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	pixels, err := processLimit("IMAGE_MAX_PIXELS", 40000000)
-	if err != nil {
-		log.Fatal(err)
-	}
-	dimension, err := processLimit("IMAGE_MAX_DIMENSION", 16384)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	App = &Config{
-		Port:           port,
-		AppURL:         appURL,
-		SqlitePath:     sqlitePath,
-		DefaultUser:    defaultUser,
-		DefaultPass:    defaultPass,
-		SessionSecret:  sessionSecret,
-		ConfigSecret:   configSecret,
-		PasskeyRPID:    passkeyRPID,
-		PasskeyOrigins: passkeyOrigins,
-		PasskeyRPName:  passkeyRPName,
-		TrustedProxies: trustedProxies,
-		ImageMaxPixels: pixels, ImageMaxDimension: dimension,
-	}
-	if err := App.loadDatabaseEnvironment(); err != nil {
-		log.Fatal(err)
-	}
-
 	log.Println("✅ 配置初始化完成")
+	return c, nil
+}
+
+// verbatimKeys may contain significant surrounding spaces.
+var verbatimKeys = []string{"DEFAULT_USER", "DEFAULT_PASS", "SESSION_SECRET", "SQLITE_PATH"}
+
+// parseEnvironment treats empty variables as unset.
+func parseEnvironment() (*Config, error) {
+	environment := env.ToMap(os.Environ())
+	for key, value := range environment {
+		if !slices.Contains(verbatimKeys, key) {
+			environment[key] = strings.TrimSpace(value)
+		}
+	}
+	c := &Config{}
+	err := env.ParseWithOptions(c, env.Options{
+		Environment: environment,
+		FuncMap: map[reflect.Type]env.ParserFunc{
+			reflect.TypeFor[[]string](): func(value string) (any, error) { return splitCommaSeparated(value), nil },
+		},
+	})
+	if err != nil {
+		return nil, nameVariables(err)
+	}
+	c.Port = serverPort()
+	c.AppURL = cmp.Or(c.AppURL, "http://localhost:"+c.Port)
+	return c, nil
+}
+
+// nameVariables reports parse errors by variable, since the library names the
+// struct field instead.
+func nameVariables(err error) error {
+	var aggregate env.AggregateError
+	if !errors.As(err, &aggregate) {
+		return err
+	}
+	var named []error
+	for _, item := range aggregate.Errors {
+		var parse env.ParseError
+		if errors.As(item, &parse) {
+			if field, ok := reflect.TypeFor[Config]().FieldByName(parse.Name); ok {
+				item = fmt.Errorf("%s is invalid: %w", field.Tag.Get("env"), parse.Err)
+			}
+		}
+		named = append(named, item)
+	}
+	return errors.Join(named...)
+}
+
+func (c *Config) validate() error {
+	var appURLErr error
+	if _, ok := parseHTTPURL(c.AppURL); !ok {
+		appURLErr = errors.New("APP_URL 必须是以 http:// 或 https:// 开头的完整地址，例如 https://oneimg.example.com")
+	}
+	_, proxyErr := ParseTrustedProxies(strings.Join(c.TrustedProxies, ","))
+	return errors.Join(
+		appURLErr,
+		proxyErr,
+		validateLimit("IMAGE_MAX_PIXELS", c.ImageMaxPixels, maxImagePixels),
+		validateLimit("IMAGE_MAX_DIMENSION", c.ImageMaxDimension, maxImageDimension),
+		c.validateDatabase(),
+	)
 }
 
 func serverPort() string {
-	return getEnv("SERVER_PORT", getEnv("PORT", "8080"))
+	return cmp.Or(os.Getenv("SERVER_PORT"), os.Getenv("PORT"), "8080")
 }
 
-func processLimit(key string, maximum int) (int, error) {
-	value := strings.TrimSpace(os.Getenv(key))
-	if value == "" {
-		return maximum, nil
+func validateLimit(key string, value, maximum int) error {
+	if value <= 0 || value > maximum {
+		return fmt.Errorf("%s must be positive and at most %d", key, maximum)
 	}
-	n, err := strconv.Atoi(value)
-	if err != nil || n <= 0 || n > maximum {
-		return 0, fmt.Errorf("%s must be positive and at most %d", key, maximum)
-	}
-	return n, nil
+	return nil
 }
 
 // ParseTrustedProxies accepts explicit addresses only, never hostnames or the entire Internet.
@@ -271,11 +294,4 @@ func splitCommaSeparated(value string) []string {
 		}
 	}
 	return result
-}
-
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
 }

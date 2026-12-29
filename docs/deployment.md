@@ -139,7 +139,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 | 常用应用配置 | 默认值 / 用途 |
 | --- | --- |
 | `SERVER_PORT` | `8080`，应用监听端口；更改时同步容器端口映射，镜像的健康检查自动跟随 |
-| `APP_URL` | 标准部署为 `http://localhost:8080`；公网填写浏览器实际访问的地址 |
+| `APP_URL` | 标准部署为 `http://localhost:8080`；公网填写浏览器实际访问的地址。必须包含 `http://` 或 `https://`，否则拒绝启动 |
 | `SQLITE_PATH` | `./data/data.db`，相对于应用工作目录 |
 | `DB_TYPE` | `sqlite`；可选 `postgres`，未知值停止启动 |
 | `DATABASE_URL` | PostgreSQL 必填，详见[数据库选择](#数据库选择) |

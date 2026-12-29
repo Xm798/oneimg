@@ -28,8 +28,11 @@ type System struct {
 }
 
 func Init() *System {
-	config.NewConfig()
-	result, err := Initialize(config.App)
+	cfg, err := config.NewConfig()
+	if err != nil {
+		log.Fatalf("配置无效: %v", err)
+	}
+	result, err := Initialize(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}

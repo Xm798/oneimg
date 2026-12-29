@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -48,9 +47,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	r.Use(v1Server.OriginProtection())
 
 	r.Use(cors.New(cors.Config{
-		AllowOriginFunc: func(origin string) bool {
-			return allowedBrowserOrigin(origin, cfg.AppURL)
-		},
+		AllowOriginFunc:  cfg.AllowsOrigin,
 		AllowMethods:     []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Requested-With", "X-OneImg-CSRF", "X-Request-ID"},
 		ExposeHeaders:    []string{"Content-Length", "Location", "Retry-After", "X-Request-ID"},
@@ -198,21 +195,4 @@ func (n noDirFS) Open(name string) (http.File, error) {
 		return nil, fs.ErrNotExist
 	}
 	return f, nil
-}
-
-func allowedBrowserOrigin(origin, appURL string) bool {
-	if strings.TrimSpace(origin) == "" {
-		return true
-	}
-	parsedOrigin, originErr := url.Parse(strings.TrimSpace(origin))
-	parsedApp, appErr := url.Parse(strings.TrimSpace(appURL))
-	if originErr == nil && appErr == nil && strings.EqualFold(parsedOrigin.Scheme, parsedApp.Scheme) && strings.EqualFold(parsedOrigin.Host, parsedApp.Host) {
-		return true
-	}
-	return originErr == nil && isLoopbackHTTPOrigin(parsedOrigin) && isLoopbackHTTPOrigin(parsedApp)
-}
-
-func isLoopbackHTTPOrigin(parsed *url.URL) bool {
-	host := strings.ToLower(parsed.Hostname())
-	return (parsed.Scheme == "http" || parsed.Scheme == "https") && (host == "localhost" || host == "127.0.0.1" || host == "::1")
 }
