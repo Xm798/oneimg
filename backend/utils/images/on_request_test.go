@@ -9,9 +9,9 @@ import (
 
 func TestUploadsWaitForBackgroundProcessing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		previous := processingSlot
-		processingSlot = make(chan struct{}, 1)
-		defer func() { processingSlot = previous }()
+		previousUpload, previousProcessing := uploadSlot, processingSlot
+		uploadSlot, processingSlot = make(chan struct{}, 1), make(chan struct{}, 1)
+		defer func() { uploadSlot, processingSlot = previousUpload, previousProcessing }()
 
 		release, err := acquireBackgroundProcessing(t.Context())
 		if err != nil {

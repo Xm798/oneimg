@@ -16,9 +16,6 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/webpcache"
-	"oneimg/internal/testdb"
-
-	"github.com/gin-gonic/gin"
 )
 
 type webpFixture struct {
@@ -49,21 +46,13 @@ func noisyPNG(t *testing.T, size int) []byte {
 
 func newWebPFixture(t *testing.T, enabled bool, original []byte) *webpFixture {
 	t.Helper()
-	t.Chdir(t.TempDir())
-	gin.SetMode(gin.TestMode)
 	images.InitImageService()
-	db := testdb.New(t)
-	previousDB, previousCache := database.GetDB(), webpcache.Current()
-	database.SetDB(db)
+	db := mediaDB(t)
+	previous := webpcache.Current()
 	cacheDir := filepath.Join(t.TempDir(), "webp-cache")
 	webpcache.SetCurrent(webpcache.New(cacheDir, 64<<20))
-	t.Cleanup(func() {
-		database.SetDB(previousDB)
-		webpcache.SetCurrent(previousCache)
-	})
-	settings := models.NewSettings()
-	settings.WebpOnRequest = enabled
-	if err := db.DB.Create(&settings).Error; err != nil {
+	t.Cleanup(func() { webpcache.SetCurrent(previous) })
+	if err := db.DB.Model(&models.Settings{}).Where("1 = 1").Update("webp_on_request", enabled).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DB.Create(&models.Buckets{Id: 1, Name: "local", Type: "default", Config: map[string]any{}}).Error; err != nil {
@@ -80,21 +69,6 @@ func newWebPFixture(t *testing.T, enabled bool, original []byte) *webpFixture {
 		t.Fatal(err)
 	}
 	return &webpFixture{t: t, db: db, cacheDir: cacheDir, image: item, original: original}
-}
-
-func (f *webpFixture) request(method, target string, headers ...string) *httptest.ResponseRecorder {
-	f.t.Helper()
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(method, target, nil)
-	for i := 0; i < len(headers); i += 2 {
-		c.Request.Header.Set(headers[i], headers[i+1])
-	}
-	if !ImageProxy(c) {
-		f.t.Fatalf("%s was not handled", target)
-	}
-	c.Writer.WriteHeaderNow()
-	return recorder
 }
 
 func (f *webpFixture) requireOriginal(res *httptest.ResponseRecorder, cacheControl string) {
@@ -122,28 +96,28 @@ const webpTarget = "/uploads/a.png?format=webp"
 
 func TestWebPOnRequestConvertsOnceAndKeepsTheOriginal(t *testing.T) {
 	f := newWebPFixture(t, true, noisyPNG(t, 400))
-	first := f.request(http.MethodGet, webpTarget)
+	first := serveProxy(t, webpTarget, nil)
 	f.requireWebP(first)
-	f.requireOriginal(f.request(http.MethodGet, "/uploads/a.png"), "max-age")
-	f.requireOriginal(f.request(http.MethodGet, "/uploads/a.png?format=avif"), "max-age")
+	f.requireOriginal(serveProxy(t, "/uploads/a.png", nil), "max-age")
+	f.requireOriginal(serveProxy(t, "/uploads/a.png?format=avif", nil), "max-age")
 
 	// Only the cache can answer once the stored file is gone.
 	if err := os.Remove("uploads/a.png"); err != nil {
 		t.Fatal(err)
 	}
-	second := f.request(http.MethodGet, webpTarget)
+	second := serveProxy(t, webpTarget, nil)
 	f.requireWebP(second)
 	etag := second.Header().Get("ETag")
 	if !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) || etag == "" || etag != first.Header().Get("ETag") {
 		t.Fatal("cached response differs from the first one")
 	}
-	if res := f.request(http.MethodHead, webpTarget); res.Code != http.StatusOK || res.Body.Len() != 0 || res.Header().Get("Content-Type") != "image/webp" {
+	if res := serveProxyMethod(t, http.MethodHead, webpTarget, nil); res.Code != http.StatusOK || res.Body.Len() != 0 || res.Header().Get("Content-Type") != "image/webp" {
 		t.Fatalf("HEAD = %d, %d bytes", res.Code, res.Body.Len())
 	}
-	if res := f.request(http.MethodGet, webpTarget, "If-None-Match", etag); res.Code != http.StatusNotModified {
+	if res := serveProxy(t, webpTarget, http.Header{"If-None-Match": {etag}}); res.Code != http.StatusNotModified {
 		t.Fatalf("If-None-Match = %d", res.Code)
 	}
-	if res := f.request(http.MethodGet, webpTarget, "Range", "bytes=8-11"); res.Code != http.StatusPartialContent || res.Body.String() != "WEBP" {
+	if res := serveProxy(t, webpTarget, http.Header{"Range": {"bytes=8-11"}}); res.Code != http.StatusPartialContent || res.Body.String() != "WEBP" {
 		t.Fatalf("Range = %d %q", res.Code, res.Body)
 	}
 }
@@ -153,29 +127,25 @@ func TestWebPOnRequestServesTheOriginalWhenItDoesNotApply(t *testing.T) {
 	for name, tt := range map[string]struct {
 		disabled bool
 		original []byte
-		change   map[string]any
+		animated bool
 		skip     string
 	}{
 		"setting off":   {disabled: true, original: large},
-		"animated":      {original: large, change: map[string]any{"is_animated": true}},
+		"animated":      {original: large, animated: true},
 		"skipped":       {original: large, skip: "png"},
 		"small savings": {original: noisyPNG(t, 20)},
 		"undecodable":   {original: []byte("not an image")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWebPFixture(t, !tt.disabled, tt.original)
-			if tt.change != nil {
-				if err := f.db.DB.Model(&f.image).Updates(tt.change).Error; err != nil {
-					t.Fatal(err)
-				}
+			if err := f.db.DB.Model(&f.image).Update("is_animated", tt.animated).Error; err != nil {
+				t.Fatal(err)
 			}
-			if tt.skip != "" {
-				if err := f.db.DB.Model(&models.Settings{}).Where("1 = 1").Update("skip_compress_formats", tt.skip).Error; err != nil {
-					t.Fatal(err)
-				}
+			if err := f.db.DB.Model(&models.Settings{}).Where("1 = 1").Update("skip_compress_formats", tt.skip).Error; err != nil {
+				t.Fatal(err)
 			}
 			for range 2 {
-				f.requireOriginal(f.request(http.MethodGet, webpTarget), "max-age=31536000")
+				f.requireOriginal(serveProxy(t, webpTarget, nil), "max-age=31536000")
 			}
 		})
 	}
@@ -187,20 +157,20 @@ func TestWebPOnRequestFallsBackTemporarilyWhileBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.requireOriginal(f.request(http.MethodGet, webpTarget), "no-store")
+	f.requireOriginal(serveProxy(t, webpTarget, nil), "no-store")
 	release()
 	webpConversion.Lock()
-	f.requireOriginal(f.request(http.MethodGet, webpTarget), "no-store")
+	f.requireOriginal(serveProxy(t, webpTarget, nil), "no-store")
 	webpConversion.Unlock()
-	f.requireWebP(f.request(http.MethodGet, webpTarget))
+	f.requireWebP(serveProxy(t, webpTarget, nil))
 }
 
 func TestWebPOnRequestReportsAMissingFile(t *testing.T) {
-	f := newWebPFixture(t, true, noisyPNG(t, 400))
+	newWebPFixture(t, true, noisyPNG(t, 400))
 	if err := os.Remove("uploads/a.png"); err != nil {
 		t.Fatal(err)
 	}
-	res := f.request(http.MethodGet, webpTarget)
+	res := serveProxy(t, webpTarget, nil)
 	if res.Code != http.StatusNotFound || res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("got %d, Cache-Control %q", res.Code, res.Header().Get("Cache-Control"))
 	}

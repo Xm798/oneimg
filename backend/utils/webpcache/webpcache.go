@@ -3,7 +3,6 @@
 package webpcache
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +26,7 @@ const (
 	unknownSize   = -1
 )
 
+// Cache keeps the copies of each image in a directory named after its ID.
 type Cache struct {
 	dir      string
 	maxBytes int64
@@ -48,10 +47,10 @@ func SetCurrent(cache *Cache) { current.Store(cache) }
 // Current returns nil before SetCurrent. A nil Cache holds nothing.
 func Current() *Cache { return current.Load() }
 
-// Name identifies the copy of one stored file at one quality.
+// Name identifies the copy of one stored file at one quality. It is a relative path.
 func Name(imageID int, source string, quality int) string {
 	sum := sha256.Sum256([]byte(source))
-	return fmt.Sprintf("%d-%x-q%d.webp", imageID, sum[:8], quality)
+	return filepath.Join(strconv.Itoa(imageID), fmt.Sprintf("%x-q%d.webp", sum[:8], quality))
 }
 
 // Open reports whether name is cached. The file is nil when the cached answer is
@@ -101,16 +100,17 @@ func (c *Cache) Put(name string, data []byte) error {
 }
 
 func (c *Cache) write(name string, data []byte) error {
-	if err := os.MkdirAll(c.dir, 0700); err != nil {
+	path := filepath.Join(c.dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(c.dir, ".tmp-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
 	_, err = temp.Write(data)
 	if err = errors.Join(err, temp.Close()); err == nil {
-		err = os.Rename(temp.Name(), filepath.Join(c.dir, name))
+		err = os.Rename(temp.Name(), path)
 	}
 	if err != nil {
 		_ = os.Remove(temp.Name())
@@ -118,33 +118,43 @@ func (c *Cache) write(name string, data []byte) error {
 	return err
 }
 
+type entry struct {
+	path string
+	info os.FileInfo
+}
+
 func (c *Cache) evict() error {
-	files, err := os.ReadDir(c.dir)
-	if err != nil {
-		return err
-	}
-	entries := make([]os.FileInfo, 0, len(files))
+	var entries []entry
 	c.size = 0
-	for _, file := range files {
-		if info, err := file.Info(); err == nil && info.Mode().IsRegular() {
-			entries = append(entries, info)
-			c.size += entryBytes(info.Size())
+	err := filepath.WalkDir(c.dir, func(path string, item os.DirEntry, err error) error {
+		if err != nil || !item.Type().IsRegular() {
+			return err
 		}
+		info, err := item.Info()
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry{path, info})
+		c.size += entryBytes(info.Size())
+		return nil
+	})
+	if err != nil {
+		c.size = unknownSize
+		return err
 	}
 	if c.size <= c.maxBytes {
 		return nil
 	}
-	slices.SortFunc(entries, func(a, b os.FileInfo) int {
-		return cmp.Or(a.ModTime().Compare(b.ModTime()), strings.Compare(a.Name(), b.Name()))
-	})
+	slices.SortStableFunc(entries, func(a, b entry) int { return a.info.ModTime().Compare(b.info.ModTime()) })
 	// Going below the limit spares the next writes another scan.
 	target := c.maxBytes / 10 * 9
-	for _, info := range entries {
+	for _, item := range entries {
 		if c.size <= target {
 			break
 		}
-		if err := os.Remove(filepath.Join(c.dir, info.Name())); err == nil || errors.Is(err, os.ErrNotExist) {
-			c.size -= entryBytes(info.Size())
+		if err := os.Remove(item.path); err == nil {
+			c.size -= entryBytes(item.info.Size())
+			_ = os.Remove(filepath.Dir(item.path)) // Fails while the image has other copies
 		}
 	}
 	return nil
@@ -152,30 +162,29 @@ func (c *Cache) evict() error {
 
 // RemoveImages drops every copy of the given images.
 func (c *Cache) RemoveImages(ids ...int) {
-	if c == nil || len(ids) == 0 {
+	if c == nil {
 		return
-	}
-	removed := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		removed[strconv.Itoa(id)] = true
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	files, err := os.ReadDir(c.dir)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("webp_cache_error code=list cause=%q", err)
-		}
-		return
-	}
-	for _, file := range files {
-		if id, _, ok := strings.Cut(file.Name(), "-"); !ok || !removed[id] {
+	for _, id := range ids {
+		dir := filepath.Join(c.dir, strconv.Itoa(id))
+		files, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(c.dir, file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("webp_cache_error code=remove cause=%q", err)
+		var freed int64
+		for _, file := range files {
+			if info, err := file.Info(); err == nil {
+				freed += entryBytes(info.Size())
+			}
 		}
-		c.size = unknownSize
+		if err := errors.Join(err, os.RemoveAll(dir)); err != nil {
+			log.Printf("webp_cache_error code=remove cause=%q", err)
+			c.size = unknownSize
+		} else if c.size != unknownSize {
+			c.size -= freed
+		}
 	}
 }
 

@@ -43,9 +43,14 @@ func captureLog(t *testing.T) *bytes.Buffer {
 
 func serveProxy(t *testing.T, path string, header http.Header) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveProxyMethod(t, http.MethodGet, path, header)
+}
+
+func serveProxyMethod(t *testing.T, method, path string, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+	c.Request = httptest.NewRequest(method, path, nil)
 	for key, values := range header {
 		c.Request.Header[key] = values
 	}

@@ -74,8 +74,8 @@ func TestCacheEvictsEntriesUnusedForLongest(t *testing.T) {
 	// A restarted process counts what is already there.
 	restarted := New(dir, 100_000)
 	put(t, restarted, Name(4, "d", 85), 40_000)
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
-		t.Fatalf("%d files after restart, %v", len(files), err)
+	if dirs, err := os.ReadDir(dir); err != nil || len(dirs) != 2 {
+		t.Fatalf("%d images after restart, %v", len(dirs), err)
 	}
 	put(t, restarted, Name(5, "e", 85), 100_001)
 	requireCached(t, restarted, Name(5, "e", 85), false)

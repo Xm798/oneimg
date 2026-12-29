@@ -21,69 +21,59 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	// temporaryKey marks a response that a later request to the same URL replaces.
-	temporaryKey = "media_temporary"
-
-	webpSourceTimeout = 30 * time.Second
-)
+const webpSourceTimeout = 30 * time.Second
 
 // webpConversion admits one conversion at a time, which bounds the source files
 // held in memory. It is separate from the processing slot of uploads, so that slow
 // storage does not block them.
 var webpConversion sync.Mutex
 
-// webpRequest answers ?format=webp. It is nil when the original is to be served.
+// webpRequest is a ?format=webp request that the cache cannot answer.
 type webpRequest struct {
 	image     models.Image
 	quality   int
 	maxSource int64
 	name      string
-	settled   bool // The cache says that the original is to be served
 }
 
-func newWebPRequest(c *gin.Context, image models.Image, setting models.Settings) *webpRequest {
+// serveCachedWebP reports whether it answered the request. The returned request is
+// nil unless the image remains to be converted.
+func serveCachedWebP(c *gin.Context, image models.Image, setting models.Settings) (*webpRequest, bool) {
 	if !setting.WebpOnRequest || c.Query("format") != "webp" || c.Request.URL.Path != image.Url || !images.CanConvertOnRequest(image, setting) {
-		return nil
+		return nil, false
 	}
-	return &webpRequest{
+	request := &webpRequest{
 		image:   image,
 		quality: setting.MainImageQuality,
 		// The upload limit may have been lowered since the image was stored.
 		maxSource: max(int64(setting.MaxFileSize), image.FileSize),
 		name:      webpcache.Name(image.Id, image.Url+"\n"+image.ContentHash, setting.MainImageQuality),
 	}
+	file, found := webpcache.Current().Open(request.name)
+	if !found {
+		return request, false
+	}
+	if file == nil {
+		return nil, false
+	}
+	defer file.Close()
+	request.serve(c, file)
+	return nil, true
 }
 
-func (r *webpRequest) serveCached(c *gin.Context) bool {
+// convertAndServe returns false when the original is to be served instead. That
+// response must not be cached unless a retry would end the same way.
+func (r *webpRequest) convertAndServe(c *gin.Context, store storage.Store, db *gorm.DB) bool {
 	if r == nil {
 		return false
 	}
-	file, found := webpcache.Current().Open(r.name)
-	if file == nil {
-		r.settled = found
-		return false
-	}
-	defer file.Close()
-	r.serve(c, file)
-	return true
-}
-
-// convertAndServe returns false when the original is to be served instead, and
-// marks that response as temporary unless a retry would end the same way.
-func (r *webpRequest) convertAndServe(c *gin.Context, store storage.Store, db *gorm.DB) bool {
-	if r == nil || r.settled {
-		return false
-	}
 	encoded, err := r.convert(c.Request.Context(), store)
-	switch {
-	case errors.Is(err, images.ErrUnsupportedFormat), errors.Is(err, images.ErrDimensionsExceeded):
-		encoded = nil
-	case err != nil:
+	permanent := errors.Is(err, images.ErrUnsupportedFormat) || errors.Is(err, images.ErrDimensionsExceeded)
+	if err != nil && !permanent {
 		if !errors.Is(err, images.ErrProcessingBusy) && !clientDisconnected(c) {
 			log.Printf("webp_request_error image_id=%d request_id=%s cause=%q", r.image.Id, RequestID(c), storage.FailureCause(err))
 		}
-		c.Set(temporaryKey, true)
+		c.Header("Cache-Control", "no-store")
 		return false
 	}
 	r.store(encoded, db)
@@ -95,7 +85,7 @@ func (r *webpRequest) convertAndServe(c *gin.Context, store storage.Store, db *g
 }
 
 func (r *webpRequest) convert(ctx context.Context, store storage.Store) ([]byte, error) {
-	if !webpConversion.TryLock() {
+	if images.ProcessingBusy() || !webpConversion.TryLock() {
 		return nil, images.ErrProcessingBusy
 	}
 	defer webpConversion.Unlock()
@@ -145,14 +135,8 @@ func (r *webpRequest) store(encoded []byte, db *gorm.DB) {
 
 func (r *webpRequest) serve(c *gin.Context, content io.ReadSeeker) {
 	mediaHeaders(c, "image/webp", r.image.Storage)
-	if requestedRange(c) == "" {
-		c.Request.Header.Del("Range")
-	}
+	c.Header("ETag", `"`+strings.TrimSuffix(r.name, ".webp")+`"`)
 	// The zero time leaves out Last-Modified: the original and its WebP version
 	// share the URL when the setting changes, and only the ETag tells them apart.
-	c.Header("ETag", `"`+strings.TrimSuffix(r.name, ".webp")+`"`)
-	http.ServeContent(c.Writer, c.Request, "", time.Time{}, content)
-	if status := c.Writer.Status(); status >= http.StatusBadRequest && !c.Writer.Written() {
-		writeStatus(c, status, nil)
-	}
+	serveSeekable(c, "", time.Time{}, content)
 }
