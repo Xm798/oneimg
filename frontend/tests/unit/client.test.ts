@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+// @vitest-environment node
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   api,
   ApiError,
@@ -14,6 +14,7 @@ import {
   unwrapSdkResponse,
   type Problem,
 } from '../../src/api/client'
+import { problem } from './support'
 
 const makeProblem = (overrides: Partial<Problem> = {}): Problem => ({
   type: 'about:blank',
@@ -28,45 +29,45 @@ const makeProblem = (overrides: Partial<Problem> = {}): Problem => ({
 
 describe('client helpers', () => {
   it('parseRetryAfter parses integer seconds, HTTP dates, and rejects invalid/past values', () => {
-    assert.equal(parseRetryAfter('10'), 10)
-    assert.equal(parseRetryAfter(' 2.3 '), 3)
+    expect(parseRetryAfter('10')).toBe(10)
+    expect(parseRetryAfter(' 2.3 ')).toBe(3)
 
     const futureDate = new Date(Date.now() + 30_000).toUTCString()
     const parsedFuture = parseRetryAfter(futureDate)
-    assert.ok(typeof parsedFuture === 'number' && parsedFuture >= 28 && parsedFuture <= 32)
+    assert(typeof parsedFuture === 'number' && parsedFuture >= 28 && parsedFuture <= 32)
 
     const pastDate = new Date(Date.now() - 30_000).toUTCString()
-    assert.equal(parseRetryAfter(pastDate), undefined)
-    assert.equal(parseRetryAfter('0'), undefined)
-    assert.equal(parseRetryAfter('-5'), undefined)
-    assert.equal(parseRetryAfter(''), undefined)
-    assert.equal(parseRetryAfter('   '), undefined)
-    assert.equal(parseRetryAfter('not-a-date'), undefined)
-    assert.equal(parseRetryAfter(null), undefined)
+    expect(parseRetryAfter(pastDate)).toBe(undefined)
+    expect(parseRetryAfter('0')).toBe(undefined)
+    expect(parseRetryAfter('-5')).toBe(undefined)
+    expect(parseRetryAfter('')).toBe(undefined)
+    expect(parseRetryAfter('   ')).toBe(undefined)
+    expect(parseRetryAfter('not-a-date')).toBe(undefined)
+    expect(parseRetryAfter(null)).toBe(undefined)
   })
 
   it('errorMessage distinguishes 429 from 503/504 with Retry-After and handles fallbacks', () => {
     const rateLimitedWithRetry = new ApiError(makeProblem({ status: 429, detail: 'Too many requests' }), 15)
-    assert.equal(errorMessage(rateLimitedWithRetry, '默认提示'), '操作太频繁，请 15 秒后再试')
+    expect(errorMessage(rateLimitedWithRetry, '默认提示')).toBe('操作太频繁，请 15 秒后再试')
 
     const rateLimitedWithoutRetry = new ApiError(makeProblem({ status: 429, detail: 'Too many requests' }))
-    assert.equal(errorMessage(rateLimitedWithoutRetry, '默认提示'), '操作太频繁，请稍后再试')
+    expect(errorMessage(rateLimitedWithoutRetry, '默认提示')).toBe('操作太频繁，请稍后再试')
 
     const serviceUnavailable = new ApiError(makeProblem({ status: 503, detail: '图像处理繁忙' }), 8)
     const msg503 = errorMessage(serviceUnavailable, '默认提示')
-    assert.equal(msg503, '图像处理繁忙（请约 8 秒后重试）')
-    assert.equal(msg503.includes('操作太频繁'), false)
+    expect(msg503).toBe('图像处理繁忙（请约 8 秒后重试）')
+    expect(msg503.includes('操作太频繁')).toBe(false)
 
     const gatewayTimeout = new ApiError(makeProblem({ status: 504, detail: '' }), 5)
     const msg504 = errorMessage(gatewayTimeout, '服务超时')
-    assert.equal(msg504, '服务超时（请约 5 秒后重试）')
-    assert.equal(msg504.includes('操作太频繁'), false)
+    expect(msg504).toBe('服务超时（请约 5 秒后重试）')
+    expect(msg504.includes('操作太频繁')).toBe(false)
 
     const genericApiError = new ApiError(makeProblem({ status: 400, detail: '参数无效' }))
-    assert.equal(errorMessage(genericApiError, '默认提示'), '参数无效')
+    expect(errorMessage(genericApiError, '默认提示')).toBe('参数无效')
 
-    assert.equal(errorMessage(new Error('network boom'), '默认提示'), '默认提示')
-    assert.equal(errorMessage('unknown', '默认提示'), '默认提示')
+    expect(errorMessage(new Error('network boom'), '默认提示')).toBe('默认提示')
+    expect(errorMessage('unknown', '默认提示')).toBe('默认提示')
   })
 
   it('fieldErrors extracts field map from ApiError', () => {
@@ -79,18 +80,18 @@ describe('client helpers', () => {
         ],
       }),
     )
-    assert.deepEqual(fieldErrors(err), {
+    expect(fieldErrors(err)).toStrictEqual({
       username: '用户名无效',
       password: '密码太短',
     })
-    assert.deepEqual(fieldErrors(new ApiError(makeProblem())), {})
-    assert.deepEqual(fieldErrors(new Error('other')), {})
+    expect(fieldErrors(new ApiError(makeProblem()))).toStrictEqual({})
+    expect(fieldErrors(new Error('other'))).toStrictEqual({})
   })
 
   it('resolveApiURL preserves /api/ prefix and external URLs', () => {
-    assert.equal(resolveApiURL('/api/v1/users/1/avatar'), '/api/v1/users/1/avatar')
-    assert.equal(resolveApiURL('https://cdn.example.com/img.webp'), 'https://cdn.example.com/img.webp')
-    assert.equal(resolveApiURL('/uploads/2026/a.png'), '/uploads/2026/a.png')
+    expect(resolveApiURL('/api/v1/users/1/avatar')).toBe('/api/v1/users/1/avatar')
+    expect(resolveApiURL('https://cdn.example.com/img.webp')).toBe('https://cdn.example.com/img.webp')
+    expect(resolveApiURL('/uploads/2026/a.png')).toBe('/uploads/2026/a.png')
   })
 
   it('unwrapSdkResponse handles 204, Problem errors, and network errors', () => {
@@ -98,45 +99,29 @@ describe('client helpers', () => {
       data: {},
       response: new Response(null, { status: 204 }),
     })
-    assert.deepEqual(empty, { data: undefined })
+    expect(empty).toStrictEqual({ data: undefined })
 
-    assert.throws(
-      () =>
-        unwrapSdkResponse({
-          error: new TypeError('Failed to fetch'),
-          response: undefined,
-        }),
-      (error: unknown) => error instanceof TransportError && error.kind === 'network',
-    )
+    expect(() => unwrapSdkResponse({ error: new TypeError('Failed to fetch'), response: undefined }))
+      .toThrow(expect.toSatisfy((error: unknown) => error instanceof TransportError && error.kind === 'network'))
   })
 })
 
 describe('generated SDK integration', () => {
-  const originalFetch = globalThis.fetch
-  const originalDocument = (globalThis as { document?: { cookie: string } }).document
   const originalBaseUrl = generatedClient.getConfig().baseUrl
 
   beforeEach(() => {
     generatedClient.setConfig({ baseUrl: 'http://localhost/api/v1' })
-    ;(globalThis as { document?: { cookie: string } }).document = {
-      cookie: 'other=1; oneimg-csrf=csrf%2Btoken-123',
-    }
+    vi.stubGlobal('document', { cookie: 'other=1; oneimg-csrf=csrf%2Btoken-123' })
   })
 
   afterEach(() => {
-    globalThis.fetch = originalFetch
     generatedClient.setConfig({ baseUrl: originalBaseUrl })
-    if (originalDocument === undefined) {
-      delete (globalThis as { document?: { cookie: string } }).document
-    } else {
-      ;(globalThis as { document?: { cookie: string } }).document = originalDocument
-    }
   })
 
   it('routes api.login through generatedClient, attaches X-OneImg-CSRF, and unwraps data', async () => {
     let capturedRequest: Request | undefined
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       capturedRequest = input
       return new Response(
         JSON.stringify({
@@ -154,71 +139,71 @@ describe('generated SDK integration', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
-    }) as typeof fetch
+    })
 
     const user = await api.login({ username: 'alice', password: 'secret' })
-    assert.ok(capturedRequest)
-    assert.equal(capturedRequest.method, 'POST')
-    assert.equal(new URL(capturedRequest.url).pathname, '/api/v1/auth/login')
-    assert.equal(capturedRequest.headers.get('X-OneImg-CSRF'), 'csrf+token-123')
-    assert.deepEqual(JSON.parse(await capturedRequest.text()), { username: 'alice', password: 'secret' })
-    assert.equal(user.username, 'alice')
-    assert.equal(user.id, 1)
+    assert(capturedRequest)
+    expect(capturedRequest.method).toBe('POST')
+    expect(new URL(capturedRequest.url).pathname).toBe('/api/v1/auth/login')
+    expect(capturedRequest.headers.get('X-OneImg-CSRF')).toBe('csrf+token-123')
+    expect(JSON.parse(await capturedRequest.text())).toStrictEqual({ username: 'alice', password: 'secret' })
+    expect(user.username).toBe('alice')
+    expect(user.id).toBe(1)
   })
 
   it('does not attach X-OneImg-CSRF on GET requests', async () => {
     let capturedRequest: Request | undefined
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       capturedRequest = input
       return new Response(JSON.stringify({ data: { site: { title: 'OneImg' } } }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
-    }) as typeof fetch
+    })
 
     const config = await api.getPublicConfig()
-    assert.ok(capturedRequest)
-    assert.equal(capturedRequest.method, 'GET')
-    assert.equal(capturedRequest.headers.get('X-OneImg-CSRF'), null)
-    assert.deepEqual(config, { site: { title: 'OneImg' } })
+    assert(capturedRequest)
+    expect(capturedRequest.method).toBe('GET')
+    expect(capturedRequest.headers.get('X-OneImg-CSRF')).toBe(null)
+    expect(config).toStrictEqual({ site: { title: 'OneImg' } })
   })
 
   it('handles 204 No Content cleanly on api.deleteImage without JSON parse error', async () => {
     let capturedRequest: Request | undefined
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       capturedRequest = input
       return new Response(null, { status: 204 })
-    }) as typeof fetch
+    })
 
     const result = await api.deleteImage(42)
-    assert.equal(result, undefined)
-    assert.ok(capturedRequest)
-    assert.equal(capturedRequest.method, 'DELETE')
-    assert.equal(new URL(capturedRequest.url).pathname, '/api/v1/images/42')
-    assert.equal(capturedRequest.headers.get('X-OneImg-CSRF'), 'csrf+token-123')
+    expect(result).toBe(undefined)
+    assert(capturedRequest)
+    expect(capturedRequest.method).toBe('DELETE')
+    expect(new URL(capturedRequest.url).pathname).toBe('/api/v1/images/42')
+    expect(capturedRequest.headers.get('X-OneImg-CSRF')).toBe('csrf+token-123')
   })
 
   it('keeps the status of an error response that is not JSON', async () => {
-    globalThis.fetch = (async () => new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } })) as typeof fetch
-    await assert.rejects(() => api.me(), (error: unknown) => error instanceof ApiError && error.problem.status === 502)
+    vi.stubGlobal('fetch', async () => new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } }))
+    await expect(() => api.me()).rejects.toSatisfy((error: unknown) => error instanceof ApiError && error.problem.status === 502)
   })
 
   it('reports an unreadable success response as a failure', async () => {
     for (const contentType of ['text/html', 'application/json']) {
-      globalThis.fetch = (async () => new Response('<html>', { status: 200, headers: { 'Content-Type': contentType } })) as typeof fetch
-      await assert.rejects(() => api.me())
+      vi.stubGlobal('fetch', async () => new Response('<html>', { status: 200, headers: { 'Content-Type': contentType } }))
+      await expect(() => api.me()).rejects.toThrow()
     }
   })
 
   it('reports a failed fetch as a network error', async () => {
-    globalThis.fetch = (async () => { throw new TypeError('Failed to fetch') }) as typeof fetch
-    await assert.rejects(() => api.me(), (error: unknown) => errorMessage(error, 'fallback') === '网络连接失败')
+    vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch') })
+    await expect(() => api.me()).rejects.toSatisfy((error: unknown) => errorMessage(error, 'fallback') === '网络连接失败')
   })
 
   it('throws ApiError with problem and retryAfter on non-2xx responses', async () => {
-    globalThis.fetch = (async () =>
+    vi.stubGlobal('fetch', async () =>
       new Response(
         JSON.stringify(
           makeProblem({
@@ -234,26 +219,21 @@ describe('generated SDK integration', () => {
             'Retry-After': '12',
           },
         },
-      )) as typeof fetch
+      ))
 
-    await assert.rejects(
-      () => api.importImage({ url: 'https://example.com/a.png' }),
-      (error: unknown) => {
-        assert.ok(error instanceof ApiError)
-        assert.equal(error.problem.status, 503)
-        assert.equal(error.problem.code, 'image_processing_busy')
-        assert.equal(error.problem.detail, '图像处理繁忙，请稍后再试')
-        assert.equal(error.retryAfter, 12)
-        assert.equal(errorMessage(error, 'fallback'), '图像处理繁忙，请稍后再试（请约 12 秒后重试）')
-        return true
-      },
-    )
+    const error: unknown = await api.importImage({ url: 'https://example.com/a.png' }).catch(reason => reason)
+    assert(error instanceof ApiError)
+    expect(error.problem.status).toBe(503)
+    expect(error.problem.code).toBe('image_processing_busy')
+    expect(error.problem.detail).toBe('图像处理繁忙，请稍后再试')
+    expect(error.retryAfter).toBe(12)
+    expect(errorMessage(error, 'fallback')).toBe('图像处理繁忙，请稍后再试（请约 12 秒后重试）')
   })
 
   it('forwards query params cleanly in api.listImagesPage and preserves meta.pagination', async () => {
     let capturedUrl: URL | undefined
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       capturedUrl = new URL(input.url)
       return new Response(
         JSON.stringify({
@@ -264,18 +244,18 @@ describe('generated SDK integration', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
-    }) as typeof fetch
+    })
 
     const envelope = await api.listImagesPage({ page: 2, page_size: 20, q: 'hello', tag_ids: '3,4' })
-    assert.ok(capturedUrl)
-    assert.equal(capturedUrl.pathname, '/api/v1/images')
-    assert.equal(capturedUrl.searchParams.get('page'), '2')
-    assert.equal(capturedUrl.searchParams.get('page_size'), '20')
-    assert.equal(capturedUrl.searchParams.get('q'), 'hello')
-    assert.equal(capturedUrl.searchParams.get('tag_ids'), '3,4')
-    assert.equal(envelope.data.length, 1)
-    assert.equal(envelope.data[0]?.id, 10)
-    assert.deepEqual(envelope.meta?.pagination, {
+    assert(capturedUrl)
+    expect(capturedUrl.pathname).toBe('/api/v1/images')
+    expect(capturedUrl.searchParams.get('page')).toBe('2')
+    expect(capturedUrl.searchParams.get('page_size')).toBe('20')
+    expect(capturedUrl.searchParams.get('q')).toBe('hello')
+    expect(capturedUrl.searchParams.get('tag_ids')).toBe('3,4')
+    expect(envelope.data.length).toBe(1)
+    expect(envelope.data[0]?.id).toBe(10)
+    expect(envelope.meta?.pagination).toStrictEqual({
       page: 2,
       page_size: 20,
       total: 35,
@@ -285,8 +265,8 @@ describe('generated SDK integration', () => {
 
   it('sends multipart FormData with boundary and CSRF header in api.updateMyAvatar', async () => {
     let capturedRequest: Request | undefined
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       capturedRequest = input
       return new Response(
         JSON.stringify({
@@ -304,30 +284,30 @@ describe('generated SDK integration', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
-    }) as typeof fetch
+    })
 
     const avatar = new File(['png-bytes'], 'avatar.png', { type: 'image/png' })
     const user = await api.updateMyAvatar(avatar)
 
-    assert.ok(capturedRequest)
-    assert.equal(capturedRequest.method, 'PUT')
-    assert.equal(new URL(capturedRequest.url).pathname, '/api/v1/me/avatar')
-    assert.equal(capturedRequest.headers.get('X-OneImg-CSRF'), 'csrf+token-123')
+    assert(capturedRequest)
+    expect(capturedRequest.method).toBe('PUT')
+    expect(new URL(capturedRequest.url).pathname).toBe('/api/v1/me/avatar')
+    expect(capturedRequest.headers.get('X-OneImg-CSRF')).toBe('csrf+token-123')
     const contentType = capturedRequest.headers.get('Content-Type') ?? ''
-    assert.match(contentType, /^multipart\/form-data;\s*boundary=/)
+    expect(contentType).toMatch(/^multipart\/form-data;\s*boundary=/)
 
     const formData = await capturedRequest.formData()
     const uploaded = formData.get('avatar')
-    assert.ok(uploaded instanceof File)
-    assert.equal(uploaded.name, 'avatar.png')
-    assert.equal(await uploaded.text(), 'png-bytes')
-    assert.equal(user.avatar_url, '/api/v1/users/1/avatar?v=2')
+    assert(uploaded instanceof File)
+    expect(uploaded.name).toBe('avatar.png')
+    expect(await uploaded.text()).toBe('png-bytes')
+    expect(user.avatar_url).toBe('/api/v1/users/1/avatar?v=2')
   })
 
   it('routes deleteBucket, setBucketDisabled, and getSettings cleanly', async () => {
     const requests: { method: string; path: string; search: string }[] = []
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof Request)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      assert(input instanceof Request)
       const url = new URL(input.url)
       requests.push({ method: input.method, path: url.pathname, search: url.search })
       if (input.method === 'DELETE') {
@@ -337,7 +317,7 @@ describe('generated SDK integration', () => {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
-    }) as typeof fetch
+    })
 
     await api.deleteBucket(7, true)
     await api.deleteBucket(7, false)
@@ -345,7 +325,7 @@ describe('generated SDK integration', () => {
     await api.setBucketDisabled(7, false)
     await api.getSettings('upload')
 
-    assert.deepEqual(requests, [
+    expect(requests).toStrictEqual([
       { method: 'DELETE', path: '/api/v1/storage-buckets/7', search: '?purge_objects=true' },
       { method: 'DELETE', path: '/api/v1/storage-buckets/7', search: '' },
       { method: 'POST', path: '/api/v1/storage-buckets/7/disable', search: '' },
@@ -356,77 +336,69 @@ describe('generated SDK integration', () => {
 })
 
 describe('session expiry', () => {
-  const originalFetch = globalThis.fetch
   const originalBaseUrl = generatedClient.getConfig().baseUrl
-  const globals = globalThis as { document?: { cookie: string }; XMLHttpRequest?: unknown }
   let expired = 0
 
   beforeEach(() => {
     generatedClient.setConfig({ baseUrl: 'http://localhost/api/v1' })
-    globals.document = { cookie: 'oneimg-csrf=first' }
+    vi.stubGlobal('document', { cookie: 'oneimg-csrf=first' })
     expired = 0
     onSessionExpired(() => { expired++ })
   })
 
   afterEach(() => {
-    globalThis.fetch = originalFetch
     generatedClient.setConfig({ baseUrl: originalBaseUrl })
     onSessionExpired(() => {})
-    delete globals.document
-    delete globals.XMLHttpRequest
   })
 
-  const unauthorized = (code: string) =>
-    new Response(JSON.stringify(makeProblem({ status: 401, code })), { status: 401, headers: { 'Content-Type': 'application/problem+json' } })
-
   const respondWith = (code: string, beforeResponse = () => {}) => {
-    globalThis.fetch = (async () => {
+    vi.stubGlobal('fetch', async () => {
       beforeResponse()
-      return unauthorized(code)
-    }) as typeof fetch
+      return problem(401, code)()
+    })
   }
 
   it('reports an ended session and leaves the error for the caller', async () => {
     for (const code of ['authentication_required', 'invalid_session']) {
       respondWith(code)
-      await assert.rejects(() => api.listTags(), (error: unknown) => error instanceof ApiError && error.problem.code === code)
+      await expect(() => api.listTags()).rejects.toSatisfy((error: unknown) => error instanceof ApiError && error.problem.code === code)
     }
-    assert.equal(expired, 2)
+    expect(expired).toBe(2)
   })
 
   it('reports once when several requests of one session fail together', async () => {
     respondWith('invalid_session')
     await Promise.allSettled([api.listTags(), api.listBuckets(), api.dashboardStats()])
-    assert.equal(expired, 1)
+    expect(expired).toBe(1)
   })
 
   it('ignores 401s that reject a credential', async () => {
     for (const code of ['invalid_credentials', 'current_password_invalid', 'passkey_login_failed']) {
       respondWith(code)
-      await assert.rejects(() => api.login({ username: 'alice', password: 'wrong' }))
+      await expect(() => api.login({ username: 'alice', password: 'wrong' })).rejects.toThrow()
     }
-    assert.equal(expired, 0)
+    expect(expired).toBe(0)
   })
 
   it('leaves GET /me and logout to their callers', async () => {
     respondWith('invalid_session')
-    await assert.rejects(() => api.me())
-    await assert.rejects(() => api.logout())
-    assert.equal(expired, 0)
-    await assert.rejects(() => api.updateMe({}))
-    assert.equal(expired, 1)
+    await expect(() => api.me()).rejects.toThrow()
+    await expect(() => api.logout()).rejects.toThrow()
+    expect(expired).toBe(0)
+    await expect(() => api.updateMe({})).rejects.toThrow()
+    expect(expired).toBe(1)
   })
 
   it('ignores a response to a request sent under a previous session', async () => {
     respondWith('invalid_session', endSession)
-    await assert.rejects(() => api.listTags())
-    respondWith('invalid_session', () => { globals.document = { cookie: 'oneimg-csrf=second' } })
-    await assert.rejects(() => api.listTags())
-    assert.equal(expired, 0)
+    await expect(() => api.listTags()).rejects.toThrow()
+    respondWith('invalid_session', () => { vi.stubGlobal('document', { cookie: 'oneimg-csrf=second' }) })
+    await expect(() => api.listTags()).rejects.toThrow()
+    expect(expired).toBe(0)
   })
 
   it('covers the XHR upload', async () => {
-    globals.XMLHttpRequest = class {
+    vi.stubGlobal('XMLHttpRequest', class {
       upload = {}
       status = 401
       responseText = JSON.stringify(makeProblem({ status: 401, code: 'invalid_session' }))
@@ -435,8 +407,8 @@ describe('session expiry', () => {
       setRequestHeader() {}
       getResponseHeader() { return null }
       send() { queueMicrotask(() => this.onload()) }
-    }
-    await assert.rejects(() => api.uploadImages(new FormData()), ApiError)
-    assert.equal(expired, 1)
+    })
+    await expect(() => api.uploadImages(new FormData())).rejects.toThrow(ApiError)
+    expect(expired).toBe(1)
   })
 })

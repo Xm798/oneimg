@@ -1,12 +1,9 @@
-import assert from 'node:assert/strict'
-import { after, before, describe, it } from 'node:test'
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mediaLink, previewURL } from '../../src/utils/media'
 
-const scope = globalThis as { window?: unknown }
-
 describe('mediaLink', () => {
-  before(() => { scope.window = { location: { origin: 'https://images.example.com' } } })
-  after(() => { delete scope.window })
+  beforeEach(() => { vi.stubGlobal('window', { location: { origin: 'https://images.example.com' } }) })
 
   it('outputs poster + data-animated-src img tag for animated images with poster in gif format', () => {
     const link = mediaLink(
@@ -21,10 +18,7 @@ describe('mediaLink', () => {
       },
       'gif',
     )
-    assert.equal(
-      link,
-      '<img src="https://cdn.example.com/2026/12/scene-abc.poster.webp" data-animated-src="https://cdn.example.com/2026/12/scene-abc.webp" width="924" height="518" alt="雨中场景.webp">',
-    )
+    expect(link).toBe('<img src="https://cdn.example.com/2026/12/scene-abc.poster.webp" data-animated-src="https://cdn.example.com/2026/12/scene-abc.webp" width="924" height="518" alt="雨中场景.webp">')
   })
 
   it('uses standard img tag for animated images in html format and for static images in gif format', () => {
@@ -38,7 +32,7 @@ describe('mediaLink', () => {
       },
       'html',
     )
-    assert.equal(animatedHTML, '<img src="https://cdn.example.com/2026/12/scene-abc.webp" alt="scene.webp">')
+    expect(animatedHTML).toBe('<img src="https://cdn.example.com/2026/12/scene-abc.webp" alt="scene.webp">')
 
     const staticGif = mediaLink(
       {
@@ -50,7 +44,7 @@ describe('mediaLink', () => {
       },
       'gif',
     )
-    assert.equal(staticGif, '<img src="https://cdn.example.com/2026/12/still.webp" alt="still.webp">')
+    expect(staticGif).toBe('<img src="https://cdn.example.com/2026/12/still.webp" alt="still.webp">')
   })
 
   it('ignores unsafe poster URLs and preserves video gif format', () => {
@@ -64,7 +58,7 @@ describe('mediaLink', () => {
       },
       'gif',
     )
-    assert.equal(unsafePoster, '<img src="https://cdn.example.com/a.gif" alt="a.gif">')
+    expect(unsafePoster).toBe('<img src="https://cdn.example.com/a.gif" alt="a.gif">')
 
     const videoGif = mediaLink(
       {
@@ -74,15 +68,15 @@ describe('mediaLink', () => {
       },
       'gif',
     )
-    assert.equal(videoGif, '<video src="https://cdn.example.com/clip.mp4" autoplay loop muted playsinline></video>')
+    expect(videoGif).toBe('<video src="https://cdn.example.com/clip.mp4" autoplay loop muted playsinline></video>')
   })
 })
 
 describe('previewURL', () => {
   it('falls back from thumbnail to poster to the original', () => {
-    assert.equal(previewURL({ thumbnail: 't', poster: 'p', url: 'u' }), 't')
-    assert.equal(previewURL({ thumbnail: '', poster: 'p', url: 'u' }), 'p')
-    assert.equal(previewURL({ thumbnail: '', poster: '', url: 'u' }), 'u')
-    assert.equal(previewURL({}), '')
+    expect(previewURL({ thumbnail: 't', poster: 'p', url: 'u' })).toBe('t')
+    expect(previewURL({ thumbnail: '', poster: 'p', url: 'u' })).toBe('p')
+    expect(previewURL({ thumbnail: '', poster: '', url: 'u' })).toBe('u')
+    expect(previewURL({})).toBe('')
   })
 })
