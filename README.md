@@ -17,7 +17,7 @@ OneImg 是面向个人图床和受控多账号使用的自托管媒体管理工�
 - **复制链接顺手**：上传结果、文件详情和全屏查看器都能复制 URL、Markdown、HTML、BBCode 等格式，图库可批量复制，所选格式保存在当前浏览器。
 - **图库好找**：按上传日期分组，可按类型、标签、存储和上传者筛选，按文件名、URL 或内容哈希搜索；筛选条件保存在地址中，可以收藏。统计页显示数量、体积、上传趋势和格式分布。
 - **多种存储**：支持本地、S3/R2、WebDAV 和 FTP。本地存储可设置 CDN 域名，每个 S3/R2 存储可单独设置直链域名；停用存储不影响已有外链，删除存储默认保留远端文件。
-- **数据库可选**：默认 SQLite，无需额外配置；也可使用 PostgreSQL 16–18，并提供 SQLite 停机迁移与校验命令。
+- **数据库可选**：默认 SQLite，无需额外配置；也可使用 PostgreSQL 16–19，并提供 SQLite 停机迁移与校验命令。
 - **账号与集成**：多账号与细粒度权限，密码和 Passkey 登录，带 scope 的个人访问令牌（PAT）及 API v1。
 - **可选视频**：开启后可上传 MP4 / WebM 原文件并在站内播放，不转码、不依赖 FFmpeg。
 - **稳妥的默认值**：新图片只接受内容确为 JPEG / PNG / GIF / WebP 的文件，拒绝 SVG 和改扩展名的伪装文件；服务器限制图像尺寸；首次启动生成随机管理员密码。这些措施用于降低常见风险，不等于完整的安全保证，部署要求见[升级指南](docs/upgrading.md)。
@@ -61,7 +61,7 @@ OneImg 是面向个人图床和受控多账号使用的自托管媒体管理工�
 | 数据库 | 适合 | 数据位置 |
 | --- | --- | --- |
 | SQLite（默认） | 个人图床，单容器，数据都在挂载目录中 | `data/data.db` |
-| PostgreSQL 16–18 | 接入已有数据库运维、统一备份或托管数据库 | PostgreSQL 服务器 |
+| PostgreSQL 16–19 | 接入已有数据库运维、统一备份或托管数据库 | PostgreSQL 服务器 |
 
 两种方式都需要持久化并备份 `data`（配置、密钥、缩略图、头像）和 `uploads`（本地媒体主文件）。
 
@@ -76,7 +76,7 @@ docker compose up -d
 
 ### 使用 PostgreSQL
 
-[PostgreSQL 模板](docker-compose.postgres.yml.example)会同时启动 `postgres:17.11`，数据库只在 Compose 内部网络可达，数据保存在卷 `postgres-data`。连接地址由模板拼出，只需生成一个仅含字母和数字的密码：
+[PostgreSQL 模板](docker-compose.postgres.yml.example)会同时启动 `postgres:19.0`，数据库只在 Compose 内部网络可达，数据保存在卷 `postgres-data`。连接地址由模板拼出，只需生成一个仅含字母和数字的密码：
 
 ```bash
 mkdir oneimg && cd oneimg

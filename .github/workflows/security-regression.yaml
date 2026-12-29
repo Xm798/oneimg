@@ -153,7 +153,7 @@ jobs:
           if-no-files-found: error
 
   browser:
-    name: Browser ${{ matrix.browser }}${{ matrix.database == 'postgres' && ' on PostgreSQL 17' || '' }}
+    name: Browser ${{ matrix.browser }}${{ matrix.database == 'postgres' && ' on PostgreSQL 19' || '' }}
     needs: [changes, frontend, fixture]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -169,7 +169,7 @@ jobs:
     services:
       postgres:
         # An empty image skips the service for the SQLite variants.
-        image: ${{ matrix.database == 'postgres' && 'postgres:17' || '' }}
+        image: ${{ matrix.database == 'postgres' && 'postgres:19' || '' }}
         env:
           POSTGRES_DB: oneimg_test
           POSTGRES_PASSWORD: oneimg-ci-test-only
@@ -222,7 +222,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ['16', '17', '18']
+        # The oldest and newest supported majors bracket the versions between them.
+        postgres: ['16', '19']
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -250,11 +251,11 @@ jobs:
           name: frontend-dist
           path: frontend/dist
       - name: Database, setup, services, API, local import and offline migration
-        if: matrix.postgres != '17'
+        if: matrix.postgres != '19'
         run: go test ./...
-      # On 17 the race run covers the full suite; its browser tests run in the browser job.
-      - name: PostgreSQL 17 race tests
-        if: matrix.postgres == '17'
+      # On 19 the race run covers the full suite; its browser tests run in the browser job.
+      - name: PostgreSQL 19 race tests
+        if: matrix.postgres == '19'
         run: go test -race ./...
 
   # The single required check: a failed upstream job (e.g. the fixture) skips its dependants,

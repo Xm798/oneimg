@@ -24,7 +24,7 @@ services:
       # PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
       # PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
       PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-OneImg}
-      # 连接已有的 PostgreSQL 16–18 时启用以下两行，见 docs/deployment.md#连接已有-postgresql
+      # 连接已有的 PostgreSQL 16–19 时启用以下两行，见 docs/deployment.md#连接已有-postgresql
       # DB_TYPE: postgres
       # DATABASE_URL: ${DATABASE_URL:?设置 URL 编码后的 PostgreSQL 连接地址}
     logging:

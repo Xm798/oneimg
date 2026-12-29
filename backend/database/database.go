@@ -213,9 +213,9 @@ func OpenPostgres(cfg *config.Config, schema string) (*Database, error) {
 		_ = sqlDB.Close()
 		return nil, errors.New("cannot inspect PostgreSQL version")
 	}
-	if err := value.WithContext(ctx).Raw("SHOW server_encoding").Scan(&encoding).Error; err != nil || encoding != "UTF8" || version < 160000 || version >= 190000 {
+	if err := value.WithContext(ctx).Raw("SHOW server_encoding").Scan(&encoding).Error; err != nil || encoding != "UTF8" || version < 160000 || version >= 200000 {
 		_ = sqlDB.Close()
-		return nil, errors.New("PostgreSQL 16-18 with UTF8 encoding is required")
+		return nil, errors.New("PostgreSQL 16-19 with UTF8 encoding is required")
 	}
 	return &Database{DB: value}, nil
 }
