@@ -18,6 +18,7 @@ export function safeMediaURL(value: unknown): string {
   } catch { return '' }
 }
 export function safeDownloadName(value: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are replaced on purpose
   return (value || 'file').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:"'<>|?#*]/g, '-').slice(0, 120).replace(/^[ .]+|[ .]+$/g, '') || 'file'
 }
 export const previewURL = (media: MediaRecord) => media.thumbnail || media.poster || media.url || ''
@@ -27,7 +28,7 @@ export const fileVideoMime = (file: File) => {
   return ext === 'mp4' ? 'video/mp4' : ext === 'webm' ? 'video/webm' : ''
 }
 const html = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!))
-const markdown = (value: string) => value.replace(/[\\`*_{}\[\]()<>!]/g, '\\$&').replace(/[\r\n]/g, ' ')
+const markdown = (value: string) => value.replace(/[\\`*_{}[\]()<>!]/g, '\\$&').replace(/[\r\n]/g, ' ')
 export function mediaLink(media: MediaRecord, format: string, url = media.url || ''): string {
   const name = media.original_file_name || media.file_name || '文件'
   const video = isVideo(media)

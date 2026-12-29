@@ -1,10 +1,5 @@
 /// <reference types="vite/client" />
 
-declare module '*.vue' {
-  const component: any
-  export default component
-}
-
 declare module '*.js'
 
 declare module 'vue-router' {

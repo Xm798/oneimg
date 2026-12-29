@@ -255,7 +255,7 @@ function uploadWithProgress<T>(url: string, body: FormData, onProgress?: (value:
     xhr.onabort = () => reject(new TransportError('aborted'))
     xhr.onload = () => {
       let payload: unknown = null
-      try { payload = JSON.parse(xhr.responseText || 'null') } catch {}
+      try { payload = JSON.parse(xhr.responseText || 'null') } catch { /* handled below by status */ }
       if (xhr.status === 401) reportUnauthorized(payload, stamp)
       if (xhr.status < 200 || xhr.status >= 300) {
         // A reverse proxy with a lower body limit than the app answers 413 without a problem body.

@@ -66,7 +66,8 @@ export const fillTemplate = (template: string, stem = TEMPLATE_VARS.filename.sam
 })
 
 // 与后端 hasControlRune 一致：控制字符和格式字符（如零宽空格）
-const CONTROL = /[\u0000-\u001f\u007f-\u009f­؀-؅؜۝܏᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]/
+// eslint-disable-next-line no-control-regex -- control characters are what this pattern looks for
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/
 const CONTROL_GLOBAL = new RegExp(CONTROL.source, 'g')
 const byteLength = (value: string) => new TextEncoder().encode(value).length
 
@@ -148,7 +149,7 @@ export const validateTemplate = (raw: string, kind: TemplateKind): TemplateIssue
   const opens = (value.match(/\{/g) || []).length
   const closes = (value.match(/\}/g) || []).length
   if (opens !== closes || /[{}]/.test(value.replace(/\{[^{}/]*\}/g, ''))) {
-    add('error', '花括号没有成对，变量要写成 {year} 这样', input => input.replace(/\{([^{}/]*)\}/g, '\u0000$1\u0001').replace(/[{}]/g, '').replace(/\u0000/g, '{').replace(/\u0001/g, '}'))
+    add('error', '花括号没有成对，变量要写成 {year} 这样', input => input.replace(/\{[^{}/]*\}|[{}]/g, match => match.length > 1 ? match : ''))
   }
   const unknown = [...new Set([...value.matchAll(/\{([^{}/]*)\}/g)].map(match => match[1]).filter(key => !TEMPLATE_VARS[key]))]
   for (const key of unknown) {

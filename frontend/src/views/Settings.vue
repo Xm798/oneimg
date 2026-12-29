@@ -109,8 +109,7 @@ const loadStorages = async (cdnDomain: string, knowsCdn: boolean) => {
   let options: Record<string, unknown> = {}
   try { options = await api.uploadOptions() } catch { /* 示例里不写存储名称 */ }
   const defaultId = Number(options.default_storage) || 0
-  let list: StorageBucket[] | null = null
-  try { list = await api.listBuckets() } catch { list = null }
+  const list = await api.listBuckets().catch(() => null)
   if (list) {
     const access = (storage: StorageBucket) => storageAccess(storage, knowsCdn ? cdnDomain : '')
     const target = list.find(storage => storage.id === defaultId)
