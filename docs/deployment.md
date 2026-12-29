@@ -216,7 +216,7 @@ DATABASE_URL=postgresql://oneimg:URL_ENCODED_PASSWORD@db.example.com:5432/oneimg
 尚未合并的写入保存在 `data.db-wal` 中，应用运行期间只复制 `data.db` 会丢失这部分数据。使用以下任一方式：
 
 - 停止 OneImg 和其他写入进程，复制完整的 `data` 与 `uploads`；如果仍有 `data.db-wal` 和 `data.db-shm`，与 `data.db` 一起复制。
-- 用 `sqlite3 data.db ".backup '/backup/oneimg.db'"` 或 `VACUUM INTO '/backup/oneimg.db'` 生成独立的一致副本。这只包含数据库，配置、头像、缩略图和本地媒体仍需另外备份。
+- 用 `sqlite3 data/data.db ".backup '/backup/oneimg.db'"` 或 `VACUUM INTO '/backup/oneimg.db'` 生成独立的一致副本。镜像不含 `sqlite3`，需在宿主机安装后执行。Docker Desktop 等在虚拟机中运行容器的环境，应先停止应用再备份：WAL 要求所有进程位于同一主机。副本只包含数据库，配置、头像、缩略图和本地媒体仍需另外备份。
 
 恢复时先停止应用，保留现有目录的副本，再把备份恢复到空目录。不要用备份的 `data.db` 覆盖仍有旧 `data.db-wal`、`data.db-shm` 的目录：它们属于被替换的数据库，与备份混用可能损坏数据。
 
