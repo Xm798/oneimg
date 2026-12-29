@@ -175,35 +175,35 @@ func TestSourcePreflightReadOnlyAndInvalidData(t *testing.T) {
 	}
 }
 
-func TestOpenSourceReadOnlyDirWALBackup(t *testing.T) {
-	path, cfg, _, _ := sourceFixture(t)
+// The read-only directory proves that a WAL-mode source opens without creating -wal or -shm files.
+func readOnlyBackup(t *testing.T, path string) string {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// SQLite header bytes 18 and 19 are file format write/read versions (2 = WAL).
 	if len(data) < 20 || data[18] != 2 || data[19] != 2 {
-		t.Fatalf("expected WAL-mode SQLite backup header bytes [18:20] = [2 2], got %v", data[18:20])
+		t.Fatal("source is not a WAL-mode SQLite database")
 	}
+	dir := filepath.Join(t.TempDir(), "ro-backup")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(dir, "backup.db")
+	if err := os.WriteFile(backup, data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	return backup
+}
 
-	roDir := filepath.Join(t.TempDir(), "ro-backup")
-	if err := os.MkdirAll(roDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	roFile := filepath.Join(roDir, "backup.db")
-	if err := os.WriteFile(roFile, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = os.Chmod(roDir, 0o755)
-		_ = os.Chmod(roFile, 0o644)
-	})
-	if err := os.Chmod(roFile, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(roDir, 0o555); err != nil {
-		t.Fatal(err)
-	}
+func TestOpenSourceReadOnlyDirWALBackup(t *testing.T) {
+	path, cfg, _, _ := sourceFixture(t)
+	roFile := readOnlyBackup(t, path)
 
 	source, err := openSource(roFile)
 	if err != nil {
@@ -233,7 +233,7 @@ func TestOpenSourceReadOnlyDirWALBackup(t *testing.T) {
 		_ = rows.Close()
 	}
 
-	entries, err := os.ReadDir(roDir)
+	entries, err := os.ReadDir(filepath.Dir(roFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,7 @@ func TestOpenSourceReadOnlyDirWALBackup(t *testing.T) {
 func TestSQLiteToPostgresFullMigration(t *testing.T) {
 	target := postgresTarget(t)
 	path, cfg, active, revoked := sourceFixture(t)
+	path = readOnlyBackup(t, path)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
