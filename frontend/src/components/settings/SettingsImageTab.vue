@@ -47,7 +47,7 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
     <div v-if="draft.original_image && draft.strip_metadata" class="flex items-start gap-2 bg-oi-warn-soft px-4 py-2.5 text-[12.5px] text-oi-warn min-[900px]:px-[18px]" role="note">
       <i class="ri-information-line" aria-hidden="true" />同时开启了「移除元数据」：画质不变，但保存的文件与上传的原件不再逐字节相同。需要完整保留原件时，请关闭「移除元数据」。
     </div>
-    <SettingRow compact title="保存为 WebP" description="通常能明显减小体积；转换后没有明显变小时保留原文件。" :disabled="draft.original_image" :dirty="dirty('save_webp')">
+    <SettingRow compact title="保存为 WebP" description="有损转换，通常能明显减小体积，但不保留上传的原格式文件；转换后没有明显变小时保留原格式。" :disabled="draft.original_image" :dirty="dirty('save_webp')">
       <UiSwitch v-model="draft.save_webp" aria-label="保存为 WebP" />
     </SettingRow>
     <SettingRow
