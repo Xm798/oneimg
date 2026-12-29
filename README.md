@@ -143,3 +143,9 @@ docker compose exec oneimg cat /app/data/.initial_admin_password
 跨越多个版本时，逐项检查[升级指南](docs/upgrading.md#按版本检查兼容性)：v4.5.0 新增可选 PostgreSQL，首次启动回填搜索字段并统一大小写规则，见[搜索兼容性](docs/upgrading.md#搜索与降级兼容性)；v4.4.1 收紧 HTTPS 证书校验；v4.4.0 起用户头像保存在 `data/avatars`；v4.3.0 起本地存储新文件统一写入 `uploads`，直链域名改为按存储设置；v4.2.0 起删除存储默认保留远端文件；v4.1.3 起改密或管理员重置会使旧会话和 PAT 失效。历史默认密码账号、可信代理、SVG 出口与缓存、图像限制及单实例运行要求同样见升级指南；不要用旧数据库备份让已撤销的凭据重新生效。
 
 查看 [v5.0.0 发布说明](https://github.com/Xm798/oneimg/releases/tag/v5.0.0)或[所有 Releases](https://github.com/Xm798/oneimg/releases)。
+
+## 许可证
+
+本项目以 [MIT 许可证](LICENSE)发布，衍生自 [onexru/oneimg](https://github.com/onexru/oneimg)（MIT）和 [mikusaa/oneimg](https://github.com/mikusaa/oneimg)，后者的代码经作者同意以 MIT 许可证收录。
+
+第三方依赖和图标字体适用各自的许可证。
