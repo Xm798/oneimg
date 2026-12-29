@@ -1,4 +1,4 @@
-# OneImg + SQLite（默认）。用法见 docs/deployment.md#使用-compose-部署
+# OneImg + SQLite（默认）。用法见 https://xm798.github.io/oneimg/deployment/
 # 复制为 docker-compose.yml，可在同目录的 .env 中覆盖 ${变量}。
 services:
   oneimg:
@@ -24,7 +24,7 @@ services:
       # PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
       # PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
       PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-OneImg}
-      # 连接已有的 PostgreSQL 16–19 时启用以下两行，见 docs/deployment.md#连接已有-postgresql
+      # 连接已有 PostgreSQL 时启用以下两行，见 https://xm798.github.io/oneimg/deployment/database/
       # DB_TYPE: postgres
       # DATABASE_URL: ${DATABASE_URL:?设置 URL 编码后的 PostgreSQL 连接地址}
     logging:

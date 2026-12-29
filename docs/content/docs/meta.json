@@ -1,0 +1,10 @@
+{
+  "title": "OneImg",
+  "pages": [
+    "index",
+    "deployment",
+    "guide",
+    "api",
+    "development"
+  ]
+}

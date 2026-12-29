@@ -1,0 +1,82 @@
+---
+title: 本地开发
+description: 工具链版本、仓库目录结构、前端构建与临时目录本地运行方式。
+---
+
+## 工具链要求
+
+- **Go**：`1.26.12`（需开启 CGO 与本机 C/C++ 编译工具链；生产构建依赖 `libwebp-dev`）
+- **Node.js**：`22`
+- **pnpm**：`10`
+
+执行 Go 命令前锁定工具链并核对版本：
+
+```bash
+export GOTOOLCHAIN=go1.26.12
+go env GOVERSION
+```
+
+## 目录结构
+
+| 路径 | 说明 |
+| --- | --- |
+| `main.go` | 应用入口，通过 `go:embed` 嵌入 `frontend/dist` 与 `api/openapi.yaml` |
+| `backend/` | Go 后端服务（API v1、认证、媒体处理、存储驱动、数据库迁移） |
+| `frontend/src/` | Vue 3 前端源码 |
+| `api/openapi.yaml` | 公共 OpenAPI 3.1 契约源文件 |
+| `frontend/src/api/generated/` | 由 OpenAPI 契约生成的 TypeScript 客户端（禁止手工修改） |
+| `frontend/tests/unit/` | Vitest + happy-dom 前端单元测试 |
+| `frontend/tests/security/` | Playwright 三浏览器端到端回归测试 |
+| `internal/securityfixture/` | 面向浏览器测试的临时数据库与媒体服务 |
+| `internal/imagebudgetprobe/` | 容器内图像解码与内存峰值探针 |
+| `docs/` | Fumadocs 文档站源码（静态导出至 GitHub Pages） |
+| `Dockerfile` / `Dockerfile.security` | 生产镜像与隔离验证镜像 |
+
+## 构建前端与本地运行
+
+干净检出须先安装前端锁定依赖并构建 `frontend/dist`，再执行 Go 命令：
+
+```bash
+cd frontend
+pnpm install --frozen-lockfile
+pnpm run build
+cd ..
+```
+
+在独立临时目录启动后端，避免污染工作区：
+
+```bash
+RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oneimg-dev.XXXXXX")
+CGO_ENABLED=1 go build -o "${RUN_DIR}/oneimg" .
+echo "运行目录: ${RUN_DIR}"
+
+(
+  cd "${RUN_DIR}"
+  ONEIMG_ENV_FILE="${RUN_DIR}/data/.env" \
+  SQLITE_PATH="${RUN_DIR}/data/data.db" \
+  APP_URL=http://localhost:8080 \
+  SERVER_PORT=8080 \
+  ./oneimg
+)
+```
+
+服务监听 `http://localhost:8080`，初始管理员密码位于 `${RUN_DIR}/data/.initial_admin_password`。
+
+### 前端热更新
+
+另开终端启动 Vite 开发服务器（默认监听 `http://localhost:3000`，将 `/api` 及常见图片后缀代理到 `localhost:8080`）：
+
+```bash
+cd frontend
+pnpm run dev
+```
+
+在 `http://localhost:3000` 调试 Passkey 时，将后端 `APP_URL` 改为 `http://localhost:3000` 并重启。涉及完整媒体代理、视频 Range 和最终打包行为的验证，仍以后端 `8080` 端口或容器构建为准。
+
+### 文档站本地预览
+
+```bash
+cd docs
+pnpm install --frozen-lockfile
+pnpm run dev
+```

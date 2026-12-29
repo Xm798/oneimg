@@ -1,0 +1,92 @@
+---
+title: 配置与持久化
+description: 环境变量说明、配置加载优先级、数据目录结构与文件权限。
+---
+
+## 配置来源与优先级
+
+| 位置 | 读取方 | 说明 |
+| --- | --- | --- |
+| Compose 项目根目录 `.env` | Docker Compose | 仅用于渲染 `docker-compose.yml` 中的 `${VAR}` 占位符，不会整份传入容器 |
+| 容器环境变量 | OneImg / 入口脚本 | 通过 Compose `environment` 或 `docker run -e` 显式传入 |
+| 应用配置文件 `data/.env` | OneImg | 首次启动自动生成，存放应用默认项与持久化密钥 |
+
+Compose 模板只插值 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（取消注释后含 `PASSKEY_RP_ID`、`PASSKEY_ORIGINS`）以及 `POSTGRES_PASSWORD` / `DATABASE_URL`。其他应用变量（如 `TRUSTED_PROXIES`、`IMAGE_MAX_PIXELS`、`IMAGE_MAX_DIMENSION`）写入 `data/.env` 或显式添加到 Compose `environment`。
+
+### 加载顺序
+
+1. 按 `ONEIMG_ENV_FILE` → 工作目录 `.env` → `data/.env` 顺序读取**第一个**存在的文件，不合并多个文件。标准容器工作目录为 `/app`，默认使用 `/app/data/.env`。
+2. 进程环境变量优先于配置文件；配置文件仅补全未设置的变量。
+3. 显式传入空值同样会覆盖配置文件中的值，勿传入空的 `CONFIG_SECRET` 或 `SESSION_SECRET`。
+
+### 修改后生效方式
+
+- 修改 `data/.env`：执行 `docker compose restart oneimg` 或 `docker restart oneimg`。
+- 修改 Compose `.env` 或 `environment`：执行 `docker compose up -d` 重建容器。
+- 修改 `docker run -e` 参数：停止并删除旧容器后按原挂载重建。
+
+## 环境变量参考
+
+### 基础与应用
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SERVER_PORT` | `8080` | 监听端口，变更时需同步容器端口映射；内置健康检查会自动跟随 |
+| `APP_URL` | `http://localhost:8080` | 浏览器访问的公开地址，必须以 `http://` 或 `https://` 开头，否则拒绝启动 |
+| `TZ` | `Asia/Shanghai` | 应用时区，用于统计的日、周、月、年边界划分 |
+| `ONEIMG_ENV_FILE` | 空 | 显式指定应用配置文件路径 |
+| `DEFAULT_USER` | `admin` | 新数据库初始化时的管理员用户名，已有数据库不读取 |
+| `DEFAULT_PASS` | 空 | 新数据库初始化时的密码（6–72 UTF-8 字节）；留空则随机生成 |
+
+### 密钥与安全
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SESSION_SECRET` | 首次自动生成 | 持久化在 `data/.env`，保持稳定 |
+| `CONFIG_SECRET` | 首次自动生成 | 加密存储凭据与 Passkey 数据，须备份；缺失或为空时，PAT、Passkey 与加密存储凭据不可用（返回 `503 config_secret_required`） |
+| `TRUSTED_PROXIES` | 空 | 可信反向代理 IP 或 CIDR 列表（英文逗号分隔），拒绝主机名与全网段 |
+| `IMAGE_MAX_PIXELS` | `40000000` | 单张图片像素上限，仅可调低 |
+| `IMAGE_MAX_DIMENSION` | `16384` | 单张图片单边最大像素，仅可调低 |
+| `WEBP_CACHE_MAX_MB` | `1024` | [按请求返回 WebP](/guide/upload#按请求返回-webp) 本地缓存上限（MiB） |
+
+上传开关、文件大小限制、压缩参数、存储桶配置等业务选项保存在数据库中，通过 Web 管理界面或 API 修改；界面无法突破进程级的 `IMAGE_MAX_PIXELS` 与 `IMAGE_MAX_DIMENSION`。
+
+### 数据库与状态目录
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DB_TYPE` | `sqlite` | 数据库类型，仅支持 `sqlite` 或 `postgres` |
+| `SQLITE_PATH` | `./data/data.db` | SQLite 数据库文件路径（相对工作目录） |
+| `DATABASE_URL` | 空 | PostgreSQL 连接地址（`DB_TYPE=postgres` 时必填） |
+| `STATE_DIR` | SQLite 为库所在目录；PostgreSQL 为 `./data` | 存放用户头像、初始管理员密码与 WebP 缓存（`webp-cache/`，可随时删除，无需备份）；不影响缩略图、`uploads` 和 `.env` 位置 |
+| `DB_MAX_OPEN_CONNS` | `10` | PostgreSQL 最大打开连接数（> 0） |
+| `DB_MAX_IDLE_CONNS` | `5` | PostgreSQL 最大空闲连接数（≥ 0 且不超过最大连接数） |
+| `DB_CONN_MAX_LIFETIME` | `30m` | PostgreSQL 连接最大存活时间（> 0） |
+| `DB_CONN_MAX_IDLE_TIME` | `5m` | PostgreSQL 连接最大空闲时间（> 0） |
+
+### Passkey
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PASSKEY_RP_ID` | 从 `APP_URL` 提取主机名 | Relying Party ID，仅域名，不含协议与端口 |
+| `PASSKEY_ORIGINS` | `APP_URL` 的 Origin | 允许的 Origin 列表（英文逗号分隔），含非标准端口，不含路径 |
+| `PASSKEY_RP_NAME` | `OneImg` | 浏览器弹窗中显示的站点名称 |
+
+## 持久化目录与文件权限
+
+| 宿主机目录 | 容器路径 | 存放内容 |
+| --- | --- | --- |
+| `./data` | `/app/data` | 应用 `.env`、SQLite 数据库（默认）、缩略图（`thumbnails/`）、用户头像（`avatars/`）、初始密码文件 |
+| `./uploads` | `/app/uploads` | 本地存储的图片主文件与视频原文件 |
+
+使用 PostgreSQL 时仍需持久化 `/app/data`（配置、密钥、缩略图、头像）和 `/app/uploads`（本地媒体）。远端存储中的媒体文件需单独备份。
+
+### 属主与 PUID / PGID
+
+容器默认以 `root` 运行入口脚本，启动时仅将 `/app/data` 和 `/app/uploads` 下属主不匹配的文件调整为 `PUID:PGID`（不跟随符号链接），随后切换为该身份运行主进程，默认 `1000:1000`。
+
+设置 Compose `user:` 或 `docker run --user` 时，入口脚本跳过属主调整，须自行保证挂载目录可写。
+
+### 临时目录
+
+multipart 上传和远程图片导入会先将文件写入系统临时目录（容器内为 `/tmp`，可通过 `TMPDIR` 覆盖），处理完毕后删除。远程导入同时占用的最大临时空间为 `max(256 MiB, 2 × 单文件大小上限)`。如果将 `/tmp` 挂载为 `tmpfs`，这部分占用会计入内存。

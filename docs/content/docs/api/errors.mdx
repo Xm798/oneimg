@@ -1,0 +1,74 @@
+---
+title: 错误码参考
+description: Problem Details 错误响应格式以及按 HTTP 状态码分类的全部错误代码。
+---
+
+请求级错误统一返回 `Content-Type: application/problem+json`：
+
+```json
+{
+  "type": "urn:oneimg:problem:invalid_query_parameter",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "media_type 只能是 image 或 video",
+  "code": "invalid_query_parameter",
+  "instance": "/api/v1/images",
+  "request_id": "example-request-id"
+}
+```
+
+字段校验失败时，响应还包含 `errors` 数组，每项提供 `field`、`code` 和 `message`。排查服务端问题时可按 `request_id`（或响应头 `X-Request-ID`）检索日志。
+
+批量上传中单个文件的失败沿用相同错误代码，但外层响应状态仍为 `200`。
+
+## 4xx 客户端错误
+
+| 状态码与代码 | 含义与处理 |
+| --- | --- |
+| `400` `malformed_json` / `malformed_multipart` / `invalid_id` | 请求体或路径 ID 格式无效，修正请求 |
+| `400` `passkey_registration_expired` | Passkey 注册挑战已过期，重新发起注册 |
+| `401` `authentication_required` / `invalid_session` / `invalid_bearer_token` | 未认证，或会话/PAT 无效、过期、已撤销；重新登录或创建新 PAT |
+| `401` `invalid_credentials` / `current_password_invalid` / `passkey_login_failed` | 账号密码或 Passkey 校验未通过 |
+| `403` `insufficient_scope` / `permission_denied` / `storage_access_denied` | PAT 缺少 scope，或用户缺少功能权限、存储授权 |
+| `403` `image_access_denied` / `image_delete_denied` / `image_tag_denied` | 无权查看、删除该媒体或修改其标签 |
+| `403` `session_required` / `csrf_validation_failed` / `origin_not_allowed` | 接口仅接受浏览器会话，或 CSRF / Origin 校验失败 |
+| `403` `password_change_required` | 账号需先在浏览器完成首次改密 |
+| `403` `registration_disabled` / `invalid_account_role` / `username_change_forbidden` | 系统未开放注册、角色非法或普通用户不可修改用户名 |
+| `403` `user_not_manageable` / `permission_not_held` | 目标管理员权限不少于当前用户，或尝试授予自身未持有的权限 |
+| `403` `protected_user` / `default_storage_protected` | 超级管理员、当前登录用户或内置本地存储受保护，不可执行此操作 |
+| `403` `remote_address_forbidden` | 导入 URL 或其解析结果指向内网、回环或保留地址 |
+| `404` `api_not_found` / `resource_not_found` / `*_not_found` | 路径或目标资源（`image` / `tag` / `storage` / `user` / `token` / `passkey` / `avatar`）不存在 |
+| `405` `method_not_allowed` | 端点不支持该 HTTP 方法 |
+| `409` `concurrent_update_conflict` | 目标用户或媒体被并发修改，重新读取后重试 |
+| `409` `storage_config_changed` | 上传期间存储配置发生位置变更或被删除，文件未保存 |
+| `409` `storage_capacity_exceeded` | 存储桶剩余容量不足，清理文件、调高容量或切换存储 |
+| `409` `storage_object_conflict` | 目标对象名冲突，文件未保存；可重试 |
+| `409` `storage_disabled` / `storage_is_upload_default` | 存储已停用，或正在停用/删除当前默认存储 |
+| `409` `storage_purge_interrupted` | 清理远端文件期间存储被重新启用或修改了位置参数，核对后再次删除可继续 |
+| `409` `storage_purge_incomplete` | 存在无法确定路径的记录被跳过（`purge.unresolvable_images` 为保留条数），修正路径或改用 `purge_objects=false` |
+| `409` `storage_object_unresolvable` | 无法确定目标文件位置或共享记录路径异常，文件和记录已保留 |
+| `409` `username_conflict` / `tag_name_conflict` / `storage_name_conflict` / `passkey_name_conflict` | 名称已被占用 |
+| `409` `passkey_conflict` / `passkey_limit_reached` | Passkey 已注册或达到单账号 10 个上限 |
+| `413` `request_too_large` / `upload_batch_too_large` / `file_too_large` | 请求体、上传批次、头像或单个文件超过体积上限 |
+| `415` `unsupported_media_type` | `Content-Type` 不符合接口要求 |
+| `422` `validation_error` / `invalid_query_parameter` / `too_many_files` | 字段或查询参数无效，或单批超过 10 个文件 |
+| `422` `unsupported_image_format` / `image_dimensions_exceeded` / `image_metadata_unreadable` | 图片格式不支持（含 SVG）、尺寸超限，或元数据无法安全剥离 |
+| `422` `invalid_import_url` / `remote_image_too_large` / `remote_content_not_image` | 导入地址无效、远端文件过大或内容非图片 |
+| `422` `credentials_required_for_new_endpoint` | 更换存储端点或账户时必须同时提交新凭证 |
+| `422` `storage_disabled` | 不能将已停用的存储设为系统默认存储 |
+| `422` `passkey_registration_failed` | Passkey 注册验证未通过 |
+| `429` `rate_limit_exceeded` / `import_concurrency_exceeded` | 触发速率限制或单用户并发导入上限（2），按 `Retry-After` 等待后重试 |
+
+## 5xx 服务端与上游错误
+
+| 状态码与代码 | 含义与处理 |
+| --- | --- |
+| `500` `internal_error` / `settings_unavailable` / `stats_read_failed` / `*_failed` | 服务器或数据库故障，按 `request_id` 检查服务端日志，写请求先确认结果再决定是否重试 |
+| `501` `random_images_not_implemented` | 预留的随机图片接口尚未实现 |
+| `502` `storage_connection_failed` / `storage_delete_failed` / `file_upload_failed` | 远端存储拒绝或操作失败，详情记录在服务端日志 |
+| `502` `remote_image_download_failed` | 远程导入下载失败（远端非 2xx、连接失败或 DNS 失败） |
+| `503` `image_processing_busy` / `import_busy` | 图像处理槽或全站导入队列繁忙，按 `Retry-After` 稍后重试 |
+| `503` `config_secret_required` | 服务端缺少 `CONFIG_SECRET`，无法创建 PAT 或读写加密凭据，需配置 `CONFIG_SECRET` |
+| `503` `passkey_unavailable` | Passkey 配置无效而未启用 |
+| `504` `storage_connection_timeout` / `storage_delete_timeout` | 存储连接或批量清理超时；清理超时可重发同一请求继续剩余部分 |
+| `504` `remote_image_too_slow` | 远端图片下载停滞超过 10 秒、速度过低或预计超过 60 秒 |

@@ -1,0 +1,10 @@
+{
+  "title": "使用手册",
+  "pages": [
+    "upload",
+    "storage",
+    "gallery",
+    "users",
+    "import-local"
+  ]
+}

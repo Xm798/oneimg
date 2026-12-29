@@ -1,4 +1,4 @@
-# OneImg + 内置 PostgreSQL。用法见 docs/deployment.md#postgresql-compose
+# OneImg + 内置 PostgreSQL。用法见 https://xm798.github.io/oneimg/deployment/
 # 复制为 docker-compose.yml，并在同目录的 .env 中设置 POSTGRES_PASSWORD。
 services:
   oneimg:

@@ -1,0 +1,104 @@
+---
+title: 接口列表
+description: OneImg API v1 全量端点速查，覆盖公开配置、认证、账户、媒体、标签、存储、统计、用户与系统设置。
+---
+
+路径均相对于 `/api/v1`，完整 Schema 见 `api/openapi.yaml` 或实例 `/api/openapi.json`。
+
+## 公开接口
+
+| 方法 | 路径 | 认证 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/public/config` | 无需认证 | 获取站点公开配置（标题、描述、图标、注册开关等） |
+| `GET` | `/public/images/random` | 无需认证 | 预留接口，当前返回 `501 random_images_not_implemented` |
+
+## 认证与会话
+
+| 方法 | 路径 | 认证 | 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/auth/login` | 无需认证 | 用户名与密码登录 |
+| `POST` | `/auth/register` | 无需认证 | 注册新账户（受系统注册开关控制） |
+| `POST` | `/auth/logout` | Session | 退出登录并销毁当前会话 |
+| `POST` | `/auth/passkeys/login/options` | 无需认证 | 创建 Passkey 登录挑战选项 |
+| `POST` | `/auth/passkeys/login/verify` | 无需认证 | 验证 Passkey 登录响应并建立会话 |
+
+## 当前账户
+
+| 方法 | 路径 | 认证 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/me` | Session / PAT | 获取当前登录账户信息 |
+| `PATCH` | `/me` | Session | 更新当前账户用户名或密码（需当前密码） |
+| `PUT` | `/me/avatar` | Session | 上传或替换当前账户头像（multipart，上限 10 MiB） |
+| `DELETE` | `/me/avatar` | Session | 移除当前账户头像 |
+| `GET` | `/me/passkeys` | Session | 获取当前账户已绑定的 Passkey 列表 |
+| `POST` | `/me/passkeys/registration/options` | Session | 创建 Passkey 注册选项（需当前密码） |
+| `POST` | `/me/passkeys/registration/verify` | Session | 完成 Passkey 注册验证 |
+| `PATCH` | `/me/passkeys/{id}` | Session | 重命名 Passkey |
+| `POST` | `/me/passkeys/{id}/revoke` | Session | 撤销 Passkey（需当前密码） |
+| `GET` | `/me/tokens` | Session | 获取当前账户的 PAT 列表 |
+| `POST` | `/me/tokens` | Session | 创建新的 PAT（明文仅返回一次） |
+| `POST` | `/me/tokens/{id}/revoke` | Session | 撤销指定 PAT |
+
+## 媒体（图片与视频）
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/upload-options` | `images:write` | 获取当前允许的 MIME、图片/视频大小上限、单批上限与可用存储桶 |
+| `GET` | `/image-storages` | `images:read` | 获取当前用户可见媒体实际所在的存储桶列表（含已停用存储） |
+| `GET` | `/images` | `images:read` | 分页查询图片与视频列表 |
+| `POST` | `/images` | `images:write` | 上传图片或已启用的 MP4 / WebM 视频（每批最多 10 个文件） |
+| `GET` | `/images/{id}` | `images:read` | 获取单条媒体详情 |
+| `DELETE` | `/images/{id}` | `images:delete` | 删除单条媒体记录与无共享引用的物理对象 |
+| `POST` | `/image-imports` | `images:write` | 从公开 HTTP / HTTPS URL 导入图片 |
+| `PUT` | `/images/{image_id}/tags/{tag_id}` | `images:write` | 为媒体添加标签 |
+| `DELETE` | `/images/{image_id}/tags/{tag_id}` | `images:write` | 从媒体移除标签 |
+| `PATCH` | `/images/tags` | `images:write` | 批量为多个媒体添加或移除标签 |
+
+## 标签
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/tags` | `tags:read` | 获取全部标签及在当前用户可见媒体中的使用次数 `count` |
+| `POST` | `/tags` | `tags:write` | 创建标签（名称 1–10 字符） |
+| `PATCH` | `/tags/{id}` | `tags:write` | 重命名标签 |
+| `DELETE` | `/tags/{id}` | `tags:write` | 删除标签（不删除关联媒体） |
+
+## 存储桶
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/storage-buckets` | `storage:read` | 获取存储桶列表 |
+| `POST` | `/storage-buckets` | `storage:write` | 创建存储桶 |
+| `GET` | `/storage-buckets/{id}` | `storage:read` | 获取存储桶详情 |
+| `PATCH` | `/storage-buckets/{id}` | `storage:write` | 更新存储桶配置 |
+| `DELETE` | `/storage-buckets/{id}` | `storage:write` | 删除存储桶（默认保留远端对象；传 `?purge_objects=true` 同步清理远端对象） |
+| `POST` | `/storage-buckets/{id}/disable` | `storage:write` | 停用存储桶 |
+| `POST` | `/storage-buckets/{id}/enable` | `storage:write` | 重新启用存储桶 |
+| `POST` | `/storage-connection-tests` | `storage:write` | 测试存储连接（引用已有存储凭据还需 `storage:update` 权限） |
+
+## 统计
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/stats/dashboard` | `stats:read` | 获取总数、体积、今日/本月上传与分布汇总 |
+| `GET` | `/stats/images` | `stats:read` | 获取按日/周/月/年划分的上传趋势 |
+
+## 用户管理
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/users` | `users:read` | 分页查询用户列表（支持 `username` 模糊搜索与排序） |
+| `POST` | `/users` | `users:write` | 创建用户 |
+| `GET` | `/users/{id}/avatar` | 已认证 / `users:read` | 读取指定用户头像（本人无需额外 scope；他人需查看用户权限与 `users:read`） |
+| `PATCH` | `/users/{id}` | `users:write` | 更新用户名或角色 |
+| `DELETE` | `/users/{id}` | `users:write` | 删除用户 |
+| `PUT` | `/users/{id}/permissions` | `users:write` | 更新管理员权限码与用户可用存储 |
+| `POST` | `/users/{id}/password-reset` | `users:write` | 重置用户密码并撤销其会话、PAT 与 Passkey |
+| `POST` | `/users/{id}/passkeys/revoke` | `users:write` | 撤销指定用户的 Passkey |
+
+## 系统设置
+
+| 方法 | 路径 | 所需 Scope | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/settings` | `settings:read` | 读取系统设置 |
+| `PATCH` | `/settings` | `settings:write` | 事务性更新部分系统设置（仅返回本次修改涉及的分组及 `groups` 列表） |

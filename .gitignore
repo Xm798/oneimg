@@ -10,3 +10,10 @@ frontend/node_modules/
 frontend/test-results/
 frontend/playwright-report/
 frontend/playwright/.auth/
+docs/.pnpm-store/
+docs/node_modules/
+docs/.next/
+docs/out/
+docs/.source/
+docs/next-env.d.ts
+docs/tsconfig.tsbuildinfo

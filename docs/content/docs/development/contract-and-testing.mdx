@@ -1,0 +1,73 @@
+---
+title: 契约生成与测试
+description: OpenAPI 客户端生成、前后端自动化测试、CI 流水线结构与双数据库测试。
+---
+
+## OpenAPI 契约与客户端生成
+
+修改接口请求、响应、权限或错误码时，需同步更新后端实现、`api/openapi.yaml`、生成客户端及回归测试。通过脚本重新生成客户端，不手工编辑 `frontend/src/api/generated/`：
+
+```bash
+cd frontend
+pnpm run openapi:generate
+pnpm run typecheck
+cd ..
+```
+
+检查契约是否漂移：
+
+```bash
+cd frontend
+pnpm run openapi:check
+```
+
+`openapi:check` 重新生成客户端并以 `git diff --exit-code` 检查已跟踪文件是否漂移。
+
+## 常规自动化检查
+
+```bash
+# 1. 前端检查与构建
+cd frontend
+pnpm install --frozen-lockfile
+pnpm run openapi:check
+pnpm run lint
+pnpm run test:unit
+pnpm run build
+cd ..
+
+# 2. Go 格式化、静态分析与竞态测试
+gofmt -l $(git ls-files --cached --others --exclude-standard '*.go')
+go test -race ./...
+go vet ./...
+
+# 3. 浏览器安全回归（Chromium / Firefox / WebKit）
+cd frontend
+pnpm exec playwright install --with-deps chromium firefox webkit
+pnpm run test:security
+cd ..
+```
+
+- `pnpm run lint` 将警告视为错误；应用代码统一经由 `src/api/client.ts` 发起网络请求，禁止直接调用 `fetch`。
+- 运行单个前端测试：`pnpm exec vitest tests/unit/router.test.ts`。
+- `pnpm run test:security` 会拉起 `internal/securityfixture`（监听 `127.0.0.1:18089`，使用临时数据库与固定测试账号），不连接外部服务。
+
+## 双数据库测试
+
+`internal/testdb` 默认使用临时 SQLite。设置 `ONEIMG_TEST_POSTGRES_URL` 后，服务层、API、本地导入、迁移与浏览器测试均切换至 PostgreSQL：
+
+```bash
+export ONEIMG_TEST_POSTGRES_URL='postgres://postgres:<password>@127.0.0.1:5432/oneimg_test?sslmode=disable'
+go test -race ./...
+cd frontend && pnpm run test:security
+```
+
+- 每个测试用例会创建独立随机 schema 并绑定 `search_path`，结束时只清理自身 schema（测试角色需具备 `CREATE SCHEMA` 权限）。
+- URL 为空或连接失败时测试直接报错，不跳过也不回退到 SQLite。仅连接专用测试库，禁止指向生产数据库。
+- 变更表结构统一通过 `database.MigrateSchema` 维护；显式写入固定 ID 种子后需调用 `SyncSequences`；新增搜索原字段更新必须在同一 SQL 中维护派生搜索列。
+
+## GitHub Actions 工作流
+
+- **`Security`**（`.github/workflows/security-regression.yaml`）：构建前端、校验 OpenAPI 契约、运行 ESLint 与单元测试、`gofmt` / `go vet` / `govulncheck`，并行执行 SQLite 竞态测试、最低与最新受支持 PostgreSQL 大版本测试矩阵及三浏览器 Playwright 回归。仅修改 `docs/` 或 Markdown 的 PR 跳过后端与浏览器矩阵。
+- **`Build`**（`.github/workflows/build.yaml`）：以 `Security` 为门禁，在原生 `amd64` 与 `arm64` runner 上分别构建镜像，合并为多架构清单推送至 GHCR 并附带 provenance 证明与 SBOM（手动 `workflow_dispatch` 仅作干跑，不推送）。
+- **`Audit`**（`.github/workflows/audit.yaml`）：定时及前端依赖变更 PR 时执行 `pnpm audit --prod --audit-level high`。
+- **`Docs`**（`.github/workflows/docs.yaml`）：静态构建 Fumadocs 文档站并发布到 GitHub Pages。

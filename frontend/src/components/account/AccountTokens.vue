@@ -29,7 +29,7 @@ const EXPIRATIONS: Array<{ value: Expiration; label: string }> = [
   { value: 365, label: '365 天' },
   { value: 0, label: '永不过期' },
 ]
-const API_DOCS = 'https://github.com/Xm798/oneimg/blob/master/docs/api.md'
+const API_DOCS = 'https://xm798.github.io/oneimg/api/'
 
 const props = defineProps<{
   tokens: PersonalAccessToken[]

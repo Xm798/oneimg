@@ -1,6 +1,6 @@
 # OneImg 维护准则
 
-适用于本仓库。保持改动范围清晰；详细命令与测试方法见[开发指南](docs/development.md)。
+适用于本仓库。保持改动范围清晰；详细命令与测试方法见 [开发文档](docs/content/docs/development/index.mdx)。
 
 ## 项目结构与工具链
 
@@ -36,8 +36,8 @@
 ## 文档与发布约定
 
 - 中文正文面向读者，用简短标题、操作步骤和必要警告，不堆内部任务过程或重复手册。
-- README 仅做入口；`docs/deployment.md`、`usage.md`、`api.md`、`upgrading.md`、`development.md` 分别负责部署、使用、API、升级和开发。旧安全文档只做迁移导航，不新增重复索引。
-- Actions 顶层名称使用 `Build`、`Security`；显示更名不扩展为流水线行为变更，徽章使用真实状态。
+- README 仅做入口；用户手册、部署运维、API 与开发文档统一维护在 `docs/content/docs/`（Fumadocs 静态站，发布至 GitHub Pages）。
+- Actions 顶层名称使用 `Build`、`Security`、`Docs`；显示更名不扩展为流水线行为变更，徽章使用真实状态。
 - GitHub Releases 是唯一的逐版本发布记录，仓库不维护正文副本或独立 CHANGELOG；长期兼容性与操作步骤写入升级指南。
 - Release 标题为 `OneImg vX.Y.Z`；正文依次为“更新内容”“升级说明”“容器镜像”，最后是加粗的“完整变更”比较链接，不重复一级标题。
 - 使用固定版本镜像示例和完整仓库文档链接。新指南在旧 tag 中不存在时链接到 `master`，先确认链接可访问，再按授权更新线上 Release 并回读核对。

@@ -1,0 +1,46 @@
+---
+title: 反向代理、网络与 Passkey
+description: 公网 HTTPS 部署、TRUSTED_PROXIES 配置、出站网络策略与 Passkey 设置。
+---
+
+## 反向代理与可信地址
+
+公网部署应启用 HTTPS，将 `APP_URL` 设为浏览器实际访问的公开 Origin，例如：
+
+```dotenv
+APP_URL=https://oneimg.example.com
+```
+
+### 端口绑定与代理头
+
+- 反向代理部署在宿主机时，可将端口映射收窄为 `127.0.0.1:8080:8080`，防止绕过代理直接访问后端。
+- 反向代理必须覆盖客户端伪造的 `X-Forwarded-For` / `X-Real-IP`，并保留原始 `Host`（防盗链来源白名单仅将 `APP_URL` 主机名与请求 `Host` 视为本站，不信任 `X-Forwarded-Host`）。
+- 代理需正确转发 `GET`、`HEAD` 与单段 `Range` 请求（视频拖动播放依赖 `Range`），并保留媒体响应头。
+- 应用已为网页和 `/api` 响应设置禁止嵌入框架及安全响应头（媒体外链不受影响）；代理侧勿重复添加 `X-Frame-Options`、CSP 或 `Referrer-Policy`。
+
+### 配置 TRUSTED_PROXIES
+
+OneImg 默认不信任任何转发 IP 头。需要按真实客户端 IP 限流时，在 `data/.env` 中设置 `TRUSTED_PROXIES`：
+
+```dotenv
+TRUSTED_PROXIES=172.18.0.1
+```
+
+- 接受英文逗号分隔的明确 IP 或 CIDR（如 `127.0.0.1,::1` 或反向代理所在网段）。
+- 拒绝主机名、非法格式及全网段（如 `0.0.0.0/0`），配置错误会直接阻止启动。
+- 容器通过 Docker 端口映射接收宿主机代理流量时，应用看到的来源 IP 通常是网桥网关而非 `127.0.0.1`，应按实际网络拓扑填写。
+
+## 远程导入的出站网络
+
+使用 URL 导入图片时，服务端拒绝访问内网、回环、链路本地、CGNAT、文档/测试、基准测试、多播、保留地址、Teredo 以及嵌入非公网 IPv4 的 NAT64（`64:ff9b::/96`）和 6to4 地址。每次建立连接（包含重定向）前都会按解析后的实际 IP 重新检查。
+
+在纯 IPv6 且使用非标准 DNS64 前缀的环境中，需在 DNS64 层禁止为特殊用途 IPv4 合成地址（RFC 6147 §5.1.4），或在出站防火墙中阻断容器访问内网。
+
+## Passkey 配置
+
+Passkey 需要 HTTPS Origin 与稳定的 `CONFIG_SECRET`。本地可使用 `http://localhost:8080` 测试，但其凭据无法迁移到正式域名。相关变量（`APP_URL`、`PASSKEY_RP_ID`、`PASSKEY_ORIGINS`、`PASSKEY_RP_NAME`、`CONFIG_SECRET`）定义见 [配置与持久化](/deployment/configuration#passkey)。
+
+- `PASSKEY_RP_ID` 上线后勿变更；例如访问地址为 `https://oneimg.example.com:8443` 时，Origin 为 `https://oneimg.example.com:8443`，RP ID 为 `oneimg.example.com`。
+- 丢失或修改 `CONFIG_SECRET` 会使已有 Passkey 凭据失效；勿通过轮换密钥排查 Origin 或 RP ID 错误。
+- 重启后在启动日志确认 Passkey 启用状态；配置无效时密码登录不受影响。
+- 每账号最多绑定 10 个 Passkey，添加和撤销均需验证当前密码；密码始终作为基础登录与恢复方式保留。

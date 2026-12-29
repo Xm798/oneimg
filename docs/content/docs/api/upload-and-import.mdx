@@ -1,0 +1,97 @@
+---
+title: 常见请求示例
+description: 查询列表、搜索与排序、上传图片或视频、URL 导入以及修改存储和系统设置的调用方式。
+---
+
+以下示例使用 Bash 和 `curl`。先在交互式终端读入令牌，避免明文进入命令历史：
+
+```bash
+ONEIMG_URL='https://oneimg.example.com'
+read -r -s -p 'PAT: ' ONEIMG_TOKEN
+printf '\n'
+```
+
+## 查询媒体列表与上传选项
+
+```bash
+# 查询图片列表（需要 images:read）
+curl -sS --get "${ONEIMG_URL}/api/v1/images" \
+  -H "Authorization: Bearer ${ONEIMG_TOKEN}" \
+  --data-urlencode 'page=1' \
+  --data-urlencode 'page_size=20' \
+  --data-urlencode 'media_type=image'
+
+# 查询允许类型、大小限制与可用存储（需要 images:write）
+curl -sS "${ONEIMG_URL}/api/v1/upload-options" \
+  -H "Authorization: Bearer ${ONEIMG_TOKEN}"
+```
+
+### 列表参数说明
+
+| 参数 | 说明 |
+| --- | --- |
+| `page` / `page_size` | 页码从 1 开始；`page_size` 默认 20，最大 100 |
+| `media_type` | `image` 或 `video`，不传返回全部 |
+| `q` | 关键词，匹配文件名、原始文件名、原始 URL 与内容哈希 |
+| `bucket_id` | 按存储桶 ID 筛选（筛选选项优先调用 `GET /api/v1/image-storages`） |
+| `tag_ids` | 英文逗号分隔的标签 ID 列表 |
+| `untagged` | 传 `true` 仅返回未打标签的媒体 |
+| `uploader_role` | 仅管理员可用，按上传者角色筛选 |
+| `sort` / `order` | `sort` 允许 `created_at`、`file_size`、`filename`、`id`；`order` 为 `asc` 或 `desc` |
+
+每种排序都会追加同方向的 `id` 次排序，保证静态数据下翻页稳定；文件名按二进制顺序比较，时间按实际时刻排序（空时间升序在前、降序在后）。
+
+## 上传图片或视频
+
+需要 `images:write`。重复传入 multipart 字段 `images` 批量上传（每批最多 10 个文件）：
+
+```bash
+curl -sS -X POST "${ONEIMG_URL}/api/v1/images" \
+  -H "Authorization: Bearer ${ONEIMG_TOKEN}" \
+  -F 'bucket_id=1' \
+  -F 'tag_ids=2' \
+  -F 'tag_ids=3' \
+  -F 'images=@photo.jpg' \
+  -F 'images=@second-photo.webp'
+```
+
+- 开启视频上传后，同一接口和 `images` 字段直接接受 MP4 / WebM（例如 `-F 'images=@clip.mp4'`），没有单独的 `/videos` 端点。
+- `tag_ids` 包含不存在的标签 ID 时，整批请求返回 `422`。
+
+<Callout type="warn" title="检查每个文件的上传结果">
+  批量上传返回 HTTP `200` 时，仍可能存在单个文件失败。客户端必须逐项检查 `data.files[].success`、`data.files[].error` 以及 `data.summary`（`total`、`succeeded`、`failed`）。`duplicate: true` 表示内容哈希命中并复用了已有记录。
+</Callout>
+
+## 从 URL 导入图片
+
+需要 `images:write`，仅支持公开可访问的 HTTP / HTTPS 图片地址（不支持导入视频）：
+
+```bash
+curl -sS -X POST "${ONEIMG_URL}/api/v1/image-imports" \
+  -H "Authorization: Bearer ${ONEIMG_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://images.example.com/photo.jpg"}'
+```
+
+服务端先校验 URL、目标存储和标签，再下载远端图片；下载阶段不占用图像处理并发槽。
+
+- 同一用户最多同时执行 2 个导入，超出返回 `429 import_concurrency_exceeded`。
+- 远端停滞超过 10 秒、速度低于约 6.4 KiB/s 或预计无法在 60 秒内完成，返回 `504 remote_image_too_slow`。
+
+## 更新存储桶与系统设置
+
+### 更新存储桶（`PATCH /api/v1/storage-buckets/{id}`）
+
+- 请求中的 `config` 只需包含待修改的字段（如仅更新 S3 / R2 直链域名 `config.public_domain`，无需重填凭证；传空字符串改回经 OneImg 代理）。
+- `name`、`type`、`capacity_bytes` 需随请求一并提交当前值；省略 `capacity_bytes` 会将容量改为无限（`0`）。`capacity_bytes` 允许范围为 `0` 到 `9223372036854775807`。
+
+### 更新系统设置（`PATCH /api/v1/settings`）
+
+- 请求体只需包含待修改字段，服务端在单个事务中校验并保存：任一字段无效时整批回滚并返回 `422`，通过 `errors[].field` 与 `errors[].code` 指明问题。
+- 成功响应仅返回本次修改涉及的分组（`upload`、`image`、`security`、`seo`），并在 `groups` 中列出分组名称；读取其余分组调用 `GET /api/v1/settings`。
+
+清理令牌变量：
+
+```bash
+unset ONEIMG_TOKEN
+```

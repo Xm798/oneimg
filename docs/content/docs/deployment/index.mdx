@@ -1,0 +1,104 @@
+---
+title: 部署方式
+description: 使用 Docker Compose、docker run 或从源码构建部署 OneImg。
+---
+
+镜像托管于 `ghcr.io/xm798/oneimg`（`linux/amd64`、`linux/arm64`），依赖 Docker Engine 与 Docker Compose v2+。
+
+| 镜像标签 | 说明 |
+| --- | --- |
+| `vX.Y.Z` | 固定正式版本，生产环境优先使用（同时自动维护 `vX.Y`、`vX` 别名） |
+| `latest` | 指向最新正式版本 |
+| `edge` / `sha-<short>` | 随主分支构建更新 |
+
+## Docker Compose（SQLite）
+
+默认单容器部署：
+
+```bash
+mkdir oneimg && cd oneimg
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/master/docker-compose.yml.example
+mkdir -p data uploads
+docker compose up -d
+```
+
+可在项目目录创建 `.env` 覆盖模板变量：
+
+```dotenv
+PUID=1000
+PGID=1000
+TZ=Asia/Shanghai
+APP_URL=https://oneimg.example.com
+PASSKEY_RP_NAME=OneImg
+```
+
+修改 Compose 模板或 `.env` 后执行 `docker compose up -d` 重建容器，`docker compose logs --tail 100 oneimg` 查看启动日志。停止服务执行 `docker compose down`（保留数据时勿加 `-v`）。
+
+## Docker Compose（内置 PostgreSQL）
+
+内置 PostgreSQL 模板将数据库隔离在内部网络（不映射宿主机端口），数据存于命名卷 `postgres-data`。跨大版本升级不能直接替换镜像，见 [升级 PostgreSQL 大版本](/deployment/database#升级-postgresql-大版本)。
+
+```bash
+mkdir oneimg && cd oneimg
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/master/docker-compose.postgres.yml.example
+mkdir -p data uploads
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" > .env
+chmod 600 .env
+docker compose up -d
+```
+
+模板直接将 `POSTGRES_PASSWORD` 拼入连接字符串，因此密码只能包含字母和数字。数据库初始化完成后，修改 `.env` 中的密码不会更新 PostgreSQL 已有角色的密码。
+
+连接外部已有 PostgreSQL 时，使用 SQLite 模板并按 [连接已有 PostgreSQL](/deployment/database#连接已有-postgresql) 修改环境变量。
+
+## 使用 docker run
+
+```bash
+mkdir -p data uploads
+
+docker run -d \
+  --name oneimg \
+  --restart unless-stopped \
+  --stop-timeout 40 \
+  -p 8080:8080 \
+  -e PUID=1000 \
+  -e PGID=1000 \
+  -e TZ=Asia/Shanghai \
+  -e APP_URL=http://localhost:8080 \
+  -v "$(pwd)/data:/app/data" \
+  -v "$(pwd)/uploads:/app/uploads" \
+  ghcr.io/xm798/oneimg:v5.0.0
+```
+
+连接 PostgreSQL 时，将 `DB_TYPE=postgres` 与 `DATABASE_URL=...` 写入权限为 `0600` 的环境文件，通过 `--env-file` 传入，避免连接密码出现在 shell 历史中。
+
+## 首次登录
+
+默认管理员用户名为 `admin`。未配置 `DEFAULT_PASS` 时，首次启动会生成随机密码，保存在 `STATE_DIR` 下的 `.initial_admin_password`（权限 `0600`）：
+
+```bash
+# Docker Compose
+docker compose exec oneimg cat /app/data/.initial_admin_password
+
+# docker run
+docker exec oneimg cat /app/data/.initial_admin_password
+```
+
+首次登录须修改密码，改密后初始密码失效并需重新登录。
+
+## 从源码构建镜像
+
+```bash
+git clone --depth 1 https://github.com/Xm798/oneimg.git
+cd oneimg
+cp docker-compose.yml.example docker-compose.yml
+mkdir -p data uploads
+```
+
+在 `docker-compose.yml` 中注释 `image:` 行、取消 `build: .` 的注释后构建启动：
+
+```bash
+docker compose up -d --build
+```
+
+或直接执行 `docker build -t oneimg:local .` 构建本地镜像（`Dockerfile` 多阶段编译前端及 CGO / `libwebp` 后端）。

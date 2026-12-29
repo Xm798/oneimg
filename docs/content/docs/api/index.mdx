@@ -1,0 +1,64 @@
+---
+title: 认证与约定
+description: API v1 基础路径、个人访问令牌（PAT）、权限范围（scope）、响应格式与 OpenAPI 契约入口。
+---
+
+API 基础路径为 `/api/v1`。外部脚本与第三方客户端（如 PicGo、Typora）统一使用个人访问令牌（PAT）认证。
+
+## 创建个人访问令牌
+
+1. 在浏览器登录 OneImg，进入“账户设置 → API 令牌”。
+2. 填写令牌名称，选择最小所需 scope 与有效期（30、90、365 天或永不过期）。
+3. 创建后立即保存令牌明文，系统仅在创建时显示一次。
+
+通过 `Authorization` 请求头传入令牌，勿写入 URL、公开日志或源码仓库：
+
+```http
+Authorization: Bearer <token>
+```
+
+<Callout type="info">
+  PAT 的 `scope` 仅决定令牌上限，实际鉴权仍受所属用户当前角色、功能权限、存储桶授权与资源归属约束。例如测试已有存储连接除 `storage:write` 外，用户还需具备 `storage:update` 权限。
+</Callout>
+
+## 权限范围（Scope）
+
+| Scope | 允许的操作 |
+| --- | --- |
+| `images:read` | 查询媒体列表、媒体详情与媒体所在存储列表 |
+| `images:write` | 上传媒体、URL 导入、读取上传选项、修改文件标签 |
+| `images:delete` | 删除媒体 |
+| `tags:read` / `tags:write` | 查询 / 管理标签 |
+| `storage:read` / `storage:write` | 查询 / 管理存储桶、执行连接测试 |
+| `users:read` / `users:write` | 查询 / 管理用户 |
+| `settings:read` / `settings:write` | 查询 / 修改系统设置 |
+| `stats:read` | 读取统计数据 |
+
+## 浏览器会话认证
+
+Web 管理界面使用 Session Cookie 认证，所有写请求需附带与 Cookie 匹配的 `X-OneImg-CSRF` 请求头。
+
+以下敏感操作仅接受浏览器会话，不支持使用 PAT 调用：
+
+- 创建、查询与撤销 PAT（不能用现有 PAT 签发新 PAT）
+- 上传或移除当前用户头像
+- 修改当前账户、注册或撤销 Passkey
+
+## 响应格式
+
+- 大多数成功响应使用 `{"data": ...}` 包装结果。
+- 分页列表额外包含 `meta.pagination`，提供 `page`、`page_size`、`total`、`total_pages`。
+- 删除、退出登录、撤销等操作可能返回 `204 No Content` 且无响应体。
+- 错误响应统一返回 `application/problem+json`，见 [错误码参考](/api/errors)。
+
+## 完整 OpenAPI 契约
+
+已部署实例提供：
+
+| 入口 | 路径 |
+| --- | --- |
+| OpenAPI YAML | `https://oneimg.example.com/api/openapi.yaml` |
+| OpenAPI JSON | `https://oneimg.example.com/api/openapi.json` |
+| Swagger UI | `https://oneimg.example.com/api/docs` |
+
+契约源文件位于仓库 `api/openapi.yaml`，文档站同步提供 `/openapi.yaml`。Swagger UI 从 jsDelivr 加载固定版本资源；无外网环境直接读取 YAML 或 JSON 契约。

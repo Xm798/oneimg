@@ -1,0 +1,92 @@
+---
+title: 健康检查、升级与运维
+description: 健康检查、优雅停机、版本升级流程、回滚约束与异常处理。
+---
+
+## 健康检查与优雅停机
+
+### 健康检查
+
+应用暴露免认证的 `GET` / `HEAD /healthz` 端点：数据库可用返回 `200`，不可用返回 `503`。
+
+官方镜像内置 `HEALTHCHECK`，通过 `./main healthcheck` 访问 `/healthz`，并自动跟随 `SERVER_PORT`。查看状态：
+
+```bash
+docker inspect --format '{{.State.Health.Status}}' oneimg
+```
+
+### 优雅停机
+
+收到 `SIGTERM` / `SIGINT` 后，应用按以下顺序退出：
+
+1. 停止接收新连接，等待最多 25 秒让进行中的上传与请求完成。
+2. 取消尚未结束的请求，再等待最多 12 秒释放资源并关闭数据库连接。
+3. 等待期间再次收到停止信号会立即退出。
+
+Docker 默认 10 秒后强制结束容器，因此 Compose 模板配置了 `stop_grace_period: 40s`，`docker run` 需配置 `--stop-timeout 40`。
+
+## 升级流程
+
+1. **核对版本说明**：查看目标版本的 [GitHub Releases](https://github.com/Xm798/oneimg/releases)，确认配置与兼容性变更。
+2. **停机备份**：停止应用及其他写入进程，一致性备份数据库、应用配置文件（含 `CONFIG_SECRET`、`SESSION_SECRET`）与本地媒体；远端存储单独备份。
+3. **更新镜像并重启**：修改 `docker-compose.yml` 中的固定版本 tag，执行拉取与重建：
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs --tail 100 oneimg
+```
+
+4. **升级后验证**：检查启动日志、登录状态、历史外链读取、新文件上传与删除、存储连接测试及统计页。
+
+<Callout type="warn" title="凭证与密钥保护">
+  升级或迁移时勿丢弃或覆盖 `CONFIG_SECRET`。重启后浏览器会话失效需重新登录，PAT 与 Passkey 保持有效。
+</Callout>
+
+## 恢复与回滚
+
+- 回滚前先停止写入并保留当前现场与日志，在隔离环境中核对数据库、配置和媒体版本的一致性。
+- 切勿使用旧数据库快照覆盖线上来撤销已经执行的改密或令牌撤销，否则可能导致已吊销的凭据重新生效。
+- 不要让新旧两个容器或外部工具同时写入同一个数据库与存储。
+
+## 运维与故障排查
+
+### 本地目录未挂载时的删除保护
+
+目标文件不存在且 `uploads` 目录不存在或为空时，拒绝删除并保留记录，防止卷未挂载导致误删。恢复挂载后重试；确为空目录时放入占位文件再删。
+
+缩略图和动图首帧属于派生文件，在各类存储中缺失时不阻塞删除主记录。
+
+### FTP 删除时的空目录校验
+
+FTP 服务器拒绝删除主文件时，OneImg 通过目录列表判断文件是否已不存在。无权限目录也可能返回空列表，判定规则：
+
+- 上级目录非空但不包含目标子目录：判定文件已不存在，移除记录。
+- 目标目录存在但为空：写入临时 `.tmp` 文件并再次列目录确认后删除该临时文件；确认可读写后移除记录。
+- 登录目录或一级目录为空、目标目录与上级均为空，或无法确认：拒绝删除并保留记录。
+
+确认挂载与权限正常仍失败时，在最深现有目录放入占位文件后重试。
+
+### 修正无法确定的文件路径
+
+删除单张图片返回 `409 storage_object_unresolvable` 或清理存储桶跳过部分记录（`409 storage_purge_incomplete`），多由记录路径含非法段（如 `..`）或关联存储配置异常导致。
+
+按服务器日志中的图片 ID 排查：
+
+1. 停止应用并备份数据库。
+2. 查询异常记录：`SELECT id, bucket_id, storage, url, thumbnail, poster FROM images WHERE id = <ID>;`。
+3. 核对存储端实际路径，使用 `UPDATE` 修正有误的字段（缺失的 `thumbnail` / `poster` 改为空字符串，不能指向目录）；若属于存储配置错误，在管理后台修正存储配置。
+4. 重启应用并重新执行删除。
+
+### 历史 SVG 出口响应策略
+
+应用禁止上传新的 SVG。历史 SVG 经 OneImg 代理返回时自动附带沙箱 CSP 与禁止嗅探头：
+
+```text
+Content-Type: image/svg+xml
+X-Content-Type-Options: nosniff
+Content-Security-Policy: sandbox; default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'
+Cache-Control: no-cache, max-age=0, must-revalidate
+```
+
+如果历史 SVG 通过独立 CDN、静态服务器或对象存储直链访问，需在对应出口配置等价响应头并清除旧缓存。

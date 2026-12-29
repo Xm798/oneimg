@@ -1,0 +1,49 @@
+---
+title: 简介
+description: 自托管图片与视频托管服务，基于 Go 与 Vue 3，支持 SQLite 与 PostgreSQL。
+---
+
+OneImg 是基于 Go 与 Vue 3 的自托管图片与视频托管服务，默认以 SQLite 单容器运行，可选接入 PostgreSQL（版本要求见 [数据库与迁移](/deployment/database)）。
+
+## 功能
+
+- **媒体上传与处理**：文件选择、拖拽、粘贴与图片 URL 导入；内容哈希去重；WebP 转换、压缩、缩略图、无损移除元数据、动图首帧，以及可选 MP4 / WebM 原文件上传与播放。
+- **多种存储**：本地存储、S3 / Cloudflare R2、WebDAV 与 FTP；本地存储可配 CDN 域名，每个 S3 / R2 存储可单独配置直链域名。
+- **图库与外链**：按上传日期分组，按类型、标签、存储、上传者与关键词组合筛选；单条及批量复制 URL、Markdown、HTML、BBCode 外链。
+- **多账号与权限**：超级管理员、管理员与普通用户三级角色；密码与 Passkey 登录；带 scope 的 PAT 与 REST API v1。
+- **统计面板**：按日、周、月、年统计上传趋势、数量、体积与格式/大小分布。
+
+## 快速启动
+
+依赖 Docker Engine 与 Docker Compose v2+，提供 `linux/amd64`、`linux/arm64` 镜像。
+
+```bash
+mkdir oneimg && cd oneimg
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/master/docker-compose.yml.example
+mkdir -p data uploads
+docker compose up -d
+```
+
+启动后访问 `http://localhost:8080`。默认管理员为 `admin`，查看初始随机密码：
+
+```bash
+docker compose exec oneimg cat /app/data/.initial_admin_password
+```
+
+首次登录须修改密码并重新登录。
+
+## 文档目录
+
+| 主题 | 说明 |
+| --- | --- |
+| [部署与运维](/deployment) | Docker Compose / `docker run` 部署、环境变量、数据库与迁移、反向代理、Passkey、升级与回滚 |
+| [使用手册](/guide/upload) | 图片与视频上传、存储配置、图库检索、外链格式、用户权限与本地图片导入 |
+| [接口文档](/api) | 个人访问令牌、全量 API v1 端点、请求示例与错误码参考 |
+| [开发文档](/development) | 工具链、本地开发、OpenAPI 客户端生成、双数据库测试与隔离容器验证 |
+
+## 机器可读入口
+
+- 索引目录：`/llms.txt`
+- 全站完整 Markdown：`/llms-full.txt`
+- 单页 Markdown：`/llms.mdx/<slug>.md`（页首标题下方提供“复制 Markdown”与查看入口）
+- 原始 OpenAPI 3.1 契约：`/openapi.yaml`

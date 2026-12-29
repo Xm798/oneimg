@@ -1,0 +1,44 @@
+---
+title: 导入本地图片
+description: 使用 import-local 命令将 uploads 目录下的已有图片批量登记到图库。
+---
+
+`import-local` 用于将宿主机 `uploads` 目录中已有的图片文件登记到 OneImg 数据库中。
+
+- **只登记、不搬移**：不移动或重命名原图，外链直接指向原文件路径，导入后不要删除原文件。
+- **扫描范围**：仅处理 JPEG、PNG、GIF、WebP，自动跳过缩略图目录、`.poster.webp` 首帧和符号链接；仍受文件大小、格式和像素尺寸限制；不处理视频。
+- **目标限制**：仅支持导入本地存储桶（`--bucket-id` 对应本地存储）。
+
+## 执行步骤
+
+操作前先备份 `data` 和 `uploads`，并停止正在运行的 OneImg 容器，避免多进程同时写入数据库。
+
+1. 执行预览扫描（`--dry-run`）：
+
+```bash
+docker compose stop oneimg
+docker compose run --rm --no-deps oneimg ./main import-local --root /app/uploads --dry-run
+```
+
+2. 确认统计输出无误后执行正式导入，并恢复服务：
+
+```bash
+docker compose run --rm --no-deps oneimg ./main import-local --root /app/uploads
+docker compose start oneimg
+```
+
+<Callout type="info">
+  `--dry-run` 不写入导入记录或缩略图，但仍会运行应用初始化与表结构检查。完全只读演练须对备份副本执行。
+</Callout>
+
+## 命令参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--root` | `./uploads` | 本地图片根目录，容器内通常为 `/app/uploads` |
+| `--user-id` | `1` | 图片归属用户 ID，须确保对应用户已存在 |
+| `--bucket-id` | `1` | 本地存储桶 ID |
+| `--date-source` | `mtime` | 上传时间来源：`mtime`（文件修改时间）、`path`（从路径提取年月日，失败回退至 `mtime`）、`now`（当前时间） |
+| `--update-existing-date` | `false` | 是否更新已入库图片的上传时间，建议先配合 `--dry-run` 确认 |
+
+已入库的记录默认跳过（缺失的哈希、原始文件名或大小信息可能会补全）。退出码非零时查看输出中的失败计数与日志。

@@ -1,0 +1,152 @@
+---
+title: 数据库与迁移
+description: SQLite 与 PostgreSQL 的配置、备份恢复，以及从 SQLite 停机迁移到 PostgreSQL。
+---
+
+支持 SQLite（默认）与 PostgreSQL 16+（CI 覆盖最低与最新受支持大版本，当前为 16 与 19）。仅支持单实例直连，不支持多实例并发、读写分离或连接池代理。
+
+| 引擎 | `DB_TYPE` | 存储位置 / 要求 |
+| --- | --- | --- |
+| SQLite | `sqlite` | `data/data.db`（本地文件系统，启用 WAL） |
+| PostgreSQL 16+ | `postgres` | 独立 UTF-8 数据库与 `public` schema |
+
+## SQLite
+
+默认启用 WAL 模式，写锁等待上限 5 秒，运行时在同目录生成 `data.db-wal` 和 `data.db-shm`。
+
+- 数据库目录必须位于本地文件系统，不支持 NFS / SMB 等网络文件系统。
+- 禁止多实例或其他进程同时写入同一库文件。
+
+### 备份与恢复
+
+运行期间直接复制 `data.db` 会丢失未合并的 WAL 数据。使用以下任一方式备份：
+
+- **停机拷贝**：停止服务后完整复制 `data/`（含 `-wal` / `-shm`）与 `uploads/`。
+- **在线备份**：在宿主机执行 `sqlite3 data/data.db ".backup '/backup/oneimg.db'"` 或 `VACUUM INTO '/backup/oneimg.db'`，另行备份配置、头像、缩略图和本地媒体。Docker Desktop 等虚拟机环境请使用停机拷贝。
+
+恢复前停止服务，将备份还原至空目录，勿覆盖至仍残留旧 `-wal` / `-shm` 的目录。
+
+## PostgreSQL
+
+### 连接已有 PostgreSQL
+
+准备专用 UTF-8 数据库及角色，授予 `public` schema 建表、建索引和序列使用权限。在 SQLite Compose 模板中取消 `DB_TYPE` 与 `DATABASE_URL` 注释，并将连接串写入权限 `0600` 的 `.env`：
+
+```dotenv
+DATABASE_URL=postgresql://oneimg:URL_ENCODED_PASSWORD@db.example.com:5432/oneimg?sslmode=verify-full&connect_timeout=5
+```
+
+- 密码中的保留字符须做 URL 百分号编码。
+- `connect_timeout` 默认 5 秒（范围 1–300 秒）；连接或迁移失败直接退出，不回退至 SQLite。
+- 默认 `sslmode=verify-full`。私有 CA 使用 `sslrootcert`，双向 TLS 使用 `sslcert` / `sslkey`（证书挂载至容器内，私钥仅对运行用户可读）；`sslmode=disable` 仅限隔离内网。
+- 会话时区固定为 UTC，统计边界按 `TZ` 计算。
+
+### 备份与恢复
+
+停止应用及其他写入进程后，用同版本 `pg_dump` 导出：
+
+```bash
+mkdir -p backup
+docker compose exec -T postgres pg_dump -U oneimg -d oneimg -Fc > backup/oneimg.dump
+```
+
+同步备份 `.env`、`STATE_DIR`、`data/thumbnails`、`uploads` 及远端媒体。恢复前先在空库执行 `pg_restore --exit-on-error` 验证，勿覆盖正在服务的数据库。
+
+### 升级 PostgreSQL 大版本
+
+大版本间数据目录不兼容，且官方镜像自 18 起将挂载点改为 `/var/lib/postgresql`（17 及以前为 `/var/lib/postgresql/data`），需逻辑导出后恢复至新卷。
+
+1. 停应用、导出并校验备份：
+
+```bash
+mkdir -p backup
+docker compose stop oneimg
+docker compose exec -T postgres pg_dump -U oneimg -d oneimg -Fc > backup/oneimg.dump
+docker compose exec -T postgres pg_restore --list < backup/oneimg.dump
+docker compose down
+```
+
+2. 更新 `docker-compose.yml` 中的镜像与挂载点，使用新卷名（保留旧卷以便回滚）：
+
+```yaml
+services:
+  postgres:
+    image: postgres:19.0
+    volumes:
+      - postgres19-data:/var/lib/postgresql
+
+volumes:
+  postgres19-data: {}
+```
+
+3. 启动新库、恢复并分析统计信息后再启动应用：
+
+```bash
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_restore -U oneimg -d oneimg --exit-on-error < backup/oneimg.dump
+docker compose exec -T postgres vacuumdb -U oneimg -d oneimg --analyze-only
+docker compose up -d
+```
+
+恢复完成前勿启动应用，避免在空库中触发初始化。新库接收写入前可还原配置与旧卷回滚。
+
+## 从 SQLite 迁移到 PostgreSQL
+
+SQLite 部署须使用内置 `db-migrate` 停机迁移，不能直接改 `DB_TYPE` 切换。目标须为 PostgreSQL 16+ 专用 UTF-8 空库（`public` schema 无业务表），不支持在线迁移与合并导入。
+
+### 1. 准备源库
+
+先用当前版本以 SQLite 模式正常启动一次确保表结构最新，随后停止服务。`db-migrate` 拒绝非空 `-wal` 源库，先按上述 SQLite 备份命令导出独立副本（如 `backup/oneimg.db`），保留原 `data/.env`（含 `CONFIG_SECRET`、`SESSION_SECRET`）与媒体目录。
+
+### 2. 预检、导入与复核
+
+以下基于 PostgreSQL Compose 模板执行（`--entrypoint /app/main` 跳过入口脚本 `chown`，避免写入只读挂载）：
+
+```bash
+docker compose up -d postgres
+
+# 1. 只读预检
+docker compose run --rm --no-deps \
+  --user "${PUID:-1000}:${PGID:-1000}" --entrypoint /app/main \
+  -v "${PWD}/backup:/backup:ro" \
+  -v "${PWD}/data:/app/data:ro" \
+  -v "${PWD}/uploads:/app/uploads:ro" \
+  -e ONEIMG_ENV_FILE=/app/data/.env \
+  oneimg db-migrate --source /backup/oneimg.db --dry-run
+
+# 2. 单事务导入并同步序列
+docker compose run --rm --no-deps \
+  --user "${PUID:-1000}:${PGID:-1000}" --entrypoint /app/main \
+  -v "${PWD}/backup:/backup:ro" \
+  -v "${PWD}/data:/app/data:ro" \
+  -v "${PWD}/uploads:/app/uploads:ro" \
+  -e ONEIMG_ENV_FILE=/app/data/.env \
+  oneimg db-migrate --source /backup/oneimg.db
+
+# 3. 只读复核
+docker compose run --rm --no-deps \
+  --user "${PUID:-1000}:${PGID:-1000}" --entrypoint /app/main \
+  -v "${PWD}/backup:/backup:ro" \
+  -v "${PWD}/data:/app/data:ro" \
+  -v "${PWD}/uploads:/app/uploads:ro" \
+  -e ONEIMG_ENV_FILE=/app/data/.env \
+  oneimg db-migrate --source /backup/oneimg.db --verify-only
+```
+
+宿主机直接运行二进制时，先导出 `ONEIMG_ENV_FILE` 和 `DATABASE_URL`，再执行 `./oneimg db-migrate --source /backup/oneimg.db`（配合 `--dry-run` / `--verify-only`）。
+
+### 退出码
+
+| 退出码 | 含义 | 处理 |
+| --- | --- | --- |
+| `0` | 成功 | 导入完成后执行 `--verify-only` |
+| `1` | 执行或校验失败 | 目标事务已回滚，排查后在空库重试 |
+| `2` | 参数或配置错误 | 修正参数或环境变量后重试 |
+| `3` | 前提不满足（目标非空、源库结构不匹配等） | 检查源库与目标库状态 |
+| `4` | 提交结果不确定 | 保留现场并运行 `--verify-only`，勿清空重导或启动写入 |
+
+### 3. 切换与回滚
+
+- 复核通过后，保持原 `CONFIG_SECRET`、`SESSION_SECRET`、`TZ`、域名与挂载路径不变，切换至 PostgreSQL 启动；若曾自定义 `SQLITE_PATH`，显式设置 `STATE_DIR` 指向原状态目录。
+- 切换后内存会话失效需重新登录；密码、PAT 和 Passkey 状态均保留。
+- PostgreSQL 接收新写入前可切回原 SQLite 备份；产生新写入后无无损反向迁移路径。

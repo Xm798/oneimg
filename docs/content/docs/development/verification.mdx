@@ -1,0 +1,80 @@
+---
+title: 隔离容器与环境验证
+description: 无外网容器浏览器回归、目标容器图像内存探针与远端存储隔离验证。
+---
+
+## 无外网容器浏览器验收
+
+`Dockerfile.security` 复用生产构建与运行库，可在断网容器内执行完整 Playwright 三浏览器回归。构建阶段需要网络，测试执行阶段使用 `--network none`。
+
+```bash
+CHECK_TAG="verify-$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
+RUNTIME_IMAGE="oneimg:runtime-${CHECK_TAG}"
+BACKEND_IMAGE="oneimg:backend-${CHECK_TAG}"
+FRONTEND_IMAGE="oneimg:frontend-${CHECK_TAG}"
+FIXTURE_IMAGE="oneimg:fixture-${CHECK_TAG}"
+BROWSER_IMAGE="oneimg:browsers-${CHECK_TAG}"
+MEMORY_IMAGE="oneimg:memory-${CHECK_TAG}"
+
+docker build -t "${RUNTIME_IMAGE}" .
+docker build --target backend-builder -t "${BACKEND_IMAGE}" .
+docker build --target frontend-builder -t "${FRONTEND_IMAGE}" .
+
+for target in fixture browsers memory-probe; do
+  case "$target" in
+    fixture) tag="${FIXTURE_IMAGE}" ;;
+    browsers) tag="${BROWSER_IMAGE}" ;;
+    memory-probe) tag="${MEMORY_IMAGE}" ;;
+  esac
+  docker build -f Dockerfile.security --target "${target}" \
+    --build-arg BACKEND_IMAGE="${BACKEND_IMAGE}" \
+    --build-arg FRONTEND_IMAGE="${FRONTEND_IMAGE}" \
+    --build-arg RUNTIME_IMAGE="${RUNTIME_IMAGE}" \
+    -t "${tag}" .
+done
+```
+
+启动断网 fixture 并让浏览器容器共享其网络命名空间（通过容器内 loopback 通信）：
+
+```bash
+FIXTURE_CONTAINER="oneimg-fixture-${CHECK_TAG}"
+docker run -d --name "${FIXTURE_CONTAINER}" \
+  --network none --memory 512m "${FIXTURE_IMAGE}"
+
+BROWSER_STATUS=0
+docker run --rm --network "container:${FIXTURE_CONTAINER}" \
+  --shm-size=1g --memory 2g "${BROWSER_IMAGE}" || BROWSER_STATUS=$?
+
+docker logs "${FIXTURE_CONTAINER}"
+docker stop "${FIXTURE_CONTAINER}"
+docker rm "${FIXTURE_CONTAINER}"
+test "${BROWSER_STATUS}" -eq 0
+```
+
+## 目标容器内存探针
+
+`memory-probe` 在生产 Linux 运行库中对标准 24MP / 40MP JPEG 执行完整解码、WebP 转换（质量 85）与缩略图生成，输出耗时、峰值 RSS 与 cgroup v2 `memory.peak`。依赖上述镜像构建与环境变量：
+
+```bash
+MEMORY_STATUS=0
+for MP in 24 40; do
+  PROBE_CONTAINER="oneimg-memory-${MP}-${CHECK_TAG}"
+  docker run --name "${PROBE_CONTAINER}" \
+    --network none --memory 2g --cpus 2 \
+    "${MEMORY_IMAGE}" -mp "${MP}" || MEMORY_STATUS=1
+  docker inspect --format 'exit={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' \
+    "${PROBE_CONTAINER}"
+  docker rm "${PROBE_CONTAINER}"
+done
+test "${MEMORY_STATUS}" -eq 0
+```
+
+示例中的 `2g` / `2 CPU` 为测试基线，部署评估时应替换为目标容器的实际资源配额。正常样本的内存峰值仅作容量参考，不代表恶意构造输入的最坏上界。
+
+## 真实远端存储验证
+
+单元测试使用本地模拟实现。接入真实 S3 / R2 / WebDAV / FTP 上线前，在专用隔离存储桶或目录验证：
+
+- 条件写入语义（`If-None-Match: *`）是否被服务端真正执行，同名冲突时不覆盖旧字节。
+- `GET` / `HEAD` / 单段 `Range` 响应头与视频拖动播放。
+- 上传中途失败清理、共享引用保护、存储停用与批量清理（`purge_objects=true`）行为。
