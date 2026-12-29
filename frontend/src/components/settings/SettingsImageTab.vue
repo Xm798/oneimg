@@ -32,6 +32,8 @@ const qualityHint = computed(() => qualityMode.value === 'custom'
   ? '0–100 的整数，数值越高画质越好、体积越大。'
   : presetFor(props.draft.main_image_quality)?.hint)
 
+const convertsToWebP = computed(() => props.draft.webp_on_request || (props.draft.save_webp && !props.draft.original_image))
+
 // The backend default includes SVG although SVG uploads are no longer accepted. The value is saved unchanged but not shown.
 const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
 </script>
@@ -42,7 +44,7 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
       <UiSwitch v-model="draft.original_image" aria-label="保存原图" />
     </SettingRow>
     <div v-if="draft.original_image" class="flex items-center gap-2 bg-oi-warn-soft px-4 py-2.5 text-[12.5px] text-oi-warn min-[900px]:px-[18px]" role="note">
-      <i class="ri-information-line" aria-hidden="true" />已开启保存原图，下面的 WebP、压缩质量和跳过格式暂不生效。
+      <i class="ri-information-line" aria-hidden="true" />已开启保存原图，{{ draft.webp_on_request ? '「保存为 WebP」暂不生效；压缩质量和跳过格式只用于按请求返回 WebP。' : '下面的「保存为 WebP」、压缩质量和跳过格式暂不生效。' }}
     </div>
     <div v-if="draft.original_image && draft.strip_metadata" class="flex items-start gap-2 bg-oi-warn-soft px-4 py-2.5 text-[12.5px] text-oi-warn min-[900px]:px-[18px]" role="note">
       <i class="ri-information-line" aria-hidden="true" />同时开启了「移除元数据」：画质不变，但保存的文件与上传的原件不再逐字节相同。需要完整保留原件时，请关闭「移除元数据」。
@@ -50,11 +52,14 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
     <SettingRow compact title="保存为 WebP" description="有损转换，通常能明显减小体积，但不保留上传的原格式文件；转换后没有明显变小时保留原格式。" :disabled="draft.original_image" :dirty="dirty('save_webp')">
       <UiSwitch v-model="draft.save_webp" aria-label="保存为 WebP" />
     </SettingRow>
+    <SettingRow compact title="按请求返回 WebP" description="图片链接加上 ?format=webp 时返回 WebP，保存的文件不变。S3 / R2 公开域名的直链不经过 OneImg，参数无效。" :dirty="dirty('webp_on_request')">
+      <UiSwitch v-model="draft.webp_on_request" aria-label="按请求返回 WebP" />
+    </SettingRow>
     <SettingRow
       title="压缩质量"
-      :description="draft.save_webp ? '转为 WebP 时使用。' : '只在开启「保存为 WebP」后生效。'"
+      :description="convertsToWebP ? '转为 WebP 时使用。' : '只在开启「保存为 WebP」或「按请求返回 WebP」后生效。'"
       stack
-      :disabled="draft.original_image || !draft.save_webp"
+      :disabled="!convertsToWebP"
       :dirty="dirty('main_image_quality')"
     >
       <div class="flex flex-col gap-2">
@@ -82,7 +87,7 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
         <p v-if="errors.main_image_quality" class="text-xs text-oi-danger" role="alert">{{ errors.main_image_quality }}</p>
       </div>
     </SettingRow>
-    <SettingRow title="跳过压缩的格式" stack :disabled="draft.original_image" :dirty="dirty('skip_compress_formats')">
+    <SettingRow title="跳过压缩的格式" stack :disabled="draft.original_image && !draft.webp_on_request" :dirty="dirty('skip_compress_formats')">
       <template #description>命中的图片保持原格式，不转 WebP、不压缩，适合动图。至少保留一种。</template>
       <FormatChips v-model="draft.skip_compress_formats" :options="IMAGE_TYPES" :hidden="HIDDEN_SKIP_FORMATS" label="跳过压缩的格式" keep-one @blocked="toast.error('至少保留一种格式')" />
       <p v-if="errors.skip_compress_formats" class="mt-1.5 text-xs text-oi-danger" role="alert">{{ errors.skip_compress_formats }}</p>

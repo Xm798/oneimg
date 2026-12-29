@@ -347,7 +347,16 @@ export type UploadOptions = {
 
 export type SettingsPatch = {
     original_image?: boolean;
+    /**
+     * 新上传的静态图片有损转换为 WebP，只保存转换后的文件
+     */
     save_webp?: boolean;
+    /**
+     * 主图链接加上 ?format=webp 时返回 WebP，质量使用 main_image_quality，存储中的文件不变。动图、视频、skip_compress_formats 中的格式和转换后没有明显变小的图片返回原文件。
+     * 处理繁忙或转换失败时也返回原文件，此时响应带 Cache-Control: no-store。只对经过 OneImg 的请求有效。
+     *
+     */
+    webp_on_request?: boolean;
     thumbnail?: boolean;
     /**
      * 动图（GIF / 动画 WebP）上传时是否在主图同目录生成首帧静态 WebP

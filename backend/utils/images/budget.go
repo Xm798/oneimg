@@ -8,6 +8,7 @@ import (
 	"image"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -22,6 +23,8 @@ var (
 	maxPixels             = DefaultMaxPixels
 	maxDimension          = DefaultMaxDimension
 	processingSlot        = make(chan struct{}, 1)
+	// backgroundProcessing is set while work that nobody uploaded may hold the slot.
+	backgroundProcessing atomic.Bool
 )
 
 type slotKey struct{}
@@ -53,9 +56,36 @@ func AcquireProcessing(ctx context.Context) (context.Context, func(), error) {
 	}
 	select {
 	case processingSlot <- struct{}{}:
-		return context.WithValue(ctx, slotKey{}, true), func() { <-processingSlot }, nil
 	default:
-		return ctx, nil, ErrProcessingBusy
+		if !backgroundProcessing.Load() {
+			return ctx, nil, ErrProcessingBusy
+		}
+		// Visitors of public images must not make uploads fail.
+		select {
+		case processingSlot <- struct{}{}:
+		case <-ctx.Done():
+			return ctx, nil, ctx.Err()
+		}
+	}
+	return context.WithValue(ctx, slotKey{}, true), func() { <-processingSlot }, nil
+}
+
+func acquireBackgroundProcessing(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !backgroundProcessing.CompareAndSwap(false, true) {
+		return nil, ErrProcessingBusy
+	}
+	select {
+	case processingSlot <- struct{}{}:
+		return func() {
+			<-processingSlot
+			backgroundProcessing.Store(false)
+		}, nil
+	default:
+		backgroundProcessing.Store(false)
+		return nil, ErrProcessingBusy
 	}
 }
 

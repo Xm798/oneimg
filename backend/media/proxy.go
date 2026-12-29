@@ -97,6 +97,11 @@ func ImageProxy(c *gin.Context) bool {
 		mimeType = "image/webp"
 	}
 
+	webp := newWebPRequest(c, imageModel, setting)
+	if webp.serveCached(c) {
+		return true
+	}
+
 	openBucket := storage.BucketForImage(bucket, imageModel)
 	store, err := storage.DefaultFactory.Open(openBucket)
 	if err != nil {
@@ -109,6 +114,9 @@ func ImageProxy(c *gin.Context) bool {
 	}
 	defer store.Close()
 
+	if webp.convertAndServe(c, store, queryDB) {
+		return true
+	}
 	serveMediaStore(c, store, bucket.Id, cleanPath, mimeType)
 	return true
 }

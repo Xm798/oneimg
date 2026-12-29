@@ -34,6 +34,9 @@ func mediaHeaders(c *gin.Context, mime, storage string) {
 		}
 	} else {
 		c.Header("Cache-Control", "public, max-age=31536000")
+		if c.GetBool(temporaryKey) {
+			c.Header("Cache-Control", "no-store")
+		}
 		// An empty Content-Type lets net/http sniff stored bytes into text/html or text/xml on the app origin.
 		if mime = strings.TrimSpace(mime); mime == "" {
 			mime = "application/octet-stream"
