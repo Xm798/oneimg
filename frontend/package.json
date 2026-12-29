@@ -28,11 +28,18 @@
     "vue-router": "^4.6.3"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@hey-api/openapi-ts": "^0.99.0",
     "@playwright/test": "1.56.1",
+    "@vue/test-utils": "^2.6.0",
     "autoprefixer": "^10.5.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "happy-dom": "^21.0.4",
     "remixicon": "^4.9.1",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.11"
   }
 }
