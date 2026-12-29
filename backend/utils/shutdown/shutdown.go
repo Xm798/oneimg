@@ -13,11 +13,12 @@ const (
 	// Grace is how long running requests may take to finish by themselves.
 	Grace = 25 * time.Second
 	// HardWait is how long cancelled requests may take to return before the
-	// database closes. An upload can still go through four detached steps: storing
-	// derived images, committing, checking the commit and removing its objects.
-	HardWait = 4 * detachedLimit
+	// database closes. An upload can still go through five detached steps: storing
+	// derived images, undoing a B2 write, committing, checking the commit and
+	// removing its objects.
+	HardWait = 5 * detachedLimit
 
-	detachedLimit = 3 * time.Second
+	detachedLimit = 2400 * time.Millisecond
 )
 
 type serverKey struct{}

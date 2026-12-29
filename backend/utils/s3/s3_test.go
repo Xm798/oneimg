@@ -208,6 +208,7 @@ func TestExplicitAWSConfigIgnoresEnvAndUsesConfiguredRegion(t *testing.T) {
 		{name: "s3 custom region", bucketType: "s3", regionKey: "s3_region", regionVal: "ap-northeast-1", wantRegion: "ap-northeast-1", wantAK: "bucket-ak-s3-custom"},
 		{name: "r2 default region", bucketType: "r2", wantRegion: "auto", wantAK: "bucket-ak-r2"},
 		{name: "r2 custom region", bucketType: "r2", regionKey: "r2_region", regionVal: "weur", wantRegion: "weur", wantAK: "bucket-ak-r2-custom"},
+		{name: "b2 custom region", bucketType: "b2", regionKey: "b2_region", regionVal: "us-west-004", wantRegion: "us-west-004", wantAK: "bucket-ak-b2"},
 	}
 
 	for _, tc := range cases {
@@ -414,6 +415,21 @@ func TestNewS3ClientUsesPathStyleAgainstConfiguredEndpoint(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestB2RegionComesFromTheEndpoint(t *testing.T) {
+	for endpoint, want := range map[string]string{
+		"https://s3.us-west-004.backblazeb2.com":     "us-west-004",
+		"https://S3.EU-Central-003.BackblazeB2.com/": "eu-central-003",
+		"https://b2.example.test":                    "us-east-1",
+	} {
+		spec, err := extractClientSpec(models.Buckets{Type: "b2", Config: map[string]any{
+			"b2_endpoint": endpoint, "b2_bucket": "b", "b2_access_key": "ak", "b2_secret_key": "sk",
+		}})
+		if err != nil || spec.region != want {
+			t.Errorf("region of %s = %q, %v, want %q", endpoint, spec.region, err, want)
+		}
 	}
 }
 

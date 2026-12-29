@@ -159,7 +159,7 @@ export type DashboardStats = {
 export type StorageBucket = {
     id: number;
     name: string;
-    type: 'default' | 's3' | 'r2' | 'ftp' | 'webdav';
+    type: 'default' | 's3' | 'r2' | 'b2' | 'ftp' | 'webdav';
     /**
      * OneImg 配置的逻辑配额，0 表示无限制
      */
@@ -185,7 +185,7 @@ export type StorageBucket = {
  */
 export type StorageConfig = {
     /**
-     * 仅 S3 / R2：存储桶的公开访问域名（直链域名），只缺协议时补 https://，保存时去掉末尾 /。设置后该存储全部文件（含历史文件和缩略图）的返回链接改用这个域名，浏览器不经过 OneImg，来源白名单不生效。
+     * 仅 S3 / R2 / B2：存储桶的公开访问域名（直链域名），只缺协议时补 https://，保存时去掉末尾 /。设置后该存储全部文件（含历史文件和缩略图）的返回链接改用这个域名，浏览器不经过 OneImg，来源白名单不生效。
      * 留空表示经 OneImg 访问。格式错误或其他存储类型返回 422 validation_error，errors[].field 为 config.public_domain。
      *
      */
@@ -198,6 +198,10 @@ export type StorageConfig = {
      * R2 签名使用的区域，省略时为 auto
      */
     r2_region?: string;
+    /**
+     * B2 签名使用的区域，省略时取自 b2_endpoint（如 s3.us-west-004.backblazeb2.com 对应 us-west-004）
+     */
+    b2_region?: string;
     [key: string]: unknown;
 };
 
@@ -302,7 +306,7 @@ export type BatchImageTagsRequest = {
 
 export type StorageRequest = {
     name: string;
-    type: 'default' | 's3' | 'r2' | 'ftp' | 'webdav';
+    type: 'default' | 's3' | 'r2' | 'b2' | 'ftp' | 'webdav';
     /**
      * OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error
      */
@@ -313,7 +317,7 @@ export type StorageRequest = {
 export type StorageConnectionTestRequest = {
     id?: number;
     name: string;
-    type: 'default' | 's3' | 'r2' | 'ftp' | 'webdav';
+    type: 'default' | 's3' | 'r2' | 'b2' | 'ftp' | 'webdav';
     /**
      * OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error
      */

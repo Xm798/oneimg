@@ -24,6 +24,8 @@ var bucketSensitiveKeys = map[string]struct{}{
 	"s3_secret_key": {},
 	"r2_access_key": {},
 	"r2_secret_key": {},
+	"b2_access_key": {},
+	"b2_secret_key": {},
 	"ftp_user":      {},
 	"ftp_pass":      {},
 	"webdav_user":   {},

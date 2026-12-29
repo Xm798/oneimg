@@ -33,6 +33,7 @@ func mergeStorageConfig(existing models.Buckets, supplied map[string]any) (map[s
 		"ftp":    {"ftp_host", "ftp_port", "ftp_user"},
 		"s3":     {"s3_endpoint", "s3_bucket", "s3_access_key"},
 		"r2":     {"r2_endpoint", "r2_bucket", "r2_access_key"},
+		"b2":     {"b2_endpoint", "b2_bucket", "b2_access_key"},
 	}
 	changed := false
 	for _, key := range keys[existing.Type] {
@@ -51,7 +52,7 @@ func mergeStorageConfig(existing models.Buckets, supplied map[string]any) (map[s
 			changed = true
 		}
 	}
-	secretKey := map[string]string{"webdav": "webdav_pass", "ftp": "ftp_pass", "s3": "s3_secret_key", "r2": "r2_secret_key"}[existing.Type]
+	secretKey := map[string]string{"webdav": "webdav_pass", "ftp": "ftp_pass", "s3": "s3_secret_key", "r2": "r2_secret_key", "b2": "b2_secret_key"}[existing.Type]
 	suppliedSecret, err := secureconfig.GetStringValue(supplied, secretKey)
 	if err != nil {
 		return nil, err

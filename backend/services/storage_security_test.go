@@ -141,3 +141,44 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 		t.Fatalf("decrypt failure sent %d requests to upstream", requests.Load())
 	}
 }
+
+func TestB2StorageKeepsItsCredentialsPrivateAndBoundToTheEndpoint(t *testing.T) {
+	original := config.App
+	t.Cleanup(func() { config.App = original })
+	config.App = &config.Config{ConfigSecret: "test-secret"}
+	db := newServiceTestDB(t)
+	if err := db.Create(&models.Buckets{Id: 1, Name: "default", Type: "default"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SyncSequences(db, nil); err != nil {
+		t.Fatal(err)
+	}
+	service := NewStorageService(db)
+	bucket, err := service.Create(StorageInput{Name: "b2", Type: "b2", Config: map[string]any{
+		"b2_endpoint": "https://s3.us-west-004.backblazeb2.com", "b2_bucket": "media",
+		"b2_access_key": "key-id", "b2_secret_key": "application-key", "public_domain": "img.example.test",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bucket.Config["public_domain"] != "https://img.example.test" {
+		t.Fatalf("public_domain = %v", bucket.Config["public_domain"])
+	}
+	var stored models.Buckets
+	if err := db.First(&stored, bucket.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"b2_access_key", "b2_secret_key"} {
+		if value, _ := stored.Config[key].(string); !secureconfig.IsEncryptedValue(value) {
+			t.Errorf("%s is stored in plain text", key)
+		}
+		if bucket.Config[key] != "" {
+			t.Errorf("%s is returned to the client", key)
+		}
+	}
+	for key, value := range map[string]string{"b2_endpoint": "https://other.example.test", "b2_bucket": "other", "b2_access_key": "other"} {
+		if _, err := service.Update(bucket.Id, StorageInput{Name: "b2", Type: "b2", Config: map[string]any{key: value}}); !errors.Is(err, ErrNewEndpointCredentials) {
+			t.Errorf("changing %s without the secret = %v, want ErrNewEndpointCredentials", key, err)
+		}
+	}
+}

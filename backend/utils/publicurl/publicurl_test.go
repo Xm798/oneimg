@@ -27,6 +27,7 @@ func TestBuildForStorageUsesEachBucketDomain(t *testing.T) {
 		want    string
 	}{
 		{name: "s3 with domain", storage: "s3", domain: "img.example.com", want: "https://img.example.com/uploads/a.webp"},
+		{name: "b2 with domain", storage: "b2", domain: "https://b.s3.us-west-004.backblazeb2.com", want: "https://b.s3.us-west-004.backblazeb2.com/uploads/a.webp"},
 		{name: "r2 with domain path", storage: "r2", domain: "https://cdn.example.com/media/", want: "https://cdn.example.com/media/uploads/a.webp"},
 		{name: "s3 without domain", storage: "s3", domain: "", want: "/uploads/a.webp"},
 		{name: "invalid domain falls back", storage: "s3", domain: "ftp://bad.example.com", want: "/uploads/a.webp"},

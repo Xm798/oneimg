@@ -17,7 +17,7 @@
 ## 功能
 
 - **上传与处理**：文件选择、拖拽、粘贴与图片 URL 导入；内容哈希去重；WebP 转换、压缩、缩略图、无损移除元数据、动图首帧，以及可选 MP4 / WebM 原文件上传播放（不依赖 FFmpeg）。
-- **多种存储**：本地存储、S3 / Cloudflare R2、WebDAV 与 FTP；本地存储可配 CDN 域名，每个 S3 / R2 存储可单独配置直链域名。
+- **多种存储**：本地存储、S3 / Cloudflare R2 / Backblaze B2、WebDAV 与 FTP；本地存储可配 CDN 域名，每个 S3 / R2 / B2 存储可单独配置直链域名。
 - **图库与外链**：按日期分组，按类型、标签、存储、上传者与关键词筛选；单条及批量复制 URL、Markdown、HTML、BBCode 外链。
 - **账号与集成**：多账号分级权限，密码与 Passkey 登录，带 scope 的个人访问令牌（PAT）与 OpenAPI 3.1 REST API。
 - **数据库**：默认 SQLite（WAL），可选 PostgreSQL，内置停机迁移与校验命令。

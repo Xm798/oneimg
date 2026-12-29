@@ -204,7 +204,7 @@ func validateStorageInput(input StorageInput, allowDefault bool) (StorageInput, 
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Type = strings.ToLower(strings.TrimSpace(input.Type))
-	valid := map[string]bool{"s3": true, "r2": true, "ftp": true, "webdav": true}
+	valid := map[string]bool{"s3": true, "r2": true, "b2": true, "ftp": true, "webdav": true}
 	if allowDefault {
 		valid["default"] = true
 	}
@@ -214,6 +214,7 @@ func validateStorageInput(input StorageInput, allowDefault bool) (StorageInput, 
 	required := map[string][]string{
 		"s3":     {"s3_endpoint", "s3_access_key", "s3_secret_key", "s3_bucket"},
 		"r2":     {"r2_endpoint", "r2_access_key", "r2_secret_key", "r2_bucket"},
+		"b2":     {"b2_endpoint", "b2_access_key", "b2_secret_key", "b2_bucket"},
 		"ftp":    {"ftp_host", "ftp_port", "ftp_user", "ftp_pass"},
 		"webdav": {"webdav_url", "webdav_user", "webdav_pass"},
 	}
@@ -239,8 +240,8 @@ func validateStorageInput(input StorageInput, allowDefault bool) (StorageInput, 
 	return input, nil
 }
 
-// normalizeStorageDomain rejects a direct-link domain on types other than S3 and
-// R2, whose objects are never served from it.
+// normalizeStorageDomain rejects a direct-link domain on types other than S3, R2
+// and B2, whose objects are never served from it.
 func normalizeStorageDomain(input *StorageInput) error {
 	raw, exists := input.Config[publicurl.ConfigKey]
 	if !exists {
@@ -252,7 +253,7 @@ func normalizeStorageDomain(input *StorageInput) error {
 	}
 	if !publicurl.SupportsStorage(input.Type) {
 		if strings.TrimSpace(value) != "" {
-			return &StorageDomainError{Message: "只有 S3 和 R2 存储可以设置直链域名"}
+			return &StorageDomainError{Message: "只有 S3、R2 和 B2 存储可以设置直链域名"}
 		}
 		delete(input.Config, publicurl.ConfigKey)
 		return nil

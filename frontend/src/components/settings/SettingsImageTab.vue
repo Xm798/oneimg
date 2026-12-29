@@ -52,7 +52,7 @@ const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
     <SettingRow compact title="保存为 WebP" description="有损转换，通常能明显减小体积，但不保留上传的原格式文件；转换后没有明显变小时保留原格式。" :disabled="draft.original_image" :dirty="dirty('save_webp')">
       <UiSwitch v-model="draft.save_webp" aria-label="保存为 WebP" />
     </SettingRow>
-    <SettingRow compact title="按请求返回 WebP" description="图片链接加上 ?format=webp 时返回 WebP，保存的文件不变。S3 / R2 公开域名的直链不经过 OneImg，参数无效。" :dirty="dirty('webp_on_request')">
+    <SettingRow compact title="按请求返回 WebP" description="图片链接加上 ?format=webp 时返回 WebP，保存的文件不变。S3 / R2 / B2 公开域名的直链不经过 OneImg，参数无效。" :dirty="dirty('webp_on_request')">
       <UiSwitch v-model="draft.webp_on_request" aria-label="按请求返回 WebP" />
     </SettingRow>
     <SettingRow

@@ -1,18 +1,18 @@
 import type { StorageBucket } from '@/api/client.ts'
 
 /** default is the built-in local storage; the others are remote and can be added. */
-export type StorageType = 'default' | 's3' | 'r2' | 'ftp' | 'webdav'
-export const REMOTE_TYPES: StorageType[] = ['r2', 's3', 'ftp', 'webdav']
+export type StorageType = 'default' | 's3' | 'r2' | 'b2' | 'ftp' | 'webdav'
+export const REMOTE_TYPES: StorageType[] = ['r2', 's3', 'b2', 'ftp', 'webdav']
 
 export const TYPE_LABELS: Record<string, string> = {
-  default: '本地', s3: 'S3', r2: 'R2', ftp: 'FTP', webdav: 'WebDAV',
+  default: '本地', s3: 'S3', r2: 'R2', b2: 'B2', ftp: 'FTP', webdav: 'WebDAV',
 }
 const TYPE_DESCRIPTIONS: Record<string, string> = {
-  default: '服务器磁盘', s3: 'S3 兼容存储', r2: 'Cloudflare R2', ftp: 'FTP', webdav: 'WebDAV',
+  default: '服务器磁盘', s3: 'S3 兼容存储', r2: 'Cloudflare R2', b2: 'Backblaze B2', ftp: 'FTP', webdav: 'WebDAV',
 }
 
 /** Mirrors publicurl.SupportsStorage. */
-export const supportsDirectDomain = (type: string) => type === 's3' || type === 'r2'
+export const supportsDirectDomain = (type: string) => type === 's3' || type === 'r2' || type === 'b2'
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 
@@ -22,7 +22,7 @@ export const storageLocation = (storage: StorageBucket) => {
   const type = storage.type
   let place = ''
   if (type === 'default') place = 'uploads 目录'
-  else if (type === 's3' || type === 'r2') {
+  else if (type === 's3' || type === 'r2' || type === 'b2') {
     const endpoint = text(config[`${type}_endpoint`])
     let host = endpoint
     try { host = new URL(endpoint).host || endpoint } catch { /* not a full URL: shown as entered */ }
@@ -62,7 +62,7 @@ export interface StorageAccess {
   stripUploads: boolean
 }
 
-/** Local storage uses the CDN domain and S3 / R2 their own public domain; FTP and WebDAV always go through OneImg. */
+/** Local storage uses the CDN domain and S3 / R2 / B2 their own public domain; FTP and WebDAV always go through OneImg. */
 export const storageAccess = (storage: StorageBucket, cdnDomain: string): StorageAccess => {
   if (storage.type === 'default') {
     const domain = normalizeDomain(cdnDomain)

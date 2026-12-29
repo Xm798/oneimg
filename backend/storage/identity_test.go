@@ -27,6 +27,7 @@ func TestPhysicalIdentityStrings(t *testing.T) {
 		{"s3", s3, "/uploads/a.png", "object:https://obj.example.test/base/Media/uploads/a.png"},
 		{"s3", s3, "//a//./b.png", "object:https://obj.example.test/base/Media//a//./b.png"},
 		{"r2", r2, "a.png", "object:http://[2001:db8::1]/media/a.png"},
+		{"b2", map[string]any{"b2_endpoint": "https://s3.us-west-004.backblazeb2.com", "b2_bucket": "media"}, "a.png", "object:https://s3.us-west-004.backblazeb2.com/media/a.png"},
 		{"webdav", map[string]any{"webdav_url": "https://Dav.example.test:8443//dav//sub/"}, `\a//b.png`, "webdav:https://dav.example.test:8443/dav/sub/a/b.png"},
 		{"webdav", map[string]any{"webdav_url": "http://dav.example.test"}, "/a.png", "webdav:http://dav.example.test/a.png"},
 		{"ftp", map[string]any{"ftp_host": "FTP.example.test"}, "/uploads/a.png", "ftp:ftp.example.test:21/uploads/a.png"},

@@ -80,7 +80,7 @@ func (defaultFactory) Open(bucket models.Buckets) (Store, error) {
 	switch bucket.Type {
 	case "default":
 		return NewLocalStore(), nil
-	case "s3", "r2":
+	case "s3", "r2", "b2":
 		return newS3Store(bucket)
 	case "webdav":
 		return newWebDAVStore(bucket)

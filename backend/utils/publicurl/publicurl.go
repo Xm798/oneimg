@@ -36,7 +36,7 @@ func NormalizeDomain(value string) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
-// ConfigKey is the direct-link domain in an S3/R2 bucket config. It applies to that
+// ConfigKey is the direct-link domain in an S3/R2/B2 bucket config. It applies to that
 // bucket whether or not it is the default storage.
 const ConfigKey = "public_domain"
 
@@ -53,7 +53,7 @@ func BucketDomain(bucket models.Buckets) string {
 	return domain
 }
 
-// BuildForStorage returns a direct link for S3/R2 files. Without a valid domain, and
+// BuildForStorage returns a direct link for S3/R2/B2 files. Without a valid domain, and
 // for other storage types, it returns the path that OneImg proxies.
 func BuildForStorage(storage string, domain string, imagePath string) string {
 	path := EncodeMediaPath(imagePath)
@@ -110,7 +110,7 @@ func BuildCDNForStorage(setting models.Settings, storage string, imagePath strin
 }
 
 func SupportsStorage(storage string) bool {
-	return storage == "r2" || storage == "s3"
+	return storage == "r2" || storage == "s3" || storage == "b2"
 }
 
 func isAbsoluteURL(value string) bool {

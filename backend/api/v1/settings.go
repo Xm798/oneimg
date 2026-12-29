@@ -31,7 +31,7 @@ var settingGroups = []settingGroup{
 
 type settingsPatchRequest struct {
 	services.SettingsPatch
-	// Now part of the S3/R2 storage config; decoded only to answer with a specific error.
+	// Now part of the S3/R2/B2 storage config; decoded only to answer with a specific error.
 	PublicImageDomain *string `json:"public_image_domain"`
 }
 
@@ -55,7 +55,7 @@ func (s *Server) patchSettings(c *gin.Context) {
 		return
 	}
 	if input.PublicImageDomain != nil {
-		message := "图片直链域名已改为在各 S3/R2 存储中设置，请使用存储接口的 config.public_domain"
+		message := "图片直链域名已改为在各 S3/R2/B2 存储中设置，请使用存储接口的 config.public_domain"
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", message,
 			FieldProblem{Field: "public_image_domain", Code: "moved", Message: message})
 		return

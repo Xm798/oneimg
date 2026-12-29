@@ -82,7 +82,7 @@ curl -sS -X POST "${ONEIMG_URL}/api/v1/image-imports" \
 
 ### 更新存储桶（`PATCH /api/v1/storage-buckets/{id}`）
 
-- 请求中的 `config` 只需包含待修改的字段（如仅更新 S3 / R2 直链域名 `config.public_domain`，无需重填凭证；传空字符串改回经 OneImg 代理）。
+- 请求中的 `config` 只需包含待修改的字段（如仅更新 S3 / R2 / B2 直链域名 `config.public_domain`，无需重填凭证；传空字符串改回经 OneImg 代理）。
 - `name`、`type`、`capacity_bytes` 需随请求一并提交当前值；省略 `capacity_bytes` 会将容量改为无限（`0`）。`capacity_bytes` 允许范围为 `0` 到 `9223372036854775807`。
 
 ### 更新系统设置（`PATCH /api/v1/settings`）

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"mime/multipart"
 	"net/http"
@@ -327,5 +328,59 @@ func TestUploadKeepsADuplicateWhoseObjectCannotBeChecked(t *testing.T) {
 	}
 	if created, _ := store.snapshotKeys(); ids[0] != ids[1] || len(created) != 2 {
 		t.Fatalf("images = %v, objects = %v, want one image with its thumbnail", ids, created)
+	}
+}
+
+func TestUploadRemovesTheHiddenB2VersionsOfALostDuplicate(t *testing.T) {
+	for name, shared := range map[string]bool{"unused": false, "used by another image": true} {
+		t.Run(name, func(t *testing.T) {
+			db, user := setupUploadTopologyEnv(t)
+			var mu sync.Mutex
+			var deleted []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					mu.Lock()
+					defer mu.Unlock()
+					deleted = append(deleted, r.URL.Path+"@"+r.URL.Query().Get("versionId"))
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				key := r.URL.Query().Get("prefix")
+				_, _ = fmt.Fprintf(w, `<ListVersionsResult><IsTruncated>false</IsTruncated>`+
+					`<DeleteMarker><Key>%[1]s</Key><VersionId>marker</VersionId><IsLatest>true</IsLatest></DeleteMarker>`+
+					`<Version><Key>%[1]s</Key><VersionId>old</VersionId><IsLatest>false</IsLatest></Version></ListVersionsResult>`, key)
+			}))
+			defer upstream.Close()
+			if err := db.Create(&models.Buckets{Id: 2, Name: "b2", Type: "b2", ConfigVersion: 1, Config: map[string]any{
+				"b2_endpoint": upstream.URL, "b2_bucket": "media", "b2_access_key": "ak", "b2_secret_key": "sk",
+			}}).Error; err != nil {
+				t.Fatal(err)
+			}
+			store := &fakeTopologyStore{bucketType: "b2"}
+			service := NewUploadService(db)
+			service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
+			upload := func() UploadFileResult {
+				results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 2, nil)
+				if err != nil || results[0].Error != nil {
+					t.Fatal(err, results)
+				}
+				return results[0]
+			}
+			original := upload()
+			if shared {
+				if err := db.Create(&models.Image{Url: original.Result.URL, Storage: "b2", BucketId: 2}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			store.lost = true
+			if again := upload(); again.ImageID != original.ImageID || again.Result.URL == original.Result.URL {
+				t.Fatalf("upload = %+v, want image %d stored under a new name", again, original.ImageID)
+			}
+			for _, version := range []string{"old", "marker"} {
+				if got := slices.Contains(deleted, "/media"+original.Result.URL+"@"+version); got == shared {
+					t.Errorf("version %q of the old object deleted = %v, want %v (deleted: %v)", version, got, !shared, deleted)
+				}
+			}
+		})
 	}
 }

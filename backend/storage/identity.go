@@ -114,7 +114,7 @@ type Namespace struct {
 }
 
 func storageFamily(bucketType string) string {
-	if bucketType == "r2" {
+	if bucketType == "r2" || bucketType == "b2" {
 		return "s3"
 	}
 	return bucketType
@@ -130,7 +130,7 @@ func BucketNamespace(bucket models.Buckets) (Namespace, error) {
 	var err error
 	switch bucket.Type {
 	case "default":
-	case "s3", "r2":
+	case "s3", "r2", "b2":
 		n.bucket = get(bucket.Type + "_bucket")
 		n.endpoint, err = NormalizedPhysicalEndpoint(get(bucket.Type + "_endpoint"))
 		if err == nil && n.bucket == "" {

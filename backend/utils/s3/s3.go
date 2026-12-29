@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -77,7 +78,7 @@ type clientCacheEntry struct {
 	client *awss3.Client
 }
 
-// ClientCache is a bounded LRU of S3/R2 clients keyed by bucket and an HMAC of its
+// ClientCache is a bounded LRU of S3/R2/B2 clients keyed by bucket and an HMAC of its
 // configuration, which keeps credentials out of the keys.
 type ClientCache struct {
 	mu         sync.Mutex
@@ -183,6 +184,11 @@ func buildS3Client(spec clientSpec) *awss3.Client {
 	return awss3.NewFromConfig(awsCfg, func(o *awss3.Options) {
 		o.BaseEndpoint = aws.String(spec.endpoint)
 		o.UsePathStyle = true
+		if spec.bucketType == "b2" {
+			// B2 does not document the CRC32 headers that the SDK sends by default.
+			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+			o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+		}
 	})
 }
 
@@ -193,8 +199,9 @@ func extractClientSpec(bucket models.Buckets) (clientSpec, error) {
 	case "s3":
 	case "r2":
 		defaultRegion = "auto"
+	case "b2":
 	default:
-		return spec, fmt.Errorf("不支持的 S3/R2 存储类型: %s", bucket.Type)
+		return spec, fmt.Errorf("不支持的 S3/R2/B2 存储类型: %s", bucket.Type)
 	}
 	for suffix, field := range map[string]*string{
 		"_endpoint": &spec.endpoint, "_bucket": &spec.bucketName, "_region": &spec.region,
@@ -206,15 +213,33 @@ func extractClientSpec(bucket models.Buckets) (clientSpec, error) {
 		}
 		*field = value
 	}
+	if bucket.Type == "b2" {
+		defaultRegion = cmp.Or(b2Region(spec.endpoint), defaultRegion)
+	}
 	spec.region = cmp.Or(strings.TrimSpace(spec.region), defaultRegion)
 
 	if spec.accessKey == "" || spec.secretKey == "" {
-		return spec, fmt.Errorf("S3/R2密钥为空")
+		return spec, fmt.Errorf("S3/R2/B2密钥为空")
 	}
 	if spec.bucketName == "" || spec.endpoint == "" {
-		return spec, fmt.Errorf("S3/R2配置缺失 [bucket:%s, endpoint:%s]", spec.bucketName, spec.endpoint)
+		return spec, fmt.Errorf("S3/R2/B2配置缺失 [bucket:%s, endpoint:%s]", spec.bucketName, spec.endpoint)
 	}
 	return spec, nil
+}
+
+// b2Region returns the region that a B2 endpoint such as
+// https://s3.us-west-004.backblazeb2.com names, or "" for any other host.
+func b2Region(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return ""
+	}
+	region, isB2 := strings.CutSuffix(strings.ToLower(u.Hostname()), ".backblazeb2.com")
+	region, isS3 := strings.CutPrefix(region, "s3.")
+	if !isB2 || !isS3 {
+		return ""
+	}
+	return region
 }
 
 func NewS3Client(bucket models.Buckets) (*awss3.Client, error) {

@@ -239,7 +239,8 @@ func (s *UploadService) commitUploadedFile(
 }
 
 // lockReplacedImage locks the objects of the image that an upload replaces. It
-// returns the image reduced to the thumbnail and poster that nothing else uses.
+// returns the image reduced to the objects that nothing else uses and that storage
+// may still hold.
 func (s *UploadService) lockReplacedImage(bucket models.Buckets, uploaded *interfaces.ImageUploadResult) (leftovers models.Image, unlock func(), err error) {
 	var image models.Image
 	err = s.db.Where("id = ? AND url = ?", uploaded.ID, uploaded.ReplacesURL).First(&image).Error
@@ -270,7 +271,11 @@ func (s *UploadService) lockReplacedImage(bucket models.Buckets, uploaded *inter
 		}
 		return leftovers, nil, err
 	}
-	leftovers.Url = ""
+	// The main object is lost, but B2 keeps the versions of an object that another
+	// client hid.
+	if storage.BucketForImage(bucket, image).Type != "b2" {
+		leftovers.Url = ""
+	}
 	return leftovers, unlock, nil
 }
 
@@ -278,7 +283,7 @@ func (s *UploadService) removeLeftovers(leftovers models.Image, bucket models.Bu
 	ctx, cancel := shutdown.Detach(s.db.Statement.Context, detachedCommitTimeout)
 	defer cancel()
 	if err := deleteStoredImage(ctx, leftovers, bucket); err != nil {
-		log.Printf("对象清理失败，需核查孤儿对象 bucket=%d thumbnail=%q poster=%q cause=%q", bucket.Id, leftovers.Thumbnail, leftovers.Poster, storage.FailureCause(err))
+		log.Printf("对象清理失败，需核查孤儿对象 bucket=%d url=%q thumbnail=%q poster=%q cause=%q", bucket.Id, leftovers.Url, leftovers.Thumbnail, leftovers.Poster, storage.FailureCause(err))
 	}
 }
 

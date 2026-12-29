@@ -1,6 +1,6 @@
 ---
 title: 存储管理
-description: 本地、S3/R2、WebDAV 与 FTP 存储配置、路径模板、停用和删除规则。
+description: 本地、S3/R2/B2、WebDAV 与 FTP 存储配置、路径模板、停用和删除规则。
 ---
 
 管理员在存储页配置存储桶并分配权限；普通用户可使用当前默认存储及单独授权的存储。
@@ -10,17 +10,30 @@ description: 本地、S3/R2、WebDAV 与 FTP 存储配置、路径模板、停�
 | 存储类型 | 外链分发方式 |
 | --- | --- |
 | 本地存储 | 默认经 OneImg 分发；可在存储页配置全局 CDN 域名（回源指向 `uploads` 目录，链接自动去掉 `/uploads` 前缀） |
-| S3 / R2 | 默认经 OneImg 代理；每个存储可单独配置直链域名（`config.public_domain`），生效范围涵盖该存储下全部新旧文件 |
+| S3 / R2 / B2 | 默认经 OneImg 代理；每个存储可单独配置直链域名（`config.public_domain`），生效范围涵盖该存储下全部新旧文件 |
 | WebDAV / FTP | 始终经 OneImg 代理访问 |
 
 通过 CDN 或直链域名访问的请求不经过 OneImg，应用层的来源白名单不生效；需要防盗链时在 CDN 或对象存储侧配置。
 
-### S3 / R2 配置说明
+### S3 / R2 / B2 配置说明
 
 - 客户端仅读取 OneImg 存储桶中的配置，不读取宿主机 `AWS_*` 环境变量、`~/.aws` 或云主机实例凭据。
-- `Region` 留空时，S3 默认使用 `us-east-1`，R2 默认使用 `auto`。
+- `Region` 留空时，S3 默认使用 `us-east-1`，R2 默认使用 `auto`，B2 从端点中识别。
 - 更换端点或账户时必须同时提交新凭证；仅修改名称、容量、Region 或直链域名无需重填凭证。
-- 连接测试采用与实际上传一致的条件写入方式（仅当对象不存在时写入）并清理测试文件：S3 / R2 与 WebDAV 需支持 `If-None-Match: *`，FTP 账号需具备 `LIST` 与删除权限。WebDAV 不跟随重定向，须填写最终地址。
+- 连接测试采用与实际上传一致的条件写入方式（仅当对象不存在时写入）并清理测试文件：S3 / R2 与 WebDAV 需支持 `If-None-Match: *`，FTP 账号需具备 `LIST` 与删除权限；B2 改用版本核对，见下节。WebDAV 不跟随重定向，须填写最终地址。
+
+### Backblaze B2
+
+1. 在 B2 创建存储桶，记下 Endpoint（如 `s3.us-west-004.backblazeb2.com`），填写时加上 `https://`。
+2. 创建一个可读写该存储桶的 Application Key（需要 `listFiles`、`readFiles`、`writeFiles`、`deleteFiles` 权限）。主密钥（Master Application Key）不能用于 S3 兼容接口。
+3. 在存储页选择 **B2**，填写 `keyID` 和 `applicationKey`，然后测试连接。
+
+请选择 B2 类型，而非通用 S3 类型：B2 的 S3 接口不支持 `If-None-Match`，用 S3 类型无法上传。
+
+- **写入**：OneImg 上传前后各查询一次文件版本。文件名已被占用时，只撤销本次写入的版本，原文件保持不变。每个文件因此多两次列表请求。
+- **删除**：永久删除该文件的所有版本，包括隐藏版本，不能再从 B2 的历史版本恢复。启用了 Object Lock 的文件在保留期内无法删除。
+- **直链域名**：存储桶须设为公开（Public），可填 `https://<桶名>.s3.<区域>.backblazeb2.com` 或指向它的 CDN 域名。
+- **回滚**：不支持 B2 的旧版本 OneImg 无法读写 B2 存储中的文件，回滚前请先确认。
 
 ## 存储路径与文件名模板
 

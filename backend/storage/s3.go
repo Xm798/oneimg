@@ -40,7 +40,11 @@ func newS3Store(bucket models.Buckets) (Store, error) {
 		return nil, err
 	}
 	bucketName := secureconfig.GetString(bucket.Config, bucket.Type+"_bucket")
-	return NewS3StoreWithClient(bucket.Type, bucketName, client), nil
+	store := &s3Store{bucketType: bucket.Type, bucketName: bucketName, client: client}
+	if bucket.Type == "b2" {
+		return &b2Store{store}, nil
+	}
+	return store, nil
 }
 
 func (s *s3Store) Type() string { return s.bucketType }
@@ -125,8 +129,12 @@ func (s *s3Store) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *s3Store) TestConnection(ctx context.Context) (string, error) {
+	return probeObjectStore(ctx, s)
+}
+
+func probeObjectStore(ctx context.Context, store Store) (string, error) {
 	key := ".oneimg-connection-test/" + uuid.NewString() + ".txt"
-	if err := probe(ctx, s, key); err != nil {
+	if err := probe(ctx, store, key); err != nil {
 		return "", err
 	}
 	return "object write and delete succeeded", nil

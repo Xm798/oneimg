@@ -627,7 +627,7 @@ paths:
     patch:
       operationId: updateSettings
       summary: 更新系统设置
-      description: 一次请求可以修改多个字段，在同一个事务中保存：任一字段无效时整体回滚，返回 422，errors[].field 是出错的字段名（与请求体字段一致，如 main_image_quality、default_storage），errors[].code 一般为 invalid，默认存储已停用时为 storage_disabled。图片直链域名已移到各 S3/R2 存储的 config.public_domain；请求里仍带 public_image_domain 时返回 422 validation_error，errors[].code 为 moved。成功时只返回本次修改涉及的分组，格式与 GET /settings?groups= 相同，groups 列出这些分组。
+      description: 一次请求可以修改多个字段，在同一个事务中保存：任一字段无效时整体回滚，返回 422，errors[].field 是出错的字段名（与请求体字段一致，如 main_image_quality、default_storage），errors[].code 一般为 invalid，默认存储已停用时为 storage_disabled。图片直链域名已移到各 S3/R2/B2 存储的 config.public_domain；请求里仍带 public_image_domain 时返回 422 validation_error，errors[].code 为 moved。成功时只返回本次修改涉及的分组，格式与 GET /settings?groups= 相同，groups 列出这些分组。
       tags: [Settings]
       requestBody:
         required: true
@@ -905,7 +905,7 @@ components:
       properties:
         id: { type: integer }
         name: { type: string }
-        type: { type: string, enum: [default, s3, r2, ftp, webdav] }
+        type: { type: string, enum: [default, s3, r2, b2, ftp, webdav] }
         capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制 }
         usage_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 管理的主图和已成功保存的缩略图占用 }
         usage_exact: { type: boolean, description: false 表示 usage_bytes 包含历史数据的保守估算 }
@@ -920,10 +920,11 @@ components:
         public_domain:
           type: string
           description: |
-            仅 S3 / R2：存储桶的公开访问域名（直链域名），只缺协议时补 https://，保存时去掉末尾 /。设置后该存储全部文件（含历史文件和缩略图）的返回链接改用这个域名，浏览器不经过 OneImg，来源白名单不生效。
+            仅 S3 / R2 / B2：存储桶的公开访问域名（直链域名），只缺协议时补 https://，保存时去掉末尾 /。设置后该存储全部文件（含历史文件和缩略图）的返回链接改用这个域名，浏览器不经过 OneImg，来源白名单不生效。
             留空表示经 OneImg 访问。格式错误或其他存储类型返回 422 validation_error，errors[].field 为 config.public_domain。
         s3_region: { type: string, description: S3 签名使用的区域，省略时为 us-east-1 }
         r2_region: { type: string, description: R2 签名使用的区域，省略时为 auto }
+        b2_region: { type: string, description: B2 签名使用的区域，省略时取自 b2_endpoint（如 s3.us-west-004.backblazeb2.com 对应 us-west-004） }
     ImageStorage:
       type: object
       required: [id, name, type, disabled]
@@ -1018,12 +1019,12 @@ components:
       type: object
       additionalProperties: false
       required: [name, type, capacity_bytes, config]
-      properties: { name: { type: string }, type: { type: string, enum: [default, s3, r2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
+      properties: { name: { type: string }, type: { type: string, enum: [default, s3, r2, b2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
     StorageConnectionTestRequest:
       type: object
       additionalProperties: false
       required: [name, type, capacity_bytes, config]
-      properties: { id: { type: integer, minimum: 1 }, name: { type: string }, type: { type: string, enum: [default, s3, r2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
+      properties: { id: { type: integer, minimum: 1 }, name: { type: string }, type: { type: string, enum: [default, s3, r2, b2, ftp, webdav] }, capacity_bytes: { type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: OneImg 配置的逻辑配额，0 表示无限制；超出 int64 返回 422 validation_error }, config: { $ref: '#/components/schemas/StorageConfig' } }
     CreateUserRequest:
       type: object
       required: [username, password, role]

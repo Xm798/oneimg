@@ -22,17 +22,23 @@ interface FieldDef {
   numeric?: boolean
 }
 
-const directFields = (type: 's3' | 'r2'): FieldDef[] => [
-  { key: `${type}_endpoint`, label: 'Endpoint', wide: true, placeholder: 'https://…' },
+const REGION_HINTS = {
+  s3: { placeholder: 'us-east-1', hint: '签名使用的区域，留空使用默认值' },
+  r2: { placeholder: 'auto', hint: '签名使用的区域，留空使用默认值' },
+  b2: { placeholder: 'us-west-004', hint: '签名使用的区域，留空时从 Endpoint 识别' },
+}
+const directFields = (type: 's3' | 'r2' | 'b2'): FieldDef[] => [
+  { key: `${type}_endpoint`, label: 'Endpoint', wide: true, placeholder: type === 'b2' ? 'https://s3.us-west-004.backblazeb2.com' : 'https://…' },
   { key: `${type}_bucket`, label: 'Bucket' },
-  { key: `${type}_region`, label: 'Region', optional: true, placeholder: type === 's3' ? 'us-east-1' : 'auto', hint: '签名使用的区域，留空使用默认值' },
+  { key: `${type}_region`, label: 'Region', optional: true, ...REGION_HINTS[type] },
   { key: 'public_domain', label: '直链域名', wide: true, optional: true, placeholder: '留空则经 OneImg 访问', hint: '存储桶绑定的公开域名，浏览器直接访问' },
-  { key: `${type}_access_key`, label: 'Access Key', secret: true },
-  { key: `${type}_secret_key`, label: 'Secret Key', secret: true },
+  { key: `${type}_access_key`, label: type === 'b2' ? 'keyID' : 'Access Key', secret: true },
+  { key: `${type}_secret_key`, label: type === 'b2' ? 'applicationKey' : 'Secret Key', secret: true },
 ]
 const FIELDS: Record<string, FieldDef[]> = {
   r2: directFields('r2'),
   s3: directFields('s3'),
+  b2: directFields('b2'),
   ftp: [
     { key: 'ftp_host', label: '主机', placeholder: 'ftp.example.com', hint: '不需要填写 ftp:// 或 sftp://' },
     { key: 'ftp_port', label: '端口', numeric: true, placeholder: '21' },
@@ -169,7 +175,7 @@ const dialogDescription = computed(() => (editing.value
 <template>
   <UiDialog v-model:open="open" :title="editing ? '编辑存储' : '添加存储'" :description="dialogDescription" icon="ri-database-2-line" wide>
     <form id="storage-form" class="flex flex-col gap-4" novalidate @submit.prevent="save">
-      <div role="group" aria-label="存储类型" class="grid grid-cols-4 gap-2 max-[520px]:grid-cols-2">
+      <div role="group" aria-label="存储类型" class="grid grid-cols-5 gap-2 max-[520px]:grid-cols-3">
         <button
           v-for="item in REMOTE_TYPES"
           :key="item"

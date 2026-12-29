@@ -227,7 +227,7 @@ const directCount = computed(() => storages.value.filter(storage => storageAcces
       >
         <i class="ri-add-circle-line text-[26px]" aria-hidden="true" />
         <b class="font-[600]">添加存储</b>
-        <span class="text-xs">S3 · R2 · FTP · WebDAV</span>
+        <span class="text-xs">S3 · R2 · B2 · FTP · WebDAV</span>
       </button>
     </div>
 
