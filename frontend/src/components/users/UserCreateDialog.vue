@@ -3,7 +3,7 @@ import { reactive, ref, watch } from 'vue'
 import { api, ApiError, errorMessage, type User } from '@/api/client.ts'
 import { passwordError, usernameError } from '@/components/auth/auth'
 import { toast, UiButton, UiDialog, UiField, UiInput, UiPasswordInput, UiSegmented } from '@/components/ui'
-import { ROLE_ADMIN, ROLE_USER } from '@/utils/permissions.ts'
+import { ROLE_ADMIN, ROLE_OPTIONS, ROLE_USER } from '@/utils/permissions.ts'
 
 /** Creating an admin requires user:role:update. */
 defineProps<{ canCreateAdmin: boolean }>()
@@ -14,10 +14,6 @@ const form = reactive({ username: '', password: '', role: String(ROLE_USER) })
 const errors = reactive<Record<string, string>>({})
 const formError = ref('')
 const saving = ref(false)
-const roleOptions = [
-  { value: String(ROLE_USER), label: '普通用户' },
-  { value: String(ROLE_ADMIN), label: '管理员' },
-]
 
 watch(open, value => {
   if (!value) return
@@ -63,7 +59,7 @@ const submit = async () => {
         <UiPasswordInput id="user-create-password" v-model="form.password" autocomplete="new-password" :invalid="!!errors.password" />
       </UiField>
       <UiField v-if="canCreateAdmin" label="角色">
-        <UiSegmented v-model="form.role" :options="roleOptions" aria-label="角色" class="self-start" />
+        <UiSegmented v-model="form.role" :options="ROLE_OPTIONS" aria-label="角色" class="self-start" />
         <template #hint>{{ form.role === String(ROLE_ADMIN) ? '管理员可以使用全部存储，后台功能按勾选的权限开放（新建时没有任何功能权限）。' : '普通用户只能管理自己的文件，可以使用默认存储和授权的存储。' }}</template>
       </UiField>
       <p v-if="formError" class="flex items-center gap-1.5 text-[12.5px] text-oi-danger" role="alert"><i class="ri-error-warning-line" aria-hidden="true" />{{ formError }}</p>

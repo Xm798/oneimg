@@ -112,10 +112,6 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 
 func setPrincipal(c *gin.Context, principal *Principal) {
 	c.Set(contextPrincipal, principal)
-	c.Set("current_user", principal.User)
-	c.Set("user_id", principal.User.ID)
-	c.Set("user_role", principal.User.Role)
-	c.Set("username", principal.User.Username)
 }
 
 func principalFrom(c *gin.Context) (*Principal, bool) {
@@ -221,9 +217,13 @@ func (s *Server) issueCSRFCookie(c *gin.Context) error {
 	_, _ = mac.Write([]byte(payload))
 	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	value := payload + "." + signature
-	c.SetSameSite(http.SameSiteStrictMode)
-	c.SetCookie(csrfCookieName, value, 24*60*60, "/", "", strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), false)
+	s.setCSRFCookie(c, value, 24*60*60)
 	return nil
+}
+
+func (s *Server) setCSRFCookie(c *gin.Context, value string, maxAge int) {
+	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetCookie(csrfCookieName, value, maxAge, "/", "", s.services.Config.SecureCookies(), false)
 }
 
 func (s *Server) validateCSRF(value string) bool {

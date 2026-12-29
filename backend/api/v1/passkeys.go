@@ -118,11 +118,7 @@ func (s *Server) listPasskeys(c *gin.Context) {
 		writeInternalProblem(c, "passkey_list_failed", "读取 Passkey 失败", err)
 		return
 	}
-	result := make([]passkeyDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, toPasskeyDTO(item))
-	}
-	writeData(c, http.StatusOK, result, nil)
+	writeData(c, http.StatusOK, mapSlice(items, toPasskeyDTO), nil)
 }
 
 func (s *Server) passkeyRegistrationOptions(c *gin.Context) {

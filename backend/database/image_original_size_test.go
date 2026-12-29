@@ -38,7 +38,7 @@ func TestInitDBAddsOriginalFileSizeWithoutGuessingLegacyValue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := InitDB(&config.Config{SqlitePath: path}); err != nil {
+	if err := initTestDB(&config.Config{SqlitePath: path}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })

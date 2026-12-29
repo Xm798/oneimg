@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import { toast } from '@/components/ui'
-import { copyMediaText } from '@/utils/media'
+import { copyWithToast } from '@/composables/useCopy'
 
 const props = withDefaults(defineProps<{
   value: string
@@ -14,16 +13,13 @@ const copied = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const copy = async () => {
-  try {
-    await copyMediaText(props.value)
-    toast.success(`已复制${props.label}`)
-    copied.value = true
-    clearTimeout(timer)
-    timer = setTimeout(() => { copied.value = false }, 1400)
-  } catch {
+  if (!await copyWithToast(props.value, `已复制${props.label}`)) {
     input.value?.select()
-    toast.error('复制失败，请手动复制')
+    return
   }
+  copied.value = true
+  clearTimeout(timer)
+  timer = setTimeout(() => { copied.value = false }, 1400)
 }
 
 onBeforeUnmount(() => clearTimeout(timer))

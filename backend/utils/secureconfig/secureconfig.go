@@ -3,10 +3,8 @@ package secureconfig
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -30,18 +28,6 @@ var bucketSensitiveKeys = map[string]struct{}{
 	"ftp_pass":      {},
 	"webdav_user":   {},
 	"webdav_pass":   {},
-}
-
-func EncryptBucketConfigValues(configMap map[string]any) (map[string]any, error) {
-	return encryptMapValues(configMap, bucketSensitiveKeys)
-}
-
-func DecryptBucketConfigValues(configMap map[string]any) (map[string]any, error) {
-	return decryptMapValues(configMap, bucketSensitiveKeys)
-}
-
-func MaskBucketConfigValues(configMap map[string]any) map[string]any {
-	return maskMapValues(configMap, bucketSensitiveKeys)
 }
 
 func IsBucketSensitiveKey(key string) bool {
@@ -115,11 +101,11 @@ func GetInt(configMap map[string]any, key string) int {
 	return 0
 }
 
-func encryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{}) (map[string]any, error) {
+func EncryptBucketConfigValues(configMap map[string]any) (map[string]any, error) {
 	result := make(map[string]any, len(configMap))
 	for key, value := range configMap {
 		result[key] = value
-		if _, ok := sensitiveKeys[key]; !ok {
+		if !IsBucketSensitiveKey(key) {
 			continue
 		}
 		stringValue := strings.TrimSpace(toString(value))
@@ -143,11 +129,11 @@ func encryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{
 	return result, nil
 }
 
-func decryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{}) (map[string]any, error) {
+func DecryptBucketConfigValues(configMap map[string]any) (map[string]any, error) {
 	result := make(map[string]any, len(configMap))
 	for key, value := range configMap {
 		result[key] = value
-		if _, ok := sensitiveKeys[key]; !ok {
+		if !IsBucketSensitiveKey(key) {
 			continue
 		}
 		stringValue := toString(value)
@@ -164,11 +150,11 @@ func decryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{
 	return result, nil
 }
 
-func maskMapValues(configMap map[string]any, sensitiveKeys map[string]struct{}) map[string]any {
+func MaskBucketConfigValues(configMap map[string]any) map[string]any {
 	result := make(map[string]any, len(configMap))
 	for key, value := range configMap {
 		result[key] = value
-		if _, ok := sensitiveKeys[key]; ok {
+		if IsBucketSensitiveKey(key) {
 			strVal := strings.TrimSpace(toString(value))
 			if strVal != "" {
 				result[key] = ""
@@ -283,15 +269,4 @@ func toString(value any) string {
 	default:
 		return fmt.Sprintf("%v", val)
 	}
-}
-
-func ConstantTimeEqual(a, b string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	macA := hmac.New(sha256.New, []byte("oneimg-constant-time"))
-	macA.Write([]byte(a))
-	macB := hmac.New(sha256.New, []byte("oneimg-constant-time"))
-	macB.Write([]byte(b))
-	return subtle.ConstantTimeCompare(macA.Sum(nil), macB.Sum(nil)) == 1
 }

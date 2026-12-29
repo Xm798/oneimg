@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"mime/multipart"
-	"net/http"
-	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"path/filepath"
@@ -16,8 +14,6 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
-
-	"github.com/gin-gonic/gin"
 )
 
 func buildMultipartFileHeader(t *testing.T, fieldName, fileName, contentType string, data []byte) *multipart.FileHeader {
@@ -87,15 +83,8 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gin.SetMode(gin.TestMode)
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/images", nil)
-	c.Set("user_id", user.ID)
-	c.Set("user_role", user.Role)
-
 	header := buildMultipartFileHeader(t, "images", "anim.webp", "image/webp", animBytes)
-	results, err := NewUploadService(db).UploadBatch(c, user, []*multipart.FileHeader{header}, 1, nil)
+	results, err := NewUploadService(db).UploadBatch(context.Background(), user, []*multipart.FileHeader{header}, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

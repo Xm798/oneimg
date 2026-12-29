@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { api, errorMessage, type CreateTokenRequest, type PersonalAccessToken } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import SettingSection from '@/components/settings/SettingSection.vue'
-import { confirm, toast, UiButton, UiInput, UiSelect } from '@/components/ui'
+import { confirm, toast, UiButton, UiCheckMark, UiInput, UiSelect } from '@/components/ui'
 import { formatDateTime } from '@/utils/format'
 
 type TokenScope = CreateTokenRequest['scopes'][number]
@@ -148,7 +148,7 @@ const sorted = computed(() => [...props.tokens].sort((a, b) => Number(!!a.revoke
             :aria-pressed="allSelected"
             @click="toggleAll"
           >
-            <span :class="['grid h-4 w-4 place-items-center rounded-[5px] border-[1.5px] text-[11px]', allSelected ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']" aria-hidden="true"><i class="ri-check-line" /></span>
+            <UiCheckMark :checked="allSelected" size="sm" />
             全部权限
           </button>
         </legend>
@@ -159,7 +159,7 @@ const sorted = computed(() => [...props.tokens].sort((a, b) => Number(!!a.revoke
             :class="['flex h-9 cursor-pointer items-center gap-2 rounded-[9px] border bg-oi-raised px-2.5 text-[13px] has-[:focus-visible]:shadow-[0_0_0_3px_var(--oi-ring)]', form.scopes.includes(scope.value) ? 'border-oi-accent' : 'border-oi-line-2']"
           >
             <input type="checkbox" class="sr-only" :checked="form.scopes.includes(scope.value)" @change="toggleScope(scope.value)">
-            <span :class="['grid h-4 w-4 flex-none place-items-center rounded-[5px] border-[1.5px] text-[11px]', form.scopes.includes(scope.value) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']" aria-hidden="true"><i class="ri-check-line" /></span>
+            <UiCheckMark :checked="form.scopes.includes(scope.value)" size="sm" />
             <span class="min-w-0 truncate">{{ scope.label }}</span>
             <code class="ml-auto font-oi-mono text-[10.5px] text-oi-faint">{{ scope.value }}</code>
           </label>

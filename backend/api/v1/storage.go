@@ -71,11 +71,7 @@ func (s *Server) listStorage(c *gin.Context) {
 		writeInternalProblem(c, "storage_list_failed", "读取存储桶失败", err)
 		return
 	}
-	result := make([]storageDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, toStorageDTO(item))
-	}
-	writeData(c, http.StatusOK, result, nil)
+	writeData(c, http.StatusOK, mapSlice(items, toStorageDTO), nil)
 }
 
 func (s *Server) getStorage(c *gin.Context) {
@@ -213,10 +209,6 @@ func (s *Server) uploadOptions(c *gin.Context) {
 		writeInternalProblem(c, "upload_options_failed", "读取上传选项失败", err)
 		return
 	}
-	items := make([]storageDTO, 0, len(buckets))
-	for _, bucket := range buckets {
-		items = append(items, toUploadStorageDTO(bucket))
-	}
 	allowedTypes := []string{}
 	for _, value := range strings.Split(setting.AllowedTypes, ",") {
 		value = strings.ToLower(strings.TrimSpace(value))
@@ -227,7 +219,7 @@ func (s *Server) uploadOptions(c *gin.Context) {
 	if setting.VideoUploadEnabled {
 		allowedTypes = append(allowedTypes, "video/mp4", "video/webm")
 	}
-	writeData(c, http.StatusOK, gin.H{"video_upload_enabled": setting.VideoUploadEnabled, "max_video_file_size": setting.MaxVideoFileSize, "max_file_size": setting.MaxFileSize, "allowed_types": allowedTypes, "max_files": 10, "default_storage": setting.DefaultStorage, "storage_buckets": items}, nil)
+	writeData(c, http.StatusOK, gin.H{"video_upload_enabled": setting.VideoUploadEnabled, "max_video_file_size": setting.MaxVideoFileSize, "max_file_size": setting.MaxFileSize, "allowed_types": allowedTypes, "max_files": 10, "default_storage": setting.DefaultStorage, "storage_buckets": mapSlice(buckets, toUploadStorageDTO)}, nil)
 }
 
 func handleStorageError(c *gin.Context, err error) bool {

@@ -5,14 +5,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
+	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/backend/utils/webdav"
-
-	"github.com/google/uuid"
 )
 
 type webdavStore struct {
@@ -20,17 +17,25 @@ type webdavStore struct {
 }
 
 func newWebDAVStore(bucket models.Buckets) (Store, error) {
-	cfg, err := utilsBuckets.ConvertToWebDavBucket(bucket.Config)
+	baseURL, err := secureconfig.GetStringValue(bucket.Config, "webdav_url")
 	if err != nil {
 		return nil, err
 	}
-	if cfg.WebdavURL == "" {
+	user, err := secureconfig.GetStringValue(bucket.Config, "webdav_user")
+	if err != nil {
+		return nil, err
+	}
+	pass, err := secureconfig.GetStringValue(bucket.Config, "webdav_pass")
+	if err != nil {
+		return nil, err
+	}
+	if baseURL == "" {
 		return nil, errors.New("WebDAV URL is empty")
 	}
 	client := webdav.Client(webdav.Config{
-		BaseURL:  cfg.WebdavURL,
-		Username: cfg.WebdavUser,
-		Password: cfg.WebdavPass,
+		BaseURL:  baseURL,
+		Username: user,
+		Password: pass,
 		Timeout:  UploadTimeout,
 	})
 	return &webdavStore{client: client}, nil
@@ -51,13 +56,7 @@ func (s *webdavStore) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *webdavStore) TestConnection(ctx context.Context) (string, error) {
-	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	testPath := "/.oneimg-connection-test-" + uuid.NewString() + ".txt"
-	if err := probe(testCtx, s, testPath); err != nil {
-		return "", err
-	}
-	return "file write and delete succeeded", nil
+	return probeFileStore(ctx, s)
 }
 
 func (s *webdavStore) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult, error) {

@@ -2,9 +2,9 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,10 +48,7 @@ func TestUploadStripsMetadataAndMetersStoredBytes(t *testing.T) {
 	}
 	upload := func(name string, data []byte) UploadFileResult {
 		t.Helper()
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/images", nil)
-		c.Set("user_id", user.ID)
-		results, err := NewUploadService(db).UploadBatch(c, user, []*multipart.FileHeader{buildMultipartFileHeader(t, "images", name, http.DetectContentType(data), data)}, 1, nil)
+		results, err := NewUploadService(db).UploadBatch(context.Background(), user, []*multipart.FileHeader{buildMultipartFileHeader(t, "images", name, http.DetectContentType(data), data)}, 1, nil)
 		if err != nil || len(results) != 1 || results[0].Error != nil {
 			t.Fatalf("%s: %+v, %v", name, results, err)
 		}

@@ -22,11 +22,6 @@ import (
 	"github.com/jlaffaye/ftp"
 )
 
-// FTP keys are relative to the login directory in every object lifecycle operation.
-func ObjectPath(key string) string {
-	return path.Clean(strings.TrimLeft(strings.ReplaceAll(key, `\`, "/"), "/"))
-}
-
 // ValidateObjectPath rejects NUL bytes, empty/root keys, and any ".." path segment
 // before normalization, returning a login-relative POSIX path.
 func ValidateObjectPath(key string) (string, error) {
@@ -510,12 +505,14 @@ func (f *FTPUtil) makeDirRecursive(client *ftp.ServerConn, dir string) error {
 
 		err := client.MakeDir(currentPath)
 		if err != nil {
-			errMsg := strings.ToLower(err.Error())
-			if strings.Contains(errMsg, "550") || strings.Contains(errMsg, "already exists") {
-				continue
-			}
-			if strings.Contains(errMsg, "553") {
-				return fmt.Errorf("目录名被服务器禁止（%s）：%w", currentPath, err)
+			var reply *textproto.Error
+			if errors.As(err, &reply) {
+				if reply.Code == ftp.StatusFileUnavailable || strings.Contains(strings.ToLower(reply.Msg), "already exists") {
+					continue
+				}
+				if reply.Code == ftp.StatusBadFileName {
+					return fmt.Errorf("目录名被服务器禁止（%s）：%w", currentPath, err)
+				}
 			}
 			return fmt.Errorf("创建目录 %s 失败: %w", currentPath, err)
 		}

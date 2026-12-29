@@ -15,7 +15,6 @@ import (
 	"oneimg/backend/utils/storageobject"
 	"oneimg/backend/utils/uploads"
 
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -73,7 +72,7 @@ func (s *UploadService) resolveTarget(user models.User, setting models.Settings,
 	if !acceptsUploads(user, setting, bucket) {
 		return bucket, nil, ErrBucketAccess
 	}
-	tagIDs = uniqueInts(tagIDs)
+	tagIDs = UniquePositive(tagIDs)
 	if len(tagIDs) > 0 {
 		var count int64
 		if err := s.db.Model(&models.Tags{}).Where("id IN ?", tagIDs).Count(&count).Error; err != nil {
@@ -86,8 +85,8 @@ func (s *UploadService) resolveTarget(user models.User, setting models.Settings,
 	return bucket, tagIDs, nil
 }
 
-func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*multipart.FileHeader, bucketID int, tagIDs []int) ([]UploadFileResult, error) {
-	s = s.WithContext(c.Request.Context())
+func (s *UploadService) UploadBatch(ctx context.Context, user models.User, files []*multipart.FileHeader, bucketID int, tagIDs []int) ([]UploadFileResult, error) {
+	s = s.WithContext(ctx)
 	var setting models.Settings
 	if err := s.db.First(&setting).Error; err != nil {
 		return nil, err
@@ -108,7 +107,7 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 		// The image that a duplicate would reuse can be deleted meanwhile. The
 		// file is then stored after all, unless there is yet another duplicate.
 		for range 3 {
-			item.ImageID, item.Result, item.Error = s.uploadFile(c, user, setting, bucket, store, file, tagIDs)
+			item.ImageID, item.Result, item.Error = s.uploadFile(ctx, user, setting, bucket, store, file, tagIDs)
 			if !errors.Is(item.Error, errDuplicateDeleted) {
 				break
 			}
@@ -119,7 +118,7 @@ func (s *UploadService) UploadBatch(c *gin.Context, user models.User, files []*m
 }
 
 func (s *UploadService) uploadFile(
-	c *gin.Context,
+	ctx context.Context,
 	user models.User,
 	setting models.Settings,
 	bucket models.Buckets,
@@ -127,7 +126,7 @@ func (s *UploadService) uploadFile(
 	file *multipart.FileHeader,
 	tagIDs []int,
 ) (int, *interfaces.ImageUploadResult, error) {
-	uploaded, err := uploads.UploadWithStore(c, &setting, &bucket, file, store)
+	uploaded, err := uploads.UploadWithStore(ctx, user, &setting, &bucket, file, store)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -139,7 +138,7 @@ func (s *UploadService) uploadFile(
 		return 0, nil, err
 	}
 	if err != nil {
-		uploads.RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, uploaded.CreatedObjects)
+		uploads.RemoveCreatedObjects(ctx, store, bucket.Id, uploaded.CreatedObjects)
 		return 0, nil, err
 	}
 	uploaded.ID = image.Id
@@ -285,7 +284,7 @@ func (s *UploadService) removeLeftovers(leftovers models.Image, bucket models.Bu
 
 func recordUpload(tx *gorm.DB, snapshot models.Buckets, image *models.Image, tagIDs []int, uploaded *interfaces.ImageUploadResult) error {
 	var current models.Buckets
-	if err := forUpdate(tx).First(&current, snapshot.Id).Error; err != nil {
+	if err := database.ForUpdate(tx).First(&current, snapshot.Id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrStorageConfigChanged
 		}
@@ -354,22 +353,13 @@ func releaseReplacedImage(tx *gorm.DB, image *models.Image, url string) error {
 	return releaseBucketUsage(tx, image.BucketId, imageStorageBytes(replaced), replaced.StorageBytes == nil)
 }
 
-// forUpdate locks the rows that tx reads until its transaction ends. SQLite needs
-// no clause: its transactions take the write lock on BEGIN.
-func forUpdate(tx *gorm.DB) *gorm.DB {
-	if tx.Dialector.Name() == "postgres" {
-		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
-	return tx
-}
-
 // uploadCommitted settles a COMMIT that returned an error, which can still take
 // effect when only its reply was lost. The upload transaction holds the bucket
 // lock until it ends, so once this one gets the lock the outcome is final.
 func uploadCommitted(db *gorm.DB, image models.Image) (bool, error) {
 	var count int64
 	err := commitDetached(db, func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&models.Buckets{}, image.BucketId).Error; err != nil {
+		if err := database.ForUpdate(tx).First(&models.Buckets{}, image.BucketId).Error; err != nil {
 			return err
 		}
 		return tx.Model(&models.Image{}).Where("id = ? AND url = ?", image.Id, image.Url).Count(&count).Error

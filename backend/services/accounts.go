@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/localsecret"
@@ -93,11 +92,8 @@ func (s *AccountService) Register(username, password string) (models.User, error
 	if !setting.StartRegister {
 		return models.User{}, ErrRegistrationDisabled
 	}
-	username = strings.TrimSpace(username)
-	if utf8.RuneCountInString(username) < 3 || utf8.RuneCountInString(username) > 50 {
-		return models.User{}, ErrUsernameInvalid
-	}
-	if err := validatePassword(password); err != nil {
+	username, err := validateAccount(username, password, models.RoleUser)
+	if err != nil {
 		return models.User{}, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -153,12 +149,12 @@ func (s *AccountService) Update(userID int, currentPassword string, username, pa
 		if user.Role != models.RoleAdmin {
 			return models.User{}, ErrUsernameChangeForbidden
 		}
-		name := strings.TrimSpace(*username)
-		if utf8.RuneCountInString(name) < 3 || utf8.RuneCountInString(name) > 50 {
-			return models.User{}, ErrUsernameInvalid
+		name, err := validateUsername(*username)
+		if err != nil {
+			return models.User{}, err
 		}
 		updates["username"] = name
-		updates["username_search"] = models.SearchKey(name)
+		models.SearchUpdates(updates)
 	}
 	if password != nil {
 		if err := validatePassword(*password); err != nil {

@@ -83,28 +83,13 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 			return err
 		}
 		updates := map[string]any{}
-		put := func(key string, value any) { updates[key] = value }
-		if input.OriginalImage != nil {
-			put("original_image", *input.OriginalImage)
-		}
-		if input.SaveWebP != nil {
-			put("save_webp", *input.SaveWebP)
-		}
-		if input.Thumbnail != nil {
-			put("thumbnail", *input.Thumbnail)
-		}
-		if input.AnimatedPoster != nil {
-			put("animated_poster", *input.AnimatedPoster)
-		}
-		if input.StripMetadata != nil {
-			put("strip_metadata", *input.StripMetadata)
-		}
-		if input.RegistrationEnabled != nil {
-			put("start_register", *input.RegistrationEnabled)
-		}
-		if input.SaveOriginalName != nil {
-			put("save_original_name", *input.SaveOriginalName)
-		}
+		putIfSet(updates, "original_image", input.OriginalImage)
+		putIfSet(updates, "save_webp", input.SaveWebP)
+		putIfSet(updates, "thumbnail", input.Thumbnail)
+		putIfSet(updates, "animated_poster", input.AnimatedPoster)
+		putIfSet(updates, "strip_metadata", input.StripMetadata)
+		putIfSet(updates, "start_register", input.RegistrationEnabled)
+		putIfSet(updates, "save_original_name", input.SaveOriginalName)
 		if input.DefaultStorage != nil {
 			if *input.DefaultStorage <= 0 {
 				return fieldError("default_storage", "请选择一个存储")
@@ -119,22 +104,20 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 			if target.Disabled {
 				return ErrStorageDisabled
 			}
-			put("default_storage", *input.DefaultStorage)
+			updates["default_storage"] = *input.DefaultStorage
 		}
 		if input.MaxFileSize != nil {
 			if *input.MaxFileSize < 1024 || *input.MaxFileSize > 1024*1024*1024 {
 				return fieldError("max_file_size", "图片大小上限需要在 1 KiB 到 1 GiB 之间")
 			}
-			put("max_file_size", *input.MaxFileSize)
+			updates["max_file_size"] = *input.MaxFileSize
 		}
-		if input.VideoUploadEnabled != nil {
-			put("video_upload_enabled", *input.VideoUploadEnabled)
-		}
+		putIfSet(updates, "video_upload_enabled", input.VideoUploadEnabled)
 		if input.MaxVideoFileSize != nil {
 			if *input.MaxVideoFileSize < 1<<20 || *input.MaxVideoFileSize > 1<<30 {
 				return fieldError("max_video_file_size", "视频大小上限需要在 1 MiB 到 1 GiB 之间")
 			}
-			put("max_video_file_size", *input.MaxVideoFileSize)
+			updates["max_video_file_size"] = *input.MaxVideoFileSize
 		}
 		if input.AllowedTypes != nil {
 			value := strings.TrimSpace(*input.AllowedTypes)
@@ -147,20 +130,20 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 					return fieldError("allowed_types", "只支持 image/jpeg、image/png、image/gif、image/webp")
 				}
 			}
-			put("allowed_types", strings.ToLower(strings.ReplaceAll(value, " ", "")))
+			updates["allowed_types"] = strings.ToLower(strings.ReplaceAll(value, " ", ""))
 		}
 		if input.MainImageQuality != nil {
 			if *input.MainImageQuality < 0 || *input.MainImageQuality > 100 {
 				return fieldError("main_image_quality", "压缩质量需要在 0 到 100 之间")
 			}
-			put("main_image_quality", *input.MainImageQuality)
+			updates["main_image_quality"] = *input.MainImageQuality
 		}
 		if input.SkipCompressFormats != nil {
 			value := strings.TrimSpace(*input.SkipCompressFormats)
 			if value == "" {
 				return fieldError("skip_compress_formats", "跳过压缩的格式不能为空")
 			}
-			put("skip_compress_formats", value)
+			updates["skip_compress_formats"] = value
 		}
 		// 只校验发生变化的模板：升级前保存的旧值即使不合规，也不阻止保存其他设置。
 		if input.DefaultPath != nil {
@@ -170,7 +153,7 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 					return fieldError("default_path", err.Error())
 				}
 			}
-			put("default_path", value)
+			updates["default_path"] = value
 		}
 		if input.FileName != nil {
 			value := strings.TrimSpace(*input.FileName)
@@ -179,42 +162,28 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 					return fieldError("file_name", err.Error())
 				}
 			}
-			put("file_name", value)
+			updates["file_name"] = value
 		}
 		if input.CDNDomain != nil {
 			value, err := publicurl.NormalizeDomain(*input.CDNDomain)
 			if err != nil {
 				return fieldError("cdn_domain", err.Error())
 			}
-			put("cdn_domain", value)
+			updates["cdn_domain"] = value
 		}
-		if input.RefererWhiteEnable != nil {
-			put("referer_white_enable", *input.RefererWhiteEnable)
-		}
-		if input.RefererWhiteList != nil {
-			put("referer_white_list", strings.TrimSpace(*input.RefererWhiteList))
-		}
-		if input.SEOTitle != nil {
-			put("seo_title", strings.TrimSpace(*input.SEOTitle))
-		}
-		if input.SEODescription != nil {
-			put("seo_description", strings.TrimSpace(*input.SEODescription))
-		}
-		if input.SEOKeywords != nil {
-			put("seo_keywords", strings.TrimSpace(*input.SEOKeywords))
-		}
-		if input.SEOICP != nil {
-			put("seo_icp", strings.TrimSpace(*input.SEOICP))
-		}
-		if input.PublicSecurity != nil {
-			put("public_security", strings.TrimSpace(*input.PublicSecurity))
-		}
+		putIfSet(updates, "referer_white_enable", input.RefererWhiteEnable)
+		putTrimmed(updates, "referer_white_list", input.RefererWhiteList)
+		putTrimmed(updates, "seo_title", input.SEOTitle)
+		putTrimmed(updates, "seo_description", input.SEODescription)
+		putTrimmed(updates, "seo_keywords", input.SEOKeywords)
+		putTrimmed(updates, "seo_icp", input.SEOICP)
+		putTrimmed(updates, "public_security", input.PublicSecurity)
 		if input.SEOIcon != nil {
 			value, err := validateSEOIconURL(*input.SEOIcon)
 			if err != nil {
 				return err
 			}
-			put("seo_icon", value)
+			updates["seo_icon"] = value
 		}
 		if len(updates) == 0 {
 			return ErrSettingsValidation
@@ -225,6 +194,18 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 		return tx.First(&result, result.ID).Error
 	})
 	return result, err
+}
+
+func putIfSet[T any](updates map[string]any, column string, value *T) {
+	if value != nil {
+		updates[column] = *value
+	}
+}
+
+func putTrimmed(updates map[string]any, column string, value *string) {
+	if value != nil {
+		updates[column] = strings.TrimSpace(*value)
+	}
 }
 
 func validateSEOIconURL(raw string) (string, error) {

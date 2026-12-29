@@ -329,7 +329,7 @@ func TestUnstrippableImageIsReencodedOrRejected(t *testing.T) {
 }
 
 func TestInspectOriginalImageReportsVisualSize(t *testing.T) {
-	info, err := (&ImageService{}).InspectOriginalImageContext(context.Background(), readFixture(t, "exif-xmp.webp"), "a.webp", "image/webp")
+	info, err := (&ImageService{}).InspectOriginalImageContext(context.Background(), readFixture(t, "exif-xmp.webp"))
 	if err != nil || info.Width != 32 || info.Height != 48 {
 		t.Fatalf("info = %+v, %v", info, err)
 	}

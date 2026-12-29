@@ -3,8 +3,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api, ApiError, errorMessage, isStaleError, type ManagedUser } from '@/api/client.ts'
 import { usernameError } from '@/components/auth/auth'
 import StorageTypeIcon from '@/components/storage/StorageTypeIcon.vue'
-import { toast, UiAvatar, UiButton, UiDrawer, UiField, UiInput, UiSegmented, UiSwitch } from '@/components/ui'
-import { canManage, effectiveCodes, ROLE_ADMIN, ROLE_USER } from '@/utils/permissions.ts'
+import { toast, UiAvatar, UiButton, UiCheckMark, UiDrawer, UiField, UiInput, UiSegmented, UiSwitch } from '@/components/ui'
+import { canManage, effectiveCodes, ROLE_ADMIN, ROLE_OPTIONS, ROLE_USER } from '@/utils/permissions.ts'
 import { ALL_CODES, PERMISSION_GROUPS } from './permissions'
 import type { UserStorage } from './types'
 
@@ -40,10 +40,6 @@ watch([open, () => props.user], () => {
 }, { immediate: true })
 
 const isAdminDraft = computed(() => draft.role === String(ROLE_ADMIN))
-const roleOptions = [
-  { value: String(ROLE_USER), label: '普通用户' },
-  { value: String(ROLE_ADMIN), label: '管理员' },
-]
 
 const heldCodes = computed(() => effectiveCodes(props.actor))
 const holds = (code: string) => heldCodes.value.includes(code)
@@ -133,7 +129,7 @@ const save = async () => {
       </UiField>
 
       <UiField label="角色">
-        <UiSegmented v-model="draft.role" :options="roleOptions" :disabled="!canEditRole" aria-label="角色" class="self-start" />
+        <UiSegmented v-model="draft.role" :options="ROLE_OPTIONS" :disabled="!canEditRole" aria-label="角色" class="self-start" />
         <template #hint>
           {{ isAdminDraft ? '管理员可以使用全部存储，后台功能按下面勾选的权限开放。' : '普通用户只能管理自己的文件，没有后台功能权限。' }}
           <b v-if="user?.role === ROLE_ADMIN && !isAdminDraft" class="font-[550] text-oi-warn">改为普通用户会清空已有的功能权限。</b>
@@ -190,10 +186,10 @@ const save = async () => {
               <span v-if="storage.id === defaultStorage" class="inline-flex h-[18px] flex-none items-center rounded-full bg-oi-panel px-1.5 text-[11px] text-oi-muted">默认</span>
               <span v-if="storage.disabled" class="inline-flex h-[18px] flex-none items-center rounded-full bg-oi-warn-soft px-1.5 text-[11px] text-oi-warn" title="授权保留，重新启用后即可上传">已停用</span>
             </span>
-            <span
-              :class="['grid h-[18px] w-[18px] flex-none place-items-center rounded-md border-[1.5px] text-[13px]', storage.id === defaultStorage || draft.buckets.includes(storage.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent', storage.id === defaultStorage && 'opacity-60']"
-              aria-hidden="true"
-            ><i class="ri-check-line" /></span>
+            <UiCheckMark
+              :checked="storage.id === defaultStorage || draft.buckets.includes(storage.id)"
+              :class="storage.id === defaultStorage && 'opacity-60'"
+            />
           </button>
           <p v-if="!storageRows.length" class="px-3.5 py-4 text-center text-[13px] text-oi-muted">没有可以授权的存储</p>
         </div>

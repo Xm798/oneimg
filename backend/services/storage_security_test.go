@@ -12,7 +12,6 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
-	"oneimg/backend/utils/buckets"
 	"oneimg/backend/utils/secureconfig"
 )
 
@@ -111,11 +110,11 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 	}); !errors.Is(err, secureconfig.ErrConfigSecretRequired) {
 		t.Fatalf("Create with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
 	}
-	if _, err := buckets.ConvertToWebDavBucket(stored.Config); !errors.Is(err, secureconfig.ErrConfigSecretRequired) {
-		t.Fatalf("ConvertToWebDavBucket with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
+	if _, err := storage.DefaultFactory.Open(stored); !errors.Is(err, secureconfig.ErrConfigSecretRequired) {
+		t.Fatalf("opening a WebDAV store with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
 	}
 
-	// Wrong CONFIG_SECRET must fail TestConnection, ConvertTo*, and deleteStoredImage with ZERO upstream requests.
+	// Wrong CONFIG_SECRET must fail TestConnection, opening a store, and deleteStoredImage with ZERO upstream requests.
 	config.App = &config.Config{ConfigSecret: "wrong-secret"}
 	actor := models.User{ID: models.SuperAdminID, Role: models.RoleAdmin}
 	if _, err := service.TestConnection(context.Background(), actor, StorageInput{}, &stored.Id); err == nil {
@@ -134,10 +133,10 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 	}}); err == nil {
 		t.Fatal("opening an R2 store accepted corrupted ciphertext")
 	}
-	if _, err := buckets.ConvertToFTPBucket(map[string]any{
+	if _, err := storage.DefaultFactory.Open(models.Buckets{Type: "ftp", Config: map[string]any{
 		"ftp_host": "127.0.0.1", "ftp_port": 21, "ftp_user": "enc:v1:corrupted", "ftp_pass": "enc:v1:corrupted",
-	}); err == nil {
-		t.Fatal("ConvertToFTPBucket accepted corrupted ciphertext")
+	}}); err == nil {
+		t.Fatal("opening an FTP store accepted corrupted ciphertext")
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("decrypt failure sent %d requests to upstream", requests.Load())

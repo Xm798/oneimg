@@ -2,8 +2,12 @@ package storageobject
 
 import (
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestSafeLocalPath(t *testing.T) {
@@ -59,5 +63,25 @@ func TestSafeLocalPath(t *testing.T) {
 		if !errors.Is(err, ErrInvalidPath) {
 			t.Fatalf("SafeLocalPath(%q) = (%q, %v), want ErrInvalidPath", key, got, err)
 		}
+	}
+}
+
+func TestWriteNewFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a", "b.txt")
+	broken := errors.New("broken body")
+	if err := WriteNewFile(path, io.MultiReader(strings.NewReader("part"), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Fatalf("interrupted write: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interrupted write left a file: %v", err)
+	}
+	if err := WriteNewFile(path, strings.NewReader("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteNewFile(path, strings.NewReader("second")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("existing file: %v, want ErrConflict", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "first" {
+		t.Fatalf("existing file = %q, %v", got, err)
 	}
 }

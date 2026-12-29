@@ -268,5 +268,3 @@ function uploadWithProgress<T>(url: string, body: FormData, onProgress?: (value:
     xhr.send(body)
   })
 }
-
-export default api

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/s3"
@@ -150,32 +151,29 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		return nil, err
 	}
 
+	input := &awss3.GetObjectInput{
+		Bucket: aws.String(s.bucketName),
+		Key:    aws.String(cleanKey),
+	}
+	if req.Method != http.MethodHead && req.ByteRange == "" {
+		resp, err := s.client.GetObject(ctx, input)
+		if err != nil {
+			return s3MediaFailure(err), nil
+		}
+		return s3MediaBody(s3MediaHeaders(resp.ContentType, resp.ETag, resp.LastModified), resp), nil
+	}
+
 	meta, err := s.client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.bucketName),
 		Key:    aws.String(cleanKey),
 	})
 	if err != nil {
-		status := s3ErrorStatus(err)
-		return &MediaResult{StatusCode: status, ContentLength: -1, Err: failureFor(status, err)}, nil
+		return s3MediaFailure(err), nil
 	}
-
 	size := aws.ToInt64(meta.ContentLength)
-	etag := aws.ToString(meta.ETag)
-	lastModified := ""
-	if meta.LastModified != nil {
-		lastModified = meta.LastModified.UTC().Format(http.TimeFormat)
-	}
+	result := s3MediaHeaders(meta.ContentType, meta.ETag, meta.LastModified)
 
-	result := &MediaResult{
-		StatusCode:    http.StatusOK,
-		ContentType:   aws.ToString(meta.ContentType),
-		ContentLength: -1,
-		AcceptRanges:  "bytes",
-		ETag:          etag,
-		LastModified:  lastModified,
-	}
-
-	start, length, partial, err := SingleRange(effectiveRange(req, etag, lastModified), size)
+	start, length, partial, err := SingleRange(effectiveRange(req, result.ETag, result.LastModified), size)
 	if err != nil {
 		result.StatusCode = http.StatusRequestedRangeNotSatisfiable
 		result.ContentRange = fmt.Sprintf("bytes */%d", size)
@@ -186,10 +184,6 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		return result, nil
 	}
 
-	input := &awss3.GetObjectInput{
-		Bucket: aws.String(s.bucketName),
-		Key:    aws.String(cleanKey),
-	}
 	if partial {
 		input.Range = aws.String(fmt.Sprintf("bytes=%d-%d", start, start+length-1))
 	}
@@ -203,6 +197,29 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		return result, nil
 	}
 
+	return s3MediaBody(result, resp), nil
+}
+
+func s3MediaFailure(err error) *MediaResult {
+	status := s3ErrorStatus(err)
+	return &MediaResult{StatusCode: status, ContentLength: -1, Err: failureFor(status, err)}
+}
+
+func s3MediaHeaders(contentType, etag *string, lastModified *time.Time) *MediaResult {
+	result := &MediaResult{
+		StatusCode:    http.StatusOK,
+		ContentType:   aws.ToString(contentType),
+		ContentLength: -1,
+		AcceptRanges:  "bytes",
+		ETag:          aws.ToString(etag),
+	}
+	if lastModified != nil {
+		result.LastModified = lastModified.UTC().Format(http.TimeFormat)
+	}
+	return result
+}
+
+func s3MediaBody(result *MediaResult, resp *awss3.GetObjectOutput) *MediaResult {
 	if resp.ContentLength != nil {
 		result.ContentLength = *resp.ContentLength
 	}
@@ -211,7 +228,7 @@ func (s *s3Store) OpenMedia(ctx context.Context, req MediaRequest) (*MediaResult
 		result.StatusCode = http.StatusPartialContent
 	}
 	result.Body = resp.Body
-	return result, nil
+	return result
 }
 
 func (s *s3Store) Close() error { return nil }

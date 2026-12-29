@@ -3,8 +3,6 @@ package v1
 import (
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"oneimg/backend/models"
 	"oneimg/backend/services"
@@ -22,53 +20,30 @@ type managedUserDTO struct {
 var userSortFields = map[string]bool{"id": true, "username": true, "created_at": true}
 
 func (s *Server) listUsers(c *gin.Context) {
-	page, ok := parsePositiveQuery(c, "page", 1, 0)
+	page, pageSize, ok := parsePage(c)
 	if !ok {
 		return
 	}
-	pageSize, ok := parsePositiveQuery(c, "page_size", 20, 100)
+	sort, order, ok := parseSort(c, userSortFields, "id")
 	if !ok {
 		return
 	}
-	sort := c.DefaultQuery("sort", "id")
-	if !userSortFields[sort] {
-		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "sort 参数无效")
+	id, ok := parseOptionalID(c, "id")
+	if !ok {
 		return
 	}
-	order := strings.ToLower(c.DefaultQuery("order", "desc"))
-	if order != "asc" && order != "desc" {
-		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "order 只能是 asc 或 desc")
+	role, ok := parseOptionalRole(c, "role")
+	if !ok {
 		return
-	}
-	var id *int
-	if raw, exists := c.GetQuery("id"); exists {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value <= 0 {
-			writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "id 必须是正整数")
-			return
-		}
-		id = &value
-	}
-	var role *int
-	if raw, exists := c.GetQuery("role"); exists {
-		value, err := strconv.Atoi(raw)
-		if err != nil || (value != models.RoleAdmin && value != models.RoleUser) {
-			writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "role 参数无效")
-			return
-		}
-		role = &value
 	}
 	items, total, err := s.svc(c).Users.List(services.UserListQuery{Page: page, PageSize: pageSize, Username: c.Query("username"), Role: role, ID: id, Sort: sort, Order: order})
 	if err != nil {
 		writeInternalProblem(c, "user_list_failed", "读取用户列表失败", err)
 		return
 	}
-	result := make([]managedUserDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, managedUserDTO{userDTO: toUserDTO(item.User), PasskeyCount: item.PasskeyCount})
-	}
-	totalPages := (total + int64(pageSize) - 1) / int64(pageSize)
-	writeData(c, http.StatusOK, result, &Meta{Pagination: &Pagination{Page: page, PageSize: pageSize, Total: total, TotalPages: totalPages}})
+	writeData(c, http.StatusOK, mapSlice(items, func(item services.UserRecord) managedUserDTO {
+		return managedUserDTO{userDTO: toUserDTO(item.User), PasskeyCount: item.PasskeyCount}
+	}), paginationMeta(page, pageSize, total))
 }
 
 func (s *Server) createUser(c *gin.Context) {

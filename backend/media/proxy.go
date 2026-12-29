@@ -124,31 +124,23 @@ func checkReferer(referer string, whiteList string, selfDomains []string) bool {
 	}
 
 	for _, selfDomain := range selfDomains {
-		if refererDomain == selfDomain || strings.HasSuffix(refererDomain, "."+selfDomain) {
+		if matchesDomain(refererDomain, selfDomain) {
 			return true
 		}
 	}
 
-	whiteListDomains := strings.Split(strings.TrimSpace(whiteList), ",")
-
-	domainSet := make(map[string]bool)
-	for _, d := range whiteListDomains {
-		domain := strings.ToLower(strings.TrimSpace(d))
-		if domain != "" {
-			domainSet[domain] = true
-		}
-	}
-
-	for allowedDomain := range domainSet {
-		if refererDomain == allowedDomain {
-			return true
-		}
-		if strings.HasSuffix(refererDomain, "."+allowedDomain) {
+	for _, allowed := range strings.Split(whiteList, ",") {
+		domain := strings.ToLower(strings.TrimSpace(allowed))
+		if domain != "" && matchesDomain(refererDomain, domain) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func matchesDomain(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
 func extractDomainFromReferer(referer string) (string, error) {

@@ -21,6 +21,7 @@ export function safeDownloadName(value: string): string {
   // eslint-disable-next-line no-control-regex -- control characters are replaced on purpose
   return (value || 'file').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:"'<>|?#*]/g, '-').slice(0, 120).replace(/^[ .]+|[ .]+$/g, '') || 'file'
 }
+export const mediaName = (media: MediaRecord) => media.original_file_name || media.file_name || '文件'
 export const previewURL = (media: MediaRecord) => media.thumbnail || media.poster || media.url || ''
 export const isVideo = (media: MediaRecord) => ['video/mp4', 'video/webm'].includes(String(media?.mime_type || '').split(';')[0].trim().toLowerCase())
 export const fileVideoMime = (file: File) => {
@@ -30,7 +31,7 @@ export const fileVideoMime = (file: File) => {
 const html = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!))
 const markdown = (value: string) => value.replace(/[\\`*_{}[\]()<>!]/g, '\\$&').replace(/[\r\n]/g, ' ')
 export function mediaLink(media: MediaRecord, format: string, url = media.url || ''): string {
-  const name = media.original_file_name || media.file_name || '文件'
+  const name = mediaName(media)
   const video = isVideo(media)
   if (format === 'html' || format === 'gif') {
     if (video) return `<video src="${html(url)}" ${format === 'gif' ? 'autoplay loop muted' : 'controls'} playsinline></video>`

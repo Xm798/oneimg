@@ -37,31 +37,12 @@ func (c contextReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-func (localStore) Create(ctx context.Context, key string, body io.ReadSeeker, _ string) (err error) {
+func (localStore) Create(ctx context.Context, key string, body io.ReadSeeker, _ string) error {
 	fullPath, err := storageobject.SafeLocalPath(key)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return storageobject.ErrConflict
-		}
-		return err
-	}
-	defer func() {
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = os.Remove(fullPath)
-		}
-	}()
-	_, err = io.Copy(file, contextReader{r: body, ctx: ctx})
-	return err
+	return storageobject.WriteNewFile(fullPath, contextReader{r: body, ctx: ctx})
 }
 
 func (localStore) Delete(_ context.Context, key string) error {

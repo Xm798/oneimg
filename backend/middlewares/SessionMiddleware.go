@@ -5,7 +5,6 @@ import (
 	"oneimg/backend/config"
 	"oneimg/backend/middlewares/sessionstore"
 	passkeyutil "oneimg/backend/utils/passkeys"
-	"strings"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -21,14 +20,10 @@ func SessionMiddleware(cfg *config.Config) gin.HandlerFunc {
 	store.Options(sessions.Options{
 		MaxAge:   24 * 60 * 60, // 24小时，单位秒
 		HttpOnly: true,         // 防止XSS攻击
-		Secure:   isHTTPS(cfg.AppURL),
+		Secure:   cfg.SecureCookies(),
 		SameSite: http.SameSiteStrictMode,
 		Path:     "/", // cookie路径
 	})
 
 	return sessions.Sessions("oneimg-session", store)
-}
-
-func isHTTPS(rawURL string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "https://")
 }

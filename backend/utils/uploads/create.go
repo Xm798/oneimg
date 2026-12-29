@@ -15,8 +15,6 @@ import (
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/shutdown"
 	"oneimg/backend/utils/storageobject"
-
-	"github.com/gin-gonic/gin"
 )
 
 // cleanupTimeout bounds the removal of an upload that failed.
@@ -26,20 +24,20 @@ const cleanupTimeout = 30 * time.Second
 const existsTimeout = 15 * time.Second
 
 // UploadWithStore uploads header using a caller-owned storage.Store.
-func UploadWithStore(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, store storage.Store) (*interfaces.ImageUploadResult, error) {
-	processed, err := prepareUpload(c.Request.Context(), header, setting, c.GetInt("user_role"))
+func UploadWithStore(ctx context.Context, user models.User, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, store storage.Store) (*interfaces.ImageUploadResult, error) {
+	processed, err := prepareUpload(ctx, header, setting, user.Role)
 	if err != nil {
 		return nil, err
 	}
 	defer processed.Close()
-	duplicate, err := findDuplicateUploadResult(c, bucket, processed.ContentHash)
+	duplicate, err := findDuplicateUploadResult(ctx, user.ID, bucket, processed.ContentHash)
 	if err != nil {
 		return nil, err
 	}
-	if duplicate != nil && !objectLost(c.Request.Context(), store, bucket.Id, duplicate.URL) {
+	if duplicate != nil && !objectLost(ctx, store, bucket.Id, duplicate.URL) {
 		return duplicate, nil
 	}
-	result, err := createProcessedUpload(c, setting, bucket, header, processed, store)
+	result, err := createProcessedUpload(ctx, user.Role, setting, bucket, header, processed, store)
 	if err == nil && duplicate != nil {
 		result.ID, result.ReplacesURL = duplicate.ID, duplicate.URL
 	}
@@ -58,16 +56,16 @@ func objectLost(ctx context.Context, store storage.Store, bucketID int, key stri
 	return !exists
 }
 
-func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, processed *preparedUpload, store storage.Store) (*interfaces.ImageUploadResult, error) {
+func createProcessedUpload(ctx context.Context, role int, setting *models.Settings, bucket *models.Buckets, header *multipart.FileHeader, processed *preparedUpload, store storage.Store) (*interfaces.ImageUploadResult, error) {
 	subdir := setting.DefaultPath
 	if subdir == "" {
 		subdir = "uploads/{year}/{month}"
 	}
-	subdir = objectDir(images.ImageSvc.ReplaceMagicVariables(subdir, header.Filename, c.GetInt("user_role")), bucket.Type)
+	subdir = objectDir(images.ImageSvc.ReplaceMagicVariables(subdir, header.Filename, role), bucket.Type)
 	name := processed.UniqueFileName
 	for attempt := range 3 {
 		if attempt > 0 {
-			name = images.ImageSvc.BuildOutputFileName(header.Filename, processed.OutputExt, *setting, c.GetInt("user_role"))
+			name = images.ImageSvc.BuildOutputFileName(header.Filename, processed.OutputExt, *setting, role)
 		}
 		key := ensureLeadingSlash(PathJoin(subdir, name))
 		thumb := ensureLeadingSlash(buildThumbnailPath(subdir, name))
@@ -75,7 +73,7 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 		if _, err := processed.Body.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		err := store.Create(c.Request.Context(), key, processed.Body, processed.MimeType)
+		err := store.Create(ctx, key, processed.Body, processed.MimeType)
 		if errors.Is(err, storageobject.ErrConflict) {
 			continue
 		}
@@ -93,11 +91,11 @@ func createProcessedUpload(c *gin.Context, setting *models.Settings, bucket *mod
 			Width: processed.Width, Height: processed.Height, ContentHash: processed.ContentHash,
 			CreatedAt: time.Now().Format("2006-01-02 15:04:05"), CreatedObjects: []interfaces.CreatedObject{{Key: key}},
 		}
-		if conflict := createDerived(c.Request.Context(), store, bucket.Id, result, []derivedObject{
+		if conflict := createDerived(ctx, store, bucket.Id, result, []derivedObject{
 			{setting.Thumbnail, "缩略图", thumb, processed.ThumbnailBytes, &result.ThumbnailURL, &result.ThumbnailSize},
 			{setting.AnimatedPoster, "动图首帧", poster, processed.PosterBytes, &result.PosterURL, &result.PosterSize},
 		}); conflict {
-			RemoveCreatedObjects(c.Request.Context(), store, bucket.Id, result.CreatedObjects)
+			RemoveCreatedObjects(ctx, store, bucket.Id, result.CreatedObjects)
 			continue
 		}
 		return result, nil

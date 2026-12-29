@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -395,6 +396,51 @@ func TestS3StoreContract(t *testing.T) {
 			{"server error", server.failReads(http.StatusInternalServerError), http.StatusBadGateway, "HTTP 500"},
 		},
 	})
+}
+
+func TestS3MediaSendsHeadOnlyWhenNeeded(t *testing.T) {
+	server, _ := startContractHTTPServer(t, "/test-bucket/", http.StatusNoContent)
+	server.objects["a.png"] = []byte("0123456789")
+	var methods []string
+	counting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		server.ServeHTTP(w, r)
+	}))
+	defer counting.Close()
+	store, err := DefaultFactory.Open(s3TestBucket(counting.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modified := time.Unix(1700000000, 0).UTC().Format(http.TimeFormat)
+	whole := MediaResult{StatusCode: http.StatusOK, ContentType: "image/png", ContentLength: 10, AcceptRanges: "bytes", ETag: `"etag-1"`, LastModified: modified}
+	partial := whole
+	partial.StatusCode, partial.ContentLength, partial.ContentRange = http.StatusPartialContent, 3, "bytes 2-4/10"
+	missing := MediaResult{StatusCode: http.StatusNotFound, ContentLength: -1}
+	for name, tc := range map[string]struct {
+		req     MediaRequest
+		methods []string
+		want    MediaResult
+		body    string
+	}{
+		"whole":            {MediaRequest{Key: "a.png"}, []string{"GET"}, whole, "0123456789"},
+		"head":             {MediaRequest{Key: "a.png", Method: http.MethodHead}, []string{"HEAD"}, whole, ""},
+		"range":            {MediaRequest{Key: "a.png", ByteRange: "bytes=2-4"}, []string{"HEAD", "GET"}, partial, "234"},
+		"stale if-range":   {MediaRequest{Key: "a.png", ByteRange: "bytes=2-4", IfRange: `"old"`}, []string{"HEAD", "GET"}, whole, "0123456789"},
+		"missing":          {MediaRequest{Key: "b.png"}, []string{"GET"}, missing, ""},
+		"missing on range": {MediaRequest{Key: "b.png", ByteRange: "bytes=2-4"}, []string{"HEAD"}, missing, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			methods = nil
+			res, body := fetchMedia(t, store, tc.req)
+			if !slices.Equal(methods, tc.methods) {
+				t.Errorf("requests = %v, want %v", methods, tc.methods)
+			}
+			res.Body = nil
+			if *res != tc.want || body != tc.body {
+				t.Errorf("got %+v %q, want %+v %q", *res, body, tc.want, tc.body)
+			}
+		})
+	}
 }
 
 func TestS3CreateErrorClassification(t *testing.T) {

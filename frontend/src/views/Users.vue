@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorMessage, isStaleError, type ListUsersQuery, type ManagedUser } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
-import { confirm, toast, UiAvatar, UiButton, UiDialog, UiMenu, UiMenuItem, UiMenuSeparator, UiSegmented } from '@/components/ui'
+import { confirm, toast, UiAvatar, UiButton, UiDialog, UiLoadError, UiMenu, UiMenuItem, UiMenuSeparator, UiSegmented } from '@/components/ui'
 import UserCreateDialog from '@/components/users/UserCreateDialog.vue'
 import UserDrawer from '@/components/users/UserDrawer.vue'
 import { ALL_CODES } from '@/components/users/permissions'
@@ -89,11 +89,11 @@ const storagesPartial = ref(false)
 const defaultStorage = ref(0)
 const loadStorages = async () => {
   try {
-    const options = await api.uploadOptions()
+    const [options, buckets] = await Promise.all([api.uploadOptions(), api.listBuckets().catch(() => null)])
     defaultStorage.value = Number(options.default_storage) || 0
-    try {
-      storages.value = (await api.listBuckets()).map(item => ({ id: item.id, name: item.name, type: item.type, disabled: item.disabled }))
-    } catch {
+    if (buckets) {
+      storages.value = buckets.map(item => ({ id: item.id, name: item.name, type: item.type, disabled: item.disabled }))
+    } else {
       // 没有存储管理权限时读不到完整列表，退回到当前可上传的存储
       const list = Array.isArray(options.storage_buckets) ? options.storage_buckets as Record<string, unknown>[] : []
       storages.value = list.map(item => ({ id: Number(item.id), name: String(item.name ?? ''), type: String(item.type ?? ''), disabled: false }))
@@ -230,11 +230,7 @@ const removeUser = async (user: ManagedUser) => {
       <UiSegmented v-model="role" :options="roleOptions" aria-label="按角色筛选" />
     </div>
 
-    <div v-if="loadError" class="mb-4 flex flex-wrap items-center gap-3 rounded-oi border border-oi-line bg-oi-danger-soft px-4 py-3 text-[13px] text-oi-danger" role="alert">
-      <i class="ri-error-warning-line" aria-hidden="true" />
-      <span class="min-w-0 flex-1">{{ loadError }}</span>
-      <UiButton size="sm" @click="load">重试</UiButton>
-    </div>
+    <UiLoadError v-if="loadError" :message="loadError" @retry="load" />
 
     <section class="-mx-4 overflow-x-auto px-4 min-[900px]:mx-0 min-[900px]:overflow-visible min-[900px]:px-0" :aria-busy="loading">
       <table :class="['w-full border-separate border-spacing-0 transition-opacity', loading && users.length && 'opacity-60']">

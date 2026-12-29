@@ -1,5 +1,6 @@
 import { readonly, ref } from 'vue'
 import { api, type TagUsage } from '@/api/client.ts'
+import { readStorage, writeStorage } from '@/utils/storage'
 
 const TAG_COLORS = ['#10a064', '#3b82f6', '#f59e0b', '#ec7598', '#8b5cf6', '#14b8a6', '#ef4444']
 const RECENT_KEY = 'recent-tags'
@@ -29,7 +30,7 @@ let loading: Promise<void> | null = null
 
 const readRecent = (): number[] => {
   try {
-    const value = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]')
+    const value = JSON.parse(readStorage(RECENT_KEY) || '[]')
     return Array.isArray(value) ? value.filter(id => Number.isInteger(id)).slice(0, RECENT_LIMIT) : []
   } catch {
     return []
@@ -37,9 +38,7 @@ const readRecent = (): number[] => {
 }
 // 「最近使用」只记在当前浏览器里
 const recentIds = ref<number[]>(readRecent())
-const saveRecent = () => {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds.value)) } catch { /* 不保存也不影响使用 */ }
-}
+const saveRecent = () => writeStorage(RECENT_KEY, JSON.stringify(recentIds.value))
 
 /** 读取全部标签和使用次数；force 时重新请求（文件的标签变化后用来刷新次数） */
 export const loadTags = (force = false) => {
@@ -55,6 +54,9 @@ export const loadTags = (force = false) => {
     })
   return loading
 }
+
+/** Best effort: a failure keeps the counts already shown. */
+export const refreshTags = () => { void loadTags(true).catch(() => undefined) }
 
 export const markTagUsed = (id: number) => {
   recentIds.value = [id, ...recentIds.value.filter(item => item !== id)].slice(0, RECENT_LIMIT)
@@ -84,6 +86,9 @@ export const deleteTag = async (id: number) => {
     saveRecent()
   }
 }
+
+export const byTagName = (a: TagUsage, b: TagUsage) => a.name.localeCompare(b.name, 'zh')
+export const byTagUsage = (a: TagUsage, b: TagUsage) => b.count - a.count || byTagName(a, b)
 
 export const tagById = (id: number) => tags.value.find(tag => tag.id === id)
 

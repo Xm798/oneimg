@@ -661,7 +661,7 @@ func TestStorageSetDisabledGuardsAndBlocksUploads(t *testing.T) {
 			t.Fatal("disabled storage is offered for upload")
 		}
 	}
-	if _, err := NewUploadService(db).UploadBatch(newUploadTestGinContext(admin), admin, nil, 3, nil); !errors.Is(err, ErrStorageDisabled) {
+	if _, err := NewUploadService(db).UploadBatch(context.Background(), admin, nil, 3, nil); !errors.Is(err, ErrStorageDisabled) {
 		t.Fatalf("upload to disabled storage error = %v", err)
 	}
 	title := "unchanged"

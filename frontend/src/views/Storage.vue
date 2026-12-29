@@ -6,9 +6,9 @@ import StorageDeleteDialog from '@/components/storage/StorageDeleteDialog.vue'
 import StorageDomainDialog from '@/components/storage/StorageDomainDialog.vue'
 import StorageFormDialog from '@/components/storage/StorageFormDialog.vue'
 import { storageAccess } from '@/components/storage/storageInfo'
-import { confirm, toast, UiButton, UiSelect } from '@/components/ui'
+import { confirm, toast, UiButton, UiLoadError, UiSelect } from '@/components/ui'
 import { useSession } from '@/composables/useSession'
-import { loadUploadOptions } from '@/composables/useUploadQueue'
+import { refreshUploadOptions } from '@/composables/useUploadQueue'
 import { hasPermission } from '@/utils/permissions.ts'
 
 const { user } = useSession()
@@ -48,7 +48,7 @@ const load = async () => {
 // 上传页的存储列表跟着刷新
 const refresh = async () => {
   await load()
-  void loadUploadOptions(true).catch(() => undefined)
+  refreshUploadOptions()
 }
 onMounted(load)
 
@@ -172,11 +172,7 @@ const directCount = computed(() => storages.value.filter(storage => storageAcces
       <UiButton v-if="canCreate" variant="primary" @click="openForm(null)"><i class="ri-add-line" aria-hidden="true" />添加存储</UiButton>
     </header>
 
-    <div v-if="loadError" class="mb-4 flex flex-wrap items-center gap-3 rounded-oi border border-oi-line bg-oi-danger-soft px-4 py-3 text-[13px] text-oi-danger" role="alert">
-      <i class="ri-error-warning-line" aria-hidden="true" />
-      <span class="min-w-0 flex-1">{{ loadError }}</span>
-      <UiButton size="sm" @click="load">重试</UiButton>
-    </div>
+    <UiLoadError v-if="loadError" :message="loadError" @retry="load" />
 
     <section
       v-if="storages.length"

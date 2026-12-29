@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"oneimg/backend/database"
 	"oneimg/backend/models"
 
 	"gorm.io/gorm"
@@ -150,7 +151,7 @@ func (s *StatsService) ImageTrend(user models.User, period string) ([]TrendPoint
 	columns := sums.windows(items)
 	// The overall range only prunes rows; each column still applies its own window.
 	overall := timeWindow{start: items[0].start, end: items[len(items)-1].end}
-	condition, args := windowCondition(s.db, overall)
+	condition, args := database.TimeWindow(s.db, "created_at", overall.start, overall.end)
 	values, err := sums.scan(s.imageScope(user).Where(condition, args...))
 	if err != nil {
 		return nil, err
@@ -208,16 +209,6 @@ func localDay(value time.Time) time.Time {
 	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, value.Location())
 }
 
-// windowCondition tests created_at against [start, end). SQLite compares
-// julianday values because stored timestamps may use mixed text formats; a
-// NULL or unparseable created_at makes the test NULL, excluding the row.
-func windowCondition(db *gorm.DB, item timeWindow) (string, []any) {
-	if db.Dialector.Name() == "sqlite" {
-		return "julianday(created_at) >= julianday(?) AND julianday(created_at) < julianday(?)", []any{item.start.UTC().Format(time.RFC3339Nano), item.end.UTC().Format(time.RFC3339Nano)}
-	}
-	return "created_at >= ? AND created_at < ?", []any{item.start.UTC(), item.end.UTC()}
-}
-
 // aggregate collects SUM columns for a single SELECT. CASE rather than FILTER
 // and the BIGINT cast keep SQLite and PostgreSQL results scannable as int64.
 type aggregate struct {
@@ -235,7 +226,7 @@ func (a *aggregate) add(expression string, args ...any) int {
 type windowColumns struct{ all, video int }
 
 func (a *aggregate) window(item timeWindow) windowColumns {
-	condition, args := windowCondition(a.db, item)
+	condition, args := database.TimeWindow(a.db, "created_at", item.start, item.end)
 	return windowColumns{
 		all:   a.add("CASE WHEN "+condition+" THEN 1 ELSE 0 END", args...),
 		video: a.add("CASE WHEN "+condition+" AND "+models.VideoSQL+" THEN 1 ELSE 0 END", args...),

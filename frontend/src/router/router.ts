@@ -79,24 +79,29 @@ const noticeTransientFailure = () => {
 let verifiedUsername: string | undefined
 
 router.beforeEach(async (to, from) => {
+  const userInfo: SessionUser = getStoredUser()
+  // Query-only changes, such as gallery filters and paging, reuse the check made on entering the page.
+  const verified = to.path === from.path && verifiedUsername === userInfo.username
+  const account = !to.meta.public && userInfo.username && !verified ? api.me() : undefined
+  // Handled by the await below; this keeps a rejection that arrives before the site config from being reported as unhandled.
+  account?.catch(() => undefined)
+
   await loadSiteConfig()
   document.title = getPageTitle(to)
 
   if (to.meta.public) return true
 
-  const userInfo: SessionUser = getStoredUser()
   if (!userInfo.username) {
     clearSession()
     return loginRedirect(to)
   }
 
-  // Query-only changes, such as gallery filters and paging, reuse the check made on entering the page.
-  if (to.path === from.path && verifiedUsername === userInfo.username) return accessTarget(to, userInfo)
+  if (!account) return accessTarget(to, userInfo)
   verifiedUsername = undefined
 
   let me: User
   try {
-    me = await api.me()
+    me = await account
   } catch (error) {
     if (error instanceof ApiError && [401, 403].includes(Number(error.problem?.status))) {
       clearSession()

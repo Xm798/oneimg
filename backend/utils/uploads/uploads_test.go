@@ -9,8 +9,6 @@ import (
 	"image/png"
 	"io"
 	"log"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"syscall"
@@ -22,8 +20,6 @@ import (
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/internal/testdb"
-
-	"github.com/gin-gonic/gin"
 )
 
 func TestBuildThumbnailPathUsesIndependentPrefix(t *testing.T) {
@@ -93,7 +89,6 @@ func TestObjectDirKeepsLocalUploadsUnderUploadsAndDropsDotSegments(t *testing.T)
 }
 
 func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Chdir(t.TempDir())
 	images.InitImageService()
 
@@ -114,11 +109,7 @@ func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-		c.Set("user_id", 1)
-
-		res, err := UploadWithStore(c, &setting, &bucket, uploadHeader(t, "dup.png", "image/png", buf.Bytes()), storage.NewLocalStore())
+		res, err := UploadWithStore(context.Background(), models.User{ID: 1}, &setting, &bucket, uploadHeader(t, "dup.png", "image/png", buf.Bytes()), storage.NewLocalStore())
 		if err == nil || res != nil {
 			t.Fatalf("UploadWithStore() = (%+v, %v), want (nil, non-nil error)", res, err)
 		}
@@ -132,11 +123,7 @@ func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 		database.SetDB(nil)
 		t.Cleanup(func() { database.SetDB(origDB) })
 
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-		c.Set("user_id", 1)
-
-		res, err := findDuplicateUploadResult(c, &bucket, "deadbeef")
+		res, err := findDuplicateUploadResult(context.Background(), 1, &bucket, "deadbeef")
 		if err == nil || res != nil {
 			t.Fatalf("findDuplicateUploadResult(nil db) = (%+v, %v), want error", res, err)
 		}
@@ -150,11 +137,7 @@ func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
-		c.Set("user_id", 1)
-
-		_, err := findDuplicateUploadResult(c, &bucket, "deadbeef")
+		_, err := findDuplicateUploadResult(ctx, 1, &bucket, "deadbeef")
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("findDuplicateUploadResult(canceled) err = %v, want context.Canceled", err)
 		}
@@ -162,7 +145,6 @@ func TestDedupLookupFailureRejectsUploadWithoutWritingObject(t *testing.T) {
 }
 
 func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	images.InitImageService()
 
 	var logBuf bytes.Buffer
@@ -175,8 +157,6 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		log.SetFlags(origFlags)
 	})
 
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 	header := uploadHeader(t, "photo.png", "image/png", []byte("main-body"))
 	setting := &models.Settings{DefaultPath: "uploads/2026/08", Thumbnail: true}
 	bucket := &models.Buckets{Id: 7, Type: "default"}
@@ -200,7 +180,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		remove: func(context.Context, string) error { return nil },
 	}
 
-	result, err := createProcessedUpload(c, setting, bucket, header, processed, store)
+	result, err := createProcessedUpload(context.Background(), 0, setting, bucket, header, processed, store)
 	if err != nil {
 		t.Fatalf("createProcessedUpload() err = %v, want main upload to succeed", err)
 	}
@@ -230,7 +210,7 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		},
 		remove: func(context.Context, string) error { return nil },
 	}
-	result, err = createProcessedUpload(c, setting, bucket, header, processed, uncertainStore)
+	result, err = createProcessedUpload(context.Background(), 0, setting, bucket, header, processed, uncertainStore)
 	if err != nil || !result.Success || result.ThumbnailURL != "" {
 		t.Fatalf("uncertain thumbnail result = (%+v, %v)", result, err)
 	}

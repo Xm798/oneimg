@@ -46,26 +46,18 @@ type imageDTO struct {
 func toTagDTO(item models.Tags) tagDTO { return tagDTO{ID: item.Id, Name: item.Name} }
 
 func toImageDTO(item services.ImageRecord) imageDTO {
-	tags := make([]tagDTO, 0, len(item.Tags))
-	for _, tag := range item.Tags {
-		tags = append(tags, toTagDTO(tag))
-	}
 	image := item.Image
 	return imageDTO{ID: image.Id, URL: image.Url, Thumbnail: image.Thumbnail, Poster: image.Poster, IsAnimated: image.IsAnimated, FileName: image.FileName,
 		OriginalFileName: image.OriginalFileName, OriginalFileSize: image.OriginalFileSize, FileSize: image.FileSize,
 		MimeType: image.MimeType, Width: image.Width, Height: image.Height, Storage: image.Storage,
-		BucketID: image.BucketId, UserID: image.UserId, UploaderRole: item.UploaderRole, Tags: tags, CreatedAt: image.CreatedAt.UTC()}
+		BucketID: image.BucketId, UserID: image.UserId, UploaderRole: item.UploaderRole, Tags: mapSlice(item.Tags, toTagDTO), CreatedAt: image.CreatedAt.UTC()}
 }
 
 // imageSortFields must match the ImageSort enum in api/openapi.yaml.
 var imageSortFields = map[string]bool{"created_at": true, "file_size": true, "filename": true, "id": true}
 
 func (s *Server) listImages(c *gin.Context) {
-	page, ok := parsePositiveQuery(c, "page", 1, 0)
-	if !ok {
-		return
-	}
-	pageSize, ok := parsePositiveQuery(c, "page_size", 20, 100)
+	page, pageSize, ok := parsePage(c)
 	if !ok {
 		return
 	}
@@ -74,14 +66,8 @@ func (s *Server) listImages(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "media_type 只能是 image 或 video")
 		return
 	}
-	sort := c.DefaultQuery("sort", "created_at")
-	if !imageSortFields[sort] {
-		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "sort 参数无效")
-		return
-	}
-	order := strings.ToLower(c.DefaultQuery("order", "desc"))
-	if order != "asc" && order != "desc" {
-		writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "order 只能是 asc 或 desc")
+	sort, order, ok := parseSort(c, imageSortFields, "created_at")
+	if !ok {
 		return
 	}
 	tagIDs, ok := parseCSVPositiveInts(c, "tag_ids")
@@ -97,41 +83,25 @@ func (s *Server) listImages(c *gin.Context) {
 		}
 		untagged = value
 	}
-	var bucketID *int
-	if raw, exists := c.GetQuery("bucket_id"); exists {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value <= 0 {
-			writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "bucket_id 必须是正整数")
-			return
-		}
-		bucketID = &value
+	bucketID, ok := parseOptionalID(c, "bucket_id")
+	if !ok {
+		return
 	}
-	var uploaderRole *int
-	if raw, exists := c.GetQuery("uploader_role"); exists {
-		value, err := strconv.Atoi(raw)
-		if err != nil || (value != models.RoleAdmin && value != models.RoleUser) {
-			writeProblem(c, http.StatusUnprocessableEntity, "invalid_query_parameter", "uploader_role 参数无效")
-			return
-		}
-		principal, _ := principalFrom(c)
-		if principal.User.Role != models.RoleAdmin {
-			writeProblem(c, http.StatusForbidden, "permission_denied", "只有管理员可以按上传者角色筛选")
-			return
-		}
-		uploaderRole = &value
+	uploaderRole, ok := parseOptionalRole(c, "uploader_role")
+	if !ok {
+		return
 	}
 	principal, _ := principalFrom(c)
+	if uploaderRole != nil && principal.User.Role != models.RoleAdmin {
+		writeProblem(c, http.StatusForbidden, "permission_denied", "只有管理员可以按上传者角色筛选")
+		return
+	}
 	items, total, err := s.svc(c).Images.List(services.ImageListQuery{MediaType: mediaType, Page: page, PageSize: pageSize, Sort: sort, Order: order, Search: c.Query("q"), BucketID: bucketID, TagIDs: tagIDs, Untagged: untagged, UploaderRole: uploaderRole, User: *principal.User})
 	if err != nil {
 		writeInternalProblem(c, "image_list_failed", "读取图片列表失败", err)
 		return
 	}
-	dtos := make([]imageDTO, 0, len(items))
-	for _, item := range items {
-		dtos = append(dtos, toImageDTO(item))
-	}
-	totalPages := (total + int64(pageSize) - 1) / int64(pageSize)
-	writeData(c, http.StatusOK, dtos, &Meta{Pagination: &Pagination{Page: page, PageSize: pageSize, Total: total, TotalPages: totalPages}})
+	writeData(c, http.StatusOK, mapSlice(items, toImageDTO), paginationMeta(page, pageSize, total))
 }
 
 type imageStorageDTO struct {
@@ -148,11 +118,21 @@ func (s *Server) listImageStorages(c *gin.Context) {
 		writeInternalProblem(c, "image_storage_list_failed", "读取媒体存储列表失败", err)
 		return
 	}
-	result := make([]imageStorageDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, imageStorageDTO{ID: item.Id, Name: item.Name, Type: item.Type, Disabled: item.Disabled})
+	writeData(c, http.StatusOK, mapSlice(items, func(item models.Buckets) imageStorageDTO {
+		return imageStorageDTO{ID: item.Id, Name: item.Name, Type: item.Type, Disabled: item.Disabled}
+	}), nil)
+}
+
+func handleImageLookupError(c *gin.Context, err error, notFound string) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		writeProblem(c, http.StatusNotFound, "image_not_found", notFound)
+	default:
+		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
 	}
-	writeData(c, http.StatusOK, result, nil)
+	return true
 }
 
 func (s *Server) getImage(c *gin.Context) {
@@ -161,12 +141,7 @@ func (s *Server) getImage(c *gin.Context) {
 		return
 	}
 	item, err := s.svc(c).Images.Get(id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
-		return
-	}
-	if err != nil {
-		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
+	if handleImageLookupError(c, err, "图片不存在") {
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -183,12 +158,7 @@ func (s *Server) deleteImage(c *gin.Context) {
 		return
 	}
 	found, err := s.svc(c).Images.GetMany([]int{id})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
-		return
-	}
-	if err != nil {
-		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
+	if handleImageLookupError(c, err, "图片不存在") {
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -229,12 +199,7 @@ func (s *Server) changeSingleImageTag(c *gin.Context, add bool) {
 		return
 	}
 	found, err := s.svc(c).Images.GetMany([]int{imageID})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeProblem(c, http.StatusNotFound, "image_not_found", "图片不存在")
-		return
-	}
-	if err != nil {
-		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
+	if handleImageLookupError(c, err, "图片不存在") {
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -275,20 +240,15 @@ func (s *Server) patchImageTags(c *gin.Context) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "图片和标签 ID 必须全部为正整数")
 		return
 	}
-	input.ImageIDs = positiveUnique(input.ImageIDs)
-	input.AddTagIDs = positiveUnique(input.AddTagIDs)
-	input.RemoveTagIDs = positiveUnique(input.RemoveTagIDs)
+	input.ImageIDs = services.UniquePositive(input.ImageIDs)
+	input.AddTagIDs = services.UniquePositive(input.AddTagIDs)
+	input.RemoveTagIDs = services.UniquePositive(input.RemoveTagIDs)
 	if len(input.ImageIDs) == 0 || (len(input.AddTagIDs) == 0 && len(input.RemoveTagIDs) == 0) {
 		writeProblem(c, http.StatusUnprocessableEntity, "validation_error", "image_ids 及标签变更不能为空")
 		return
 	}
 	images, err := s.svc(c).Images.GetMany(input.ImageIDs)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeProblem(c, http.StatusNotFound, "image_not_found", "一个或多个图片不存在")
-		return
-	}
-	if err != nil {
-		writeInternalProblem(c, "image_read_failed", "读取图片失败", err)
+	if handleImageLookupError(c, err, "一个或多个图片不存在") {
 		return
 	}
 	principal, _ := principalFrom(c)
@@ -312,21 +272,6 @@ func (s *Server) patchImageTags(c *gin.Context) {
 	writeData(c, http.StatusOK, gin.H{"image_ids": input.ImageIDs, "added_tag_ids": input.AddTagIDs, "removed_tag_ids": input.RemoveTagIDs}, nil)
 }
 
-func positiveUnique(values []int) []int {
-	seen := map[int]struct{}{}
-	result := make([]int, 0, len(values))
-	for _, value := range values {
-		if value <= 0 {
-			continue
-		}
-		if _, ok := seen[value]; !ok {
-			seen[value] = struct{}{}
-			result = append(result, value)
-		}
-	}
-	return result
-}
-
 func allPositive(values []int) bool {
 	for _, value := range values {
 		if value <= 0 {
@@ -337,14 +282,16 @@ func allPositive(values []int) bool {
 }
 
 type uploadFileDTO struct {
-	FileName  string    `json:"file_name"`
-	Success   bool      `json:"success"`
-	Duplicate bool      `json:"duplicate,omitempty"`
-	Image     *imageDTO `json:"image,omitempty"`
-	Error     *struct {
-		Code   string `json:"code"`
-		Detail string `json:"detail"`
-	} `json:"error,omitempty"`
+	FileName  string          `json:"file_name"`
+	Success   bool            `json:"success"`
+	Duplicate bool            `json:"duplicate,omitempty"`
+	Image     *imageDTO       `json:"image,omitempty"`
+	Error     *uploadErrorDTO `json:"error,omitempty"`
+}
+
+type uploadErrorDTO struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
 }
 
 func (s *Server) uploadImages(c *gin.Context) {
@@ -413,7 +360,7 @@ func (s *Server) uploadImages(c *gin.Context) {
 		bucketID = value
 	}
 	principal, _ := principalFrom(c)
-	results, err := s.svc(c).Uploads.UploadBatch(c, *principal.User, files, bucketID, tagIDs)
+	results, err := s.svc(c).Uploads.UploadBatch(c.Request.Context(), *principal.User, files, bucketID, tagIDs)
 	if err != nil && writeUploadTargetProblem(c, err) {
 		return
 	}
@@ -437,17 +384,11 @@ func (s *Server) uploadImages(c *gin.Context) {
 		dto := uploadFileDTO{FileName: result.FileName}
 		if result.Error != nil {
 			code, detail, _ := reportUploadError(c, result.Error)
-			dto.Error = &struct {
-				Code   string `json:"code"`
-				Detail string `json:"detail"`
-			}{Code: code, Detail: detail}
+			dto.Error = &uploadErrorDTO{Code: code, Detail: detail}
 		} else {
 			record, ok := records[result.ImageID]
 			if !ok {
-				dto.Error = &struct {
-					Code   string `json:"code"`
-					Detail string `json:"detail"`
-				}{Code: "image_read_failed", Detail: "图片已上传但响应组装失败"}
+				dto.Error = &uploadErrorDTO{Code: "image_read_failed", Detail: "图片已上传但响应组装失败"}
 			} else {
 				image := toImageDTO(record)
 				dto.Image = &image
@@ -489,7 +430,7 @@ func (s *Server) importImage(c *gin.Context) {
 	if input.BucketID != nil {
 		bucketID = *input.BucketID
 	}
-	tagIDs := positiveUnique(input.TagIDs)
+	tagIDs := services.UniquePositive(input.TagIDs)
 	principal, _ := principalFrom(c)
 	// Authorization and storage checks run before any outbound request.
 	if err := s.svc(c).Uploads.ResolveTargetBucket(*principal.User, setting, bucketID, tagIDs); err != nil {
@@ -510,7 +451,7 @@ func (s *Server) importImage(c *gin.Context) {
 		return
 	}
 	defer form.RemoveAll()
-	results, err := s.svc(c).Uploads.UploadBatch(c, *principal.User, []*multipart.FileHeader{header}, bucketID, tagIDs)
+	results, err := s.svc(c).Uploads.UploadBatch(c.Request.Context(), *principal.User, []*multipart.FileHeader{header}, bucketID, tagIDs)
 	if err != nil && writeUploadTargetProblem(c, err) {
 		return
 	}

@@ -62,7 +62,7 @@ func TestFailureCauseOfUnreachableStorage(t *testing.T) {
 		bucket models.Buckets
 		cause  string
 	}{
-		"s3":        {s3TestBucket(endpoint), "HeadObject connection refused"},
+		"s3":        {s3TestBucket(endpoint), "GetObject connection refused"},
 		"webdav":    {webdavBucket(endpoint), "connection refused"},
 		"ftp":       {ftpTestBucket("127.0.0.1", address.Port), "connection refused"},
 		"untrusted": {webdavBucket(tlsServer.URL), "TLS certificate signed by unknown authority"},

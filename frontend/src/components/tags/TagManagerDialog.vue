@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { errorMessage, type TagUsage } from '@/api/client.ts'
-import { toast, UiButton, UiDialog, UiSelect } from '@/components/ui'
-import { createTag, deleteTag, renameTag, tagColor, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
+import { toast, UiButton, UiCheckMark, UiDialog, UiSelect } from '@/components/ui'
+import { byTagName, byTagUsage, createTag, deleteTag, renameTag, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
+import TagDot from './TagDot.vue'
 
 // 管理标签：搜索、排序、新建、重命名、单个或批量删除；「未使用」配合「全选未使用」用来清理
 
@@ -37,8 +38,8 @@ const list = computed(() => {
   if (keyword) items = items.filter(tag => tag.name.toLowerCase().includes(keyword))
   if (state.unused) items = items.filter(tag => !tag.count)
   const compare: Record<string, (a: TagUsage, b: TagUsage) => number> = {
-    count: (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'),
-    name: (a, b) => a.name.localeCompare(b.name, 'zh'),
+    count: byTagUsage,
+    name: byTagName,
     new: (a, b) => b.id - a.id,
   }
   return items.sort(compare[state.sort])
@@ -153,16 +154,18 @@ const showTag = (id: number) => {
         :key="tag.id"
         :class="['flex h-11 items-center gap-2.5 border-b border-oi-line px-2', state.selected.includes(tag.id) ? 'bg-oi-accent-soft' : 'hover:bg-oi-panel']"
       >
-        <button
+        <UiCheckMark
           v-if="canDelete"
+          as="button"
           type="button"
           role="checkbox"
           :aria-checked="state.selected.includes(tag.id)"
           :aria-label="`选择 ${tag.name}`"
-          :class="['grid h-[18px] w-[18px] flex-none place-items-center rounded-md border-[1.5px] text-[13px] transition-colors', state.selected.includes(tag.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']"
+          :checked="state.selected.includes(tag.id)"
+          class="transition-colors"
           @click="toggleSelected(tag.id)"
-        ><i class="ri-check-line" aria-hidden="true" /></button>
-        <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+        />
+        <TagDot :name="tag.name" />
         <input
           v-if="state.editing === tag.id"
           ref="editInput"

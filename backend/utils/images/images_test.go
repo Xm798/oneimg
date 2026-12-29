@@ -9,6 +9,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"math/rand/v2"
 	"mime/multipart"
 	"net/textproto"
 	"os"
@@ -242,15 +243,12 @@ func TestDecodeImageAppliesJPEGEXIFOrientation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, format, err := svc.decodeImage(
-				bytes.NewReader(addJPEGOrientation(t, jpegBytes, tt.orientation)),
-				"image/jpeg",
-			)
+			got, format, err := svc.decodeBytes(addJPEGOrientation(t, jpegBytes, tt.orientation))
 			if err != nil {
-				t.Fatalf("decodeImage() error = %v", err)
+				t.Fatalf("decodeBytes() error = %v", err)
 			}
 			if format != "jpeg" {
-				t.Fatalf("decodeImage() format = %q, want jpeg", format)
+				t.Fatalf("decodeBytes() format = %q, want jpeg", format)
 			}
 			assertImagesEqual(t, got, tt.transform(base))
 		})
@@ -280,12 +278,12 @@ func TestDecodeImageIgnoresMissingOrInvalidJPEGOrientation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, format, err := svc.decodeImage(bytes.NewReader(tt.data), "image/jpeg")
+			got, format, err := svc.decodeBytes(tt.data)
 			if err != nil {
-				t.Fatalf("decodeImage() error = %v", err)
+				t.Fatalf("decodeBytes() error = %v", err)
 			}
 			if format != "jpeg" {
-				t.Fatalf("decodeImage() format = %q, want jpeg", format)
+				t.Fatalf("decodeBytes() format = %q, want jpeg", format)
 			}
 			assertImagesEqual(t, got, base)
 		})
@@ -396,12 +394,12 @@ func TestInspectOriginalImageUsesVisualJPEGOrientation(t *testing.T) {
 	svc := &ImageService{}
 	fileBytes := addJPEGOrientation(t, testJPEGBytes(t, 600, 400), 8)
 
-	info, err := svc.InspectOriginalImage(fileBytes, "oriented.jpg", "image/jpeg")
+	info, err := svc.InspectOriginalImageContext(t.Context(), fileBytes)
 	if err != nil {
-		t.Fatalf("InspectOriginalImage() error = %v", err)
+		t.Fatalf("InspectOriginalImageContext() error = %v", err)
 	}
 	if info.Width != 400 || info.Height != 600 {
-		t.Fatalf("InspectOriginalImage() size = %dx%d, want 400x600", info.Width, info.Height)
+		t.Fatalf("InspectOriginalImageContext() size = %dx%d, want 400x600", info.Width, info.Height)
 	}
 	thumbnail, err := webp.Decode(bytes.NewReader(info.ThumbnailBytes))
 	if err != nil {
@@ -729,5 +727,69 @@ func TestProcessImagePreservesValidAnimatedWebP(t *testing.T) {
 		if _, err := svc.ProcessImage(bytes.NewReader(bad), testHeader("a.webp", "image/webp", len(bad)), models.Settings{AllowedTypes: allImageTypes}, 1); err == nil {
 			t.Fatal("truncated animation accepted")
 		}
+	}
+}
+
+func webpSourceCases() map[string]image.Image {
+	r := rand.New(rand.NewPCG(1, 2))
+	noise := func(pix []byte) {
+		for i := range pix {
+			pix[i] = byte(r.Uint32())
+		}
+	}
+	cases := map[string]image.Image{}
+	for _, ratio := range []image.YCbCrSubsampleRatio{
+		image.YCbCrSubsampleRatio444, image.YCbCrSubsampleRatio422, image.YCbCrSubsampleRatio420,
+		image.YCbCrSubsampleRatio440, image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410,
+	} {
+		img := image.NewYCbCr(image.Rect(0, 0, 67, 45), ratio)
+		noise(img.Y)
+		noise(img.Cb)
+		noise(img.Cr)
+		cases[ratio.String()] = img
+		cases[ratio.String()+" sub-image"] = img.SubImage(image.Rect(3, 5, 40, 32))
+	}
+	img := image.NewNRGBA(image.Rect(-4, -2, 256, 254))
+	noise(img.Pix)
+	cases["NRGBA"] = img
+	cases["NRGBA sub-image"] = img.SubImage(image.Rect(-1, 5, 40, 32))
+	return cases
+}
+
+func TestWebPSourceKeepsEncodedBytes(t *testing.T) {
+	for name, img := range webpSourceCases() {
+		t.Run(name, func(t *testing.T) {
+			source := webpSource(img)
+			if source == img {
+				t.Fatal("image was not converted")
+			}
+			for _, options := range []*webp.Options{{Quality: 0}, {Quality: 80}, {Quality: 100}, {Lossless: true}} {
+				var want, got bytes.Buffer
+				if err := webp.Encode(&want, img, options); err != nil {
+					t.Fatal(err)
+				}
+				if err := webp.Encode(&got, source, options); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got.Bytes(), want.Bytes()) {
+					t.Fatalf("encoded bytes differ with %+v", *options)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkWebPSource(b *testing.B) {
+	bounds := image.Rect(0, 0, 4000, 3000)
+	for name, img := range map[string]image.Image{
+		"YCbCr420": image.NewYCbCr(bounds, image.YCbCrSubsampleRatio420),
+		"NRGBA":    image.NewNRGBA(bounds),
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				webpSource(img)
+			}
+		})
 	}
 }

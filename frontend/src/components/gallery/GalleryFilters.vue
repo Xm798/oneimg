@@ -2,7 +2,9 @@
 import { computed, ref } from 'vue'
 import type { TagUsage } from '@/api/client.ts'
 import StorageTypeIcon from '@/components/storage/StorageTypeIcon.vue'
-import { tagById, tagColor, useTags } from '@/composables/useTags'
+import TagDot from '@/components/tags/TagDot.vue'
+import { UiCheckMark } from '@/components/ui'
+import { byTagUsage, tagById, useTags } from '@/composables/useTags'
 import type { GalleryFilter, MediaKind, MediaStorage, UploaderRole } from './types'
 
 // 图库左侧的筛选栏；手机端放在抽屉里，内容相同
@@ -20,11 +22,10 @@ const TOP_TAGS = 8
 const tagQuery = ref('')
 const showAll = ref(false)
 
-const byUsage = (a: TagUsage, b: TagUsage) => b.count - a.count || a.name.localeCompare(b.name, 'zh')
 // 默认只显示最常用的 8 个；已选中的标签始终显示
 const railTags = computed(() => {
   const keyword = tagQuery.value.trim().toLowerCase()
-  const sorted = [...tags.value].sort(byUsage)
+  const sorted = [...tags.value].sort(byTagUsage)
   if (keyword) return sorted.filter(tag => tag.name.toLowerCase().includes(keyword))
   if (showAll.value) return sorted
   const top = sorted.slice(0, TOP_TAGS)
@@ -99,8 +100,8 @@ const itemClass = (on: boolean) => [
         :class="itemClass(filter.tags.includes(tag.id))"
         @click="toggleTag(tag.id)"
       >
-        <span :class="['grid h-4 w-4 flex-none place-items-center rounded-[5px] border-[1.5px] text-[11px]', filter.tags.includes(tag.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']" aria-hidden="true"><i class="ri-check-line" /></span>
-        <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+        <UiCheckMark :checked="filter.tags.includes(tag.id)" size="sm" />
+        <TagDot :name="tag.name" />
         <span class="min-w-0 flex-1 truncate">{{ tag.name }}</span>
         <span class="text-xs tabular-nums text-oi-faint">{{ tag.count }}</span>
       </button>

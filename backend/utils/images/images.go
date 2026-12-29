@@ -8,11 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
-	"log"
 	"mime/multipart"
 	"oneimg/backend/models"
 	"path/filepath"
@@ -32,7 +33,6 @@ const (
 	ThumbnailQuality       = 80
 	MinWebPSavingsBytes    = 32 * 1024
 	MinWebPSavingsRatio    = 0.05
-	SlowProcessingDuration = 2 * time.Second
 )
 
 // 特殊格式常量
@@ -81,12 +81,8 @@ type OriginalImageInfo struct {
 	ThumbnailBytes []byte
 }
 
-// InspectOriginalImage 只读取原图元数据并生成内部缩略图，不改变主图字节。
-func (s *ImageService) InspectOriginalImage(data []byte, name, mime string) (*OriginalImageInfo, error) {
-	return s.InspectOriginalImageContext(context.Background(), data, name, mime)
-}
-
-func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []byte, name, mime string) (*OriginalImageInfo, error) {
+// InspectOriginalImageContext 只读取原图元数据并生成内部缩略图，不改变主图字节。
+func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []byte) (*OriginalImageInfo, error) {
 	_, release, err := AcquireProcessing(ctx)
 	if err != nil {
 		return nil, err
@@ -96,14 +92,14 @@ func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []b
 	if err != nil {
 		return nil, err
 	}
-	info := &OriginalImageInfo{Width: cfg.Width, Height: cfg.Height, Format: format, MimeType: normalizeMimeType(format, ""), IsAnimated: animated}
+	info := &OriginalImageInfo{Width: cfg.Width, Height: cfg.Height, Format: format, MimeType: mimeTypeFor(format), IsAnimated: animated}
 	if animated {
 		frame, err := s.decodeFirstFrame(data, format, cfg.Width, cfg.Height)
 		if err != nil {
 			return nil, err
 		}
 		info.Width, info.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
-		info.ThumbnailBytes, err = s.generateThumbnail(frame, format, info.MimeType)
+		info.ThumbnailBytes, err = s.generateThumbnail(frame)
 		return info, err
 	}
 	img, err := s.decodeAs(data, format)
@@ -111,7 +107,7 @@ func (s *ImageService) InspectOriginalImageContext(ctx context.Context, data []b
 		return nil, err
 	}
 	info.Width, info.Height = img.Bounds().Dx(), img.Bounds().Dy()
-	info.ThumbnailBytes, err = s.generateThumbnail(img, format, info.MimeType)
+	info.ThumbnailBytes, err = s.generateThumbnail(img)
 	return info, err
 }
 
@@ -133,7 +129,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 	if err != nil {
 		return nil, err
 	}
-	mime := normalizeMimeType(format, "")
+	mime := mimeTypeFor(format)
 	// The confirmed format, not the declared MIME or filename, controls admission.
 	if !slices.Contains(strings.Split(setting.AllowedTypes, ","), mime) {
 		return nil, ErrUnsupportedFormat
@@ -166,7 +162,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				processed.ThumbnailBytes, err = s.generateThumbnail(frame, format, mime)
+				processed.ThumbnailBytes, err = s.generateThumbnail(frame)
 				if err != nil {
 					return nil, err
 				}
@@ -187,7 +183,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 		}
 		data = nil
 		if setting.Thumbnail {
-			processed.ThumbnailBytes, err = s.generateThumbnail(img, format, mime)
+			processed.ThumbnailBytes, err = s.generateThumbnail(img)
 			if err != nil {
 				return nil, err
 			}
@@ -197,7 +193,7 @@ func (s *ImageService) ProcessImageContext(ctx context.Context, file io.Reader, 
 		return nil, err
 	}
 	processed.OutputExt = extensionForImage(processed.Format, processed.MimeType)
-	processed.UniqueFileName = s.buildOutputFileName(header.Filename, processed.OutputExt, setting, role)
+	processed.UniqueFileName = s.BuildOutputFileName(header.Filename, processed.OutputExt, setting, role)
 	processed.ContentHash = HashBytes(processed.CompressedBytes)
 	return processed, nil
 }
@@ -215,13 +211,11 @@ func (s *ImageService) processMainImage(
 	format, mimeType string,
 	setting models.Settings,
 ) ([]byte, string, string, error) {
-	finalMimeType := normalizeMimeType(format, mimeType)
-
 	kept, keepErr := preservedBytes(fileBytes, format, cfg, false, setting)
 
 	// OriginalImage takes precedence over SaveWebp.
-	if setting.OriginalImage || !setting.SaveWebp || s.shouldSkipCompression(format, finalMimeType, setting.SkipCompressFormat) {
-		return kept, format, finalMimeType, keepErr
+	if setting.OriginalImage || !setting.SaveWebp || s.shouldSkipCompression(format, mimeType, setting.SkipCompressFormat) {
+		return kept, format, mimeType, keepErr
 	}
 
 	webpData, err := s.convertToWebP(img, normalizeMainImageQuality(setting.MainImageQuality))
@@ -230,7 +224,7 @@ func (s *ImageService) processMainImage(
 	}
 	// Re-encoding drops all metadata, so it also covers images that cannot be stripped losslessly.
 	if keepErr == nil && !shouldUseWebP(kept, webpData) {
-		return kept, format, finalMimeType, nil
+		return kept, format, mimeType, nil
 	}
 	return webpData, "webp", "image/webp", nil
 }
@@ -244,43 +238,12 @@ func shouldUseWebP(original, encoded []byte) bool {
 	return savedBytes >= MinWebPSavingsBytes && savedRatio >= MinWebPSavingsRatio
 }
 
-func logSlowImageProcessing(
-	fileName string,
-	width, height int,
-	decodeDuration, mainImageDuration, thumbnailDuration, totalDuration time.Duration,
-	originalSize, finalSize int,
-	finalFormat string,
-) {
-	retainedPercent := 100.0
-	if originalSize > 0 {
-		retainedPercent = float64(finalSize) / float64(originalSize) * 100
-	}
-	log.Printf(
-		"图片处理较慢: 文件=%q 尺寸=%dx%d 解码=%s 主图=%s 缩略图=%s 总计=%s 原图=%dB 保存后=%dB 占比=%.1f%% 格式=%s",
-		fileName,
-		width,
-		height,
-		decodeDuration.Round(time.Millisecond),
-		mainImageDuration.Round(time.Millisecond),
-		thumbnailDuration.Round(time.Millisecond),
-		totalDuration.Round(time.Millisecond),
-		originalSize,
-		finalSize,
-		retainedPercent,
-		finalFormat,
-	)
-}
-
-// generateThumbnail 生成 WebP 缩略图。SVG 和空图不生成缩略图，由前端回退主图预览。
-func (s *ImageService) generateThumbnail(
-	img image.Image,
-	format, mimeType string,
-) ([]byte, error) {
-	if format == "svg" || mimeType == "image/svg+xml" {
+// generateThumbnail 生成 WebP 缩略图。空图不生成缩略图，由前端回退主图预览。
+func (s *ImageService) generateThumbnail(img image.Image) ([]byte, error) {
+	if img.Bounds().Dx() == 0 && img.Bounds().Dy() == 0 {
 		return []byte{}, ErrSVGThumbnail
 	}
-
-	return s.generateWebPThumbnail(img, ThumbnailMaxWidth, ThumbnailMaxHeight, ThumbnailQuality)
+	return s.convertToWebP(imaging.Fit(img, ThumbnailMaxWidth, ThumbnailMaxHeight, imaging.Linear), ThumbnailQuality)
 }
 
 func (s *ImageService) shouldSkipCompression(format, mimeType, skipFormats string) bool {
@@ -330,29 +293,9 @@ func normalizeFormatToken(value string) string {
 	return value
 }
 
-func normalizeMimeType(format, mimeType string) string {
-	mimeType = strings.TrimSpace(mimeType)
-	if mimeType != "" {
-		return mimeType
-	}
-	switch strings.ToLower(strings.TrimPrefix(format, ".")) {
-	case "jpeg", "jpg":
-		return "image/jpeg"
-	case "png":
-		return "image/png"
-	case "gif":
-		return "image/gif"
-	case "webp":
-		return "image/webp"
-	case "svg":
-		return "image/svg+xml"
-	default:
-		return mimeType
-	}
-}
-
-func formatFromFilename(fileName string) string {
-	return strings.TrimPrefix(strings.ToLower(filepath.Ext(fileName)), ".")
+// mimeTypeFor requires a format that inspectConfig returned.
+func mimeTypeFor(format string) string {
+	return "image/" + format
 }
 
 func extensionForImage(format, mimeType string) string {
@@ -377,11 +320,9 @@ func extensionForImage(format, mimeType string) string {
 	return "." + format
 }
 
-func (s *ImageService) buildOutputFileName(original, ext string, setting models.Settings, role int) string {
-	id, err := NewObjectID()
-	if err != nil {
-		panic(err)
-	} // Never fall back to a predictable object identity.
+// BuildOutputFileName applies the existing naming policy to a validated media extension.
+func (s *ImageService) BuildOutputFileName(original, ext string, setting models.Settings, role int) string {
+	id := mustObjectID()
 	name := ""
 	if setting.SaveOriginalName {
 		name = strings.TrimSuffix(original, filepath.Ext(original))
@@ -402,23 +343,7 @@ func normalizeMainImageQuality(quality int) int {
 	return quality
 }
 
-// decodeImage inspects dimensions before choosing exactly one full decoder.
-func (s *ImageService) decodeImage(reader io.Reader, _ string) (image.Image, string, error) {
-	var data []byte
-	if r, ok := reader.(*bytes.Reader); ok {
-		// Callers already hold a bounded buffer. ReadAll on bytes.Reader avoids decoder retries.
-		data = make([]byte, r.Len())
-		_, _ = io.ReadFull(r, data)
-	} else {
-		var err error
-		data, err = ReadBounded(context.Background(), reader, 10<<20)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	return s.decodeBytes(data)
-}
-
+// decodeBytes inspects dimensions before choosing exactly one full decoder.
 func (s *ImageService) decodeBytes(data []byte) (image.Image, string, error) {
 	_, format, animated, err := inspectConfig(data)
 	if err != nil {
@@ -469,11 +394,35 @@ func (s *ImageService) convertToWebP(img image.Image, quality int) ([]byte, erro
 	}
 
 	var output bytes.Buffer
-	if err := webp.Encode(&output, img, &webp.Options{Quality: float32(quality)}); err != nil {
+	if err := webp.Encode(&output, webpSource(img), &webp.Options{Quality: float32(quality)}); err != nil {
 		return nil, fmt.Errorf("encode webp: %w", err)
 	}
 
 	return output.Bytes(), nil
+}
+
+// webpSource converts img to the pixel layout that webp.Encode would give it. The
+// library does so through the color.Color of every pixel, which is several times slower.
+func webpSource(img image.Image) image.Image {
+	switch src := img.(type) {
+	case *image.YCbCr:
+		dst := webp.NewRGBImage(src.Rect)
+		i := 0
+		for y := src.Rect.Min.Y; y < src.Rect.Max.Y; y++ {
+			for x := src.Rect.Min.X; x < src.Rect.Max.X; x++ {
+				yi, ci := src.YOffset(x, y), src.COffset(x, y)
+				dst.XPix[i], dst.XPix[i+1], dst.XPix[i+2] = color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
+				i += 3
+			}
+		}
+		return dst
+	case *image.NRGBA:
+		dst := image.NewRGBA(src.Rect)
+		draw.Draw(dst, dst.Rect, src, src.Rect.Min, draw.Src)
+		return dst
+	default:
+		return img
+	}
 }
 
 // ValidateImage 验证图片格式和大小
@@ -503,43 +452,10 @@ func (s *ImageService) ValidateImage(
 	return nil
 }
 
-// generateWebPThumbnail 生成webp格式缩略图
-func (s *ImageService) generateWebPThumbnail(
-	img image.Image,
-	maxWidth, maxHeight, quality int,
-) ([]byte, error) {
-	// 空图片（如SVG）直接返回空字节
-	if img.Bounds().Dx() == 0 && img.Bounds().Dy() == 0 {
-		return []byte{}, ErrSVGThumbnail
-	}
-
-	// 调整图片大小
-	thumbnail := imaging.Fit(img, maxWidth, maxHeight, imaging.Linear)
-
-	// 转换为WebP
-	return s.convertToWebP(thumbnail, quality)
-}
-
 // ValidateImageFile 验证图片文件
 func ValidateImageFile(header *multipart.FileHeader, setting *models.Settings) error {
 	allowedTypes := strings.Split(setting.AllowedTypes, ",")
 	return ImageSvc.ValidateImage(header, allowedTypes, int64(setting.MaxFileSize))
-}
-
-// ReadFileContent 读取文件内容
-func ReadFileContent(header *multipart.FileHeader) ([]byte, error) {
-	file, err := header.Open()
-	if err != nil {
-		return nil, fmt.Errorf("打开文件失败：%v", err)
-	}
-	defer file.Close()
-
-	return io.ReadAll(file)
-}
-
-// GetFileMimeType 获取文件MIME类型
-func GetFileMimeType(header *multipart.FileHeader) string {
-	return header.Header.Get("Content-Type")
 }
 
 // ReplaceMagicVariables 替换魔法变量
@@ -580,11 +496,7 @@ func (s *ImageService) ReplaceMagicVariables(pattern string, originalName string
 	return pattern
 }
 
-// BuildOutputFileName applies the existing naming policy to a validated media extension.
-func (s *ImageService) BuildOutputFileName(name, ext string, setting models.Settings, role int) string {
-	return s.buildOutputFileName(name, ext, setting, role)
-}
-
+// mustObjectID panics rather than fall back to a predictable object identity.
 func mustObjectID() string {
 	id, err := NewObjectID()
 	if err != nil {

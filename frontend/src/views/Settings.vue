@@ -11,9 +11,9 @@ import {
   type SettingsDraft, type SettingsGroup, type SettingsKey,
 } from '@/components/settings/settingsModel'
 import { storageAccess } from '@/components/storage/storageInfo'
-import { confirm, toast, UiButton } from '@/components/ui'
+import { confirm, toast, UiButton, UiLoadError } from '@/components/ui'
 import { applySiteConfig, useSite } from '@/composables/useSite'
-import { loadUploadOptions } from '@/composables/useUploadQueue'
+import { refreshUploadOptions } from '@/composables/useUploadQueue'
 
 /*
  * 系统设置：各分区的改动先存在草稿里，由底部保存栏统一提交。
@@ -106,10 +106,12 @@ const load = async () => {
 
 // 示例链接和白名单生效范围需要存储列表；没有存储权限时退回到上传选项，只显示经 OneImg 的示例
 const loadStorages = async (cdnDomain: string, knowsCdn: boolean) => {
-  let options: Record<string, unknown> = {}
-  try { options = await api.uploadOptions() } catch { /* 示例里不写存储名称 */ }
+  const [options, list] = await Promise.all([
+    // Without the options the sample link leaves out the storage name.
+    api.uploadOptions().catch((): Record<string, unknown> => ({})),
+    api.listBuckets().catch(() => null),
+  ])
   const defaultId = Number(options.default_storage) || 0
-  const list = await api.listBuckets().catch(() => null)
   if (list) {
     const access = (storage: StorageBucket) => storageAccess(storage, knowsCdn ? cdnDomain : '')
     const target = list.find(storage => storage.id === defaultId)
@@ -165,7 +167,7 @@ const save = async () => {
       })
       document.title = `${route.meta.title} - ${site.title}`
     }
-    if (changed.some(key => FIELD_GROUP[key] === 'upload')) void loadUploadOptions(true).catch(() => undefined)
+    if (changed.some(key => FIELD_GROUP[key] === 'upload')) refreshUploadOptions()
   } catch (error) {
     const fields = fieldErrors(error)
     Object.assign(serverErrors, fields)
@@ -214,11 +216,7 @@ const saveStatus = computed(() => blockers.value.length ? `${blockers.value.join
       </p>
     </header>
 
-    <div v-if="loadError" class="mb-4 flex flex-wrap items-center gap-3 rounded-oi border border-oi-line bg-oi-danger-soft px-4 py-3 text-[13px] text-oi-danger" role="alert">
-      <i class="ri-error-warning-line" aria-hidden="true" />
-      <span class="min-w-0 flex-1">{{ loadError }}</span>
-      <UiButton size="sm" @click="load">重试</UiButton>
-    </div>
+    <UiLoadError v-if="loadError" :message="loadError" @retry="load" />
 
     <div v-if="loading && !tabs.length" class="grid grid-cols-1 gap-4 min-[900px]:grid-cols-[200px_minmax(0,1fr)] min-[900px]:gap-8" aria-busy="true">
       <div class="h-[152px] animate-pulse rounded-oi bg-oi-panel max-[899px]:h-9" />

@@ -5,6 +5,7 @@ import { useSession } from '@/composables/useSession'
 import { useTags } from '@/composables/useTags'
 import { fileVideoMime } from '@/utils/media'
 import { formatBytes } from '@/utils/format'
+import { readStorage, writeStorage } from '@/utils/storage'
 
 // 上传队列是全局状态：切换页面不会丢失，退出登录或换账号时清空
 
@@ -54,13 +55,6 @@ const options = reactive({
   storages: [] as UploadStorage[],
 })
 
-const readStorage = (key: string) => {
-  try { return localStorage.getItem(key) } catch { return null }
-}
-const writeStorage = (key: string, value: string) => {
-  try { localStorage.setItem(key, value) } catch { /* 不保存也不影响使用 */ }
-}
-
 const items = ref<UploadItem[]>([])
 const bucketId = ref(Number(readStorage(BUCKET_KEY)) || 0)
 const tagIds = ref<number[]>([])
@@ -84,7 +78,7 @@ let generation = 0
 const queued = computed(() => items.value.filter(item => item.status === 'queued'))
 const uploading = computed(() => items.value.filter(item => item.status === 'uploading'))
 const busy = computed(() => uploading.value.length > 0)
-const hasPending = () => items.value.some(item => item.status === 'queued' || item.status === 'uploading')
+export const hasPendingUploads = () => items.value.some(item => item.status === 'queued' || item.status === 'uploading')
 
 /** 选中的存储不可用（停用、已满、失去授权）时回到默认存储 */
 const ensureBucket = () => {
@@ -125,6 +119,9 @@ export const loadUploadOptions = (force = false) => {
   }
   return optionsLoading
 }
+
+/** Best effort: a failure keeps the options already loaded. */
+export const refreshUploadOptions = () => { void loadUploadOptions(true).catch(() => undefined) }
 
 const fingerprint = (file: File) => [file.name, file.size, file.lastModified, file.type].join(':')
 
@@ -249,7 +246,7 @@ export const startUpload = async () => {
     batch.forEach(item => Object.assign(item, { status: 'failed', processing: false, error: detail, retryable: true }))
     toast.error(`上传失败：${detail}`)
     // 整批被拒绝时可能是存储刚被停用、已满或失去授权，刷新可选存储
-    if (error instanceof ApiError) void loadUploadOptions(true).catch(() => undefined)
+    if (error instanceof ApiError) refreshUploadOptions()
   }
 }
 
@@ -276,7 +273,7 @@ export const importFromUrl = async (url: string) => {
     const detail = errorMessage(error, '导入失败')
     Object.assign(item, { status: 'failed', processing: false, error: detail })
     toast.error(`导入失败：${detail}`)
-    if (error instanceof ApiError && error.problem?.status === 409) void loadUploadOptions(true).catch(() => undefined)
+    if (error instanceof ApiError && error.problem?.status === 409) refreshUploadOptions()
     return false
   }
 }
@@ -303,8 +300,6 @@ export const clearItems = () => {
   items.value = items.value.filter(item => item.status === 'uploading')
 }
 
-export const hasPendingUploads = hasPending
-
 const reset = () => {
   generation += 1
   optionsLoading = null
@@ -320,7 +315,7 @@ const { user } = useSession()
 watch(() => user.value.id, (value, old) => { if (value !== old) reset() })
 
 window.addEventListener('beforeunload', event => {
-  if (!hasPending()) return
+  if (!hasPendingUploads()) return
   event.preventDefault()
   event.returnValue = ''
 })

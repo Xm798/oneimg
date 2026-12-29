@@ -19,6 +19,15 @@ type storageAggregate struct {
 	FallbackBytes int64
 }
 
+// usage returns the bytes a bucket holds. While images of unknown size exist it
+// is an estimate that never falls below counter.
+func (a storageAggregate) usage(counter uint64) (bytes uint64, exact bool) {
+	if a.UnknownCount == 0 {
+		return nonNegativeBytes(a.ExactBytes), true
+	}
+	return max(counter, nonNegativeBytes(a.FallbackBytes)), false
+}
+
 // MigrateStorageAccounting backfills only local objects that can be verified
 // without contacting a storage provider, then reconciles each quota counter.
 func MigrateStorageAccounting(db *gorm.DB, uploadsRoot, dataRoot string) error {
@@ -50,11 +59,7 @@ func MigrateStorageAccounting(db *gorm.DB, uploadsRoot, dataRoot string) error {
 			return err
 		}
 		for _, bucket := range buckets {
-			aggregate := aggregates[bucket.Id]
-			usage := nonNegativeBytes(aggregate.ExactBytes)
-			if aggregate.UnknownCount > 0 {
-				usage = maxUint64(bucket.Usage, nonNegativeBytes(aggregate.FallbackBytes))
-			}
+			usage, _ := aggregates[bucket.Id].usage(bucket.Usage)
 			if bucket.Usage != usage {
 				if err := tx.Model(&models.Buckets{}).Where("id = ?", bucket.Id).UpdateColumn("usage", usage).Error; err != nil {
 					return err
@@ -137,13 +142,6 @@ func nonNegativeBytes(value int64) uint64 {
 		return 0
 	}
 	return uint64(value)
-}
-
-func maxUint64(left, right uint64) uint64 {
-	if left > right {
-		return left
-	}
-	return right
 }
 
 func imageStorageBytes(image models.Image) uint64 {

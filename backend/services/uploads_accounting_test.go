@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"mime/multipart"
 	"slices"
@@ -33,7 +34,7 @@ func TestUploadAccountingIsTransactionalForDefaultAndRemoteBuckets(t *testing.T)
 			first := makeSizedPNGHeader(t, "first.png", 8)
 			second := makeSizedPNGHeader(t, "second.png", 64)
 
-			results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{first}, bucket.Id, []int{tag.Id})
+			results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{first}, bucket.Id, []int{tag.Id})
 			if err != nil || results[0].Error != nil {
 				t.Fatalf("results = %#v, error = %v", results, err)
 			}
@@ -48,7 +49,7 @@ func TestUploadAccountingIsTransactionalForDefaultAndRemoteBuckets(t *testing.T)
 			kept, _ := store.snapshotKeys()
 
 			// The rejected file must not stop the rest of the batch.
-			results, err = service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{second, first}, bucket.Id, []int{tag.Id})
+			results, err = service.UploadBatch(context.Background(), user, []*multipart.FileHeader{second, first}, bucket.Id, []int{tag.Id})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +92,7 @@ func TestUploadWithoutStoredThumbnailCountsOnlyMainImage(t *testing.T) {
 		return &fakeTopologyStore{bucketType: "default"}, nil
 	}}
 	header := makeTopologyPNGHeader(t, "main.png")
-	results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, 1, nil)
+	results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{header}, 1, nil)
 	if err != nil || results[0].Error != nil {
 		t.Fatalf("results = %#v, error = %v", results, err)
 	}

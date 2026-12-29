@@ -2,10 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import type { Image } from '@/api/client.ts'
-import { toast } from '@/components/ui'
-import { LINK_FORMATS, useLinkFormat } from '@/composables/useLinkFormat'
+import { copyWithToast } from '@/composables/useCopy'
+import { linkFormatLabel, useLinkFormat } from '@/composables/useLinkFormat'
 import { formatBytes } from '@/utils/format'
-import { copyMediaText, isVideo, mediaLink, previewURL, safeDownloadName, safeMediaURL } from '@/utils/media'
+import { isVideo, mediaLink, mediaName, previewURL, safeDownloadName, safeMediaURL } from '@/utils/media'
 import MediaThumb from './MediaThumb.vue'
 
 // 全屏查看器：图片可缩放（滚轮、双指、双击、+ / - / 0）和拖动，左右切换；视频用浏览器原生控件播放
@@ -25,7 +25,6 @@ const total = computed(() => props.items.length)
 const file = computed(() => props.items[Math.min(Math.max(index.value, 0), total.value - 1)])
 const url = computed(() => file.value ? safeMediaURL(file.value.url) : '')
 const video = computed(() => !!file.value && isVideo(file.value))
-const name = (image: Image) => image.original_file_name || image.file_name || '文件'
 
 const zoom = reactive({ scale: 1, x: 0, y: 0, animate: true })
 const natural = reactive({ width: 0, height: 0 })
@@ -166,15 +165,10 @@ const onKeydown = (event: KeyboardEvent) => {
   event.preventDefault()
 }
 
-const formatLabel = computed(() => LINK_FORMATS.find(item => item.value === linkFormat.value)?.label ?? 'URL')
+const formatLabel = computed(() => linkFormatLabel(linkFormat.value))
 const copyLink = async () => {
   if (!file.value || !url.value) return
-  try {
-    await copyMediaText(mediaLink(file.value, linkFormat.value, url.value))
-    toast.success(`已复制 ${formatLabel.value} 链接`)
-  } catch {
-    toast.error('复制失败，请手动复制')
-  }
+  await copyWithToast(mediaLink(file.value, linkFormat.value, url.value), `已复制 ${formatLabel.value} 链接`)
 }
 
 // 预加载前后两张图片
@@ -203,7 +197,7 @@ const summary = computed(() => {
       >
         <div class="flex flex-none items-center justify-between gap-4 py-2.5 pl-5 pr-3.5 max-[900px]:py-2 max-[900px]:pl-3.5 max-[900px]:pr-1.5">
           <div class="flex min-w-0 flex-col">
-            <DialogTitle class="truncate font-semibold">{{ name(file) }}</DialogTitle>
+            <DialogTitle class="truncate font-semibold">{{ mediaName(file) }}</DialogTitle>
             <DialogDescription class="text-xs tabular-nums text-white/55">{{ summary }}</DialogDescription>
           </div>
           <div class="flex flex-none items-center gap-0.5">
@@ -267,7 +261,7 @@ const summary = computed(() => {
               ref="img"
               :key="file.id"
               :src="url"
-              :alt="name(file)"
+              :alt="mediaName(file)"
               draggable="false"
               class="pointer-events-none max-h-full max-w-full select-none object-contain shadow-[0_20px_60px_rgba(0,0,0,0.5)] [will-change:transform] max-[900px]:shadow-none"
               :style="{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`, transition: zoom.animate ? 'transform .22s cubic-bezier(.3,.7,.4,1)' : 'none' }"
@@ -293,7 +287,7 @@ const summary = computed(() => {
             v-for="(item, itemIndex) in items"
             :key="item.id"
             type="button"
-            :aria-label="name(item)"
+            :aria-label="mediaName(item)"
             :aria-current="itemIndex === index ? 'true' : undefined"
             :class="[
               'h-[42px] w-14 flex-none overflow-hidden rounded-[7px] outline outline-2 outline-offset-1 transition-[opacity,outline-color] hover:opacity-80',
@@ -301,7 +295,7 @@ const summary = computed(() => {
             ]"
             @click="index = itemIndex"
           >
-            <MediaThumb :src="previewURL(item)" :alt="name(item)" :video="isVideo(item)" class="h-full w-full" />
+            <MediaThumb :src="previewURL(item)" :alt="mediaName(item)" :video="isVideo(item)" class="h-full w-full" />
           </button>
         </div>
         <img v-for="src in neighbors" :key="src" :src="src" alt="" hidden>

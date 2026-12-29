@@ -12,7 +12,7 @@ export interface ToastItem {
 
 const MAX_VISIBLE = 3
 
-/** 由 UiToaster 渲染；页面里只需调用 toast() */
+/** 由 UiToaster 渲染；页面里只需调用 toast */
 export const toastState = reactive<{ items: ToastItem[] }>({ items: [] })
 
 let seq = 0
@@ -29,11 +29,8 @@ export function removeToast(id: number) {
   toastState.items = toastState.items.filter(item => item.id !== id)
 }
 
-export const toast = Object.assign(
-  (message: string, type: ToastType = 'success', duration?: number) => push(message, type, duration),
-  {
-    success: (message: string, duration?: number) => push(message, 'success', duration),
-    error: (message: string, duration?: number) => push(message, 'error', duration),
-    info: (message: string, duration?: number) => push(message, 'info', duration),
-  },
-)
+export const toast = {
+  success: (message: string, duration?: number) => push(message, 'success', duration),
+  error: (message: string, duration?: number) => push(message, 'error', duration),
+  info: (message: string, duration?: number) => push(message, 'info', duration),
+}

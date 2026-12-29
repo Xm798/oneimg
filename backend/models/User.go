@@ -126,18 +126,13 @@ func ValidatePermissionCodes(codes []string) error {
 	return nil
 }
 
+// FilterPermissionCodes returns the known codes among codes, deduplicated and in
+// canonical order.
 func FilterPermissionCodes(codes []string) []string {
-	seen := make(map[string]struct{}, len(codes))
 	result := make([]string, 0, len(codes))
 	for _, allowed := range allPermissionCodes {
-		for _, code := range codes {
-			if code != allowed {
-				continue
-			}
-			if _, ok := seen[code]; !ok {
-				seen[code] = struct{}{}
-				result = append(result, code)
-			}
+		if slices.Contains(codes, allowed) {
+			result = append(result, allowed)
 		}
 	}
 	return result
@@ -153,10 +148,8 @@ func EffectiveCodes(u User) []string {
 	if u.Role != RoleAdmin {
 		return []string{}
 	}
-	for _, code := range u.Permission.Codes {
-		if code == "*" {
-			return AllPermissionCodes()
-		}
+	if slices.Contains(u.Permission.Codes, "*") {
+		return AllPermissionCodes()
 	}
 	return FilterPermissionCodes(u.Permission.Codes)
 }
@@ -210,13 +203,4 @@ func UnheldCode(codes, held []string) string {
 		}
 	}
 	return ""
-}
-
-func IntSliceContains(arr []int, target int) bool {
-	for _, v := range arr {
-		if v == target {
-			return true
-		}
-	}
-	return false
 }

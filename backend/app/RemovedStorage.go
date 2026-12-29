@@ -11,7 +11,7 @@ import (
 func ResetRemovedStorageDefaults(db *gorm.DB) error {
 	removedBucketIDs := db.Model(&models.Buckets{}).
 		Select("id").
-		Where("type = ?", "telegram")
+		Where("type = ?", models.RemovedStorageTelegram)
 	return db.Model(&models.Settings{}).
 		Where("default_storage IN (?)", removedBucketIDs).
 		Update("default_storage", 1).Error

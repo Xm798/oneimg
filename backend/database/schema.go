@@ -254,6 +254,34 @@ func BinaryOrder(db *gorm.DB, column string) string {
 	return column + " COLLATE BINARY"
 }
 
+// TimeOrder orders a timestamp column by instant. SQLite compares julianday
+// values because stored timestamps may use mixed text formats.
+func TimeOrder(db *gorm.DB, column string) string {
+	if db.Dialector.Name() == "sqlite" {
+		return "julianday(" + column + ")"
+	}
+	return column
+}
+
+// TimeWindow tests a timestamp column against [start, end). A NULL or, on
+// SQLite, unparseable timestamp makes the test NULL, excluding the row.
+func TimeWindow(db *gorm.DB, column string, start, end time.Time) (string, []any) {
+	field := TimeOrder(db, column)
+	if db.Dialector.Name() == "sqlite" {
+		return field + " >= julianday(?) AND " + field + " < julianday(?)", []any{start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano)}
+	}
+	return field + " >= ? AND " + field + " < ?", []any{start.UTC(), end.UTC()}
+}
+
+// ForUpdate locks the rows that tx reads until its transaction ends. SQLite needs
+// no clause: its transactions take the write lock on BEGIN.
+func ForUpdate(tx *gorm.DB) *gorm.DB {
+	if tx.Dialector.Name() == "postgres" {
+		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return tx
+}
+
 // JSONSetKey replaces one top-level key of a JSON column in place, leaving the
 // other keys as the database currently holds them. key must be a trusted
 // identifier; value is JSON-encoded and bound.

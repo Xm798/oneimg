@@ -3,6 +3,7 @@ package ftp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -143,7 +144,7 @@ func TestCreateReadDeleteUseLoginRelativeKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := conn.Retr(ObjectPath(key))
+	reader, err := conn.Retr(strings.TrimPrefix(key, "/"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,5 +684,46 @@ func TestFTPUtilReuseSurvivesPriorOperationContextCancel(t *testing.T) {
 	}
 	if err := client.DeleteImageContext(context.Background(), "/uploads/second.png"); err != nil {
 		t.Fatalf("DeleteImageContext after prior cancel failed: %v", err)
+	}
+}
+
+func TestMakeDirReadsTheReplyCode(t *testing.T) {
+	for _, tc := range []struct{ reply, wantErr string }{
+		{reply: "550 Create directory operation failed."},
+		{reply: "521 Directory Already Exists"},
+		{reply: "553 Not allowed", wantErr: "目录名被服务器禁止"},
+		{reply: "451 Cannot create 550", wantErr: "创建目录"},
+	} {
+		t.Run(tc.reply, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = io.WriteString(conn, "220 test FTP\r\n")
+				replies := map[string]string{"USER": "230 logged in", "MKD": tc.reply, "QUIT": "221 goodbye"}
+				scanner := bufio.NewScanner(conn)
+				for scanner.Scan() {
+					command, _, _ := strings.Cut(scanner.Text(), " ")
+					_, _ = io.WriteString(conn, cmp.Or(replies[command], "200 OK")+"\r\n")
+				}
+			}()
+			client := NewFTPUtil(FTPConfig{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port})
+			defer client.Close()
+			conn, err := client.GetClient()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = client.makeDirRecursive(conn, "uploads")
+			if (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("makeDirRecursive = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }

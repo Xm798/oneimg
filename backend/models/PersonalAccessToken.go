@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -54,10 +55,5 @@ type PersonalAccessToken struct {
 }
 
 func (t PersonalAccessToken) HasScope(scope string) bool {
-	for _, current := range t.Scopes {
-		if current == scope {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(t.Scopes, scope)
 }

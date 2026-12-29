@@ -5,25 +5,26 @@ import LinkBox from '@/components/media/LinkBox.vue'
 import MediaThumb from '@/components/media/MediaThumb.vue'
 import MediaViewer from '@/components/media/MediaViewer.vue'
 import StorageTypeIcon from '@/components/storage/StorageTypeIcon.vue'
+import TagDot from '@/components/tags/TagDot.vue'
 import TagPicker from '@/components/tags/TagPicker.vue'
 import {
   confirm, toast, UiButton, UiDialog, UiField, UiInput, UiMenu, UiMenuLabel, UiMenuRadioGroup, UiMenuRadioItem, UiPopover, UiSelect, UiSwitch,
 } from '@/components/ui'
-import { LINK_FORMATS, useLinkFormat } from '@/composables/useLinkFormat'
+import { copyWithToast } from '@/composables/useCopy'
+import { LINK_FORMATS, linkFormatLabel, useLinkFormat } from '@/composables/useLinkFormat'
 import { useSession } from '@/composables/useSession'
 import { loadTags, tagById, tagColor } from '@/composables/useTags'
 import {
   addFiles, clearItems, importFromUrl, loadUploadOptions, removeItem, retryItem, startUpload, useUploadQueue, type UploadItem,
 } from '@/composables/useUploadQueue'
 import { formatBytes, formatCount } from '@/utils/format'
-import { copyMediaText, isVideo, mediaLink, previewURL, safeMediaURL } from '@/utils/media'
-import { canManageImage, hasPermission, ROLE_ADMIN } from '@/utils/permissions.ts'
+import { isVideo, mediaLink, previewURL, safeMediaURL } from '@/utils/media'
+import { canManageImage, hasPermission } from '@/utils/permissions.ts'
 
 const { options, items, bucketId, tagIds, autoStart, queued, uploading, busy, completedBatches } = useUploadQueue()
-const { user } = useSession()
+const { user, isAdmin } = useSession()
 const linkFormat = useLinkFormat()
 
-const isAdmin = computed(() => Number(user.value.role) === ROLE_ADMIN)
 const canCreateTag = computed(() => hasPermission('tag:create', user.value))
 const pasteKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ V' : 'Ctrl V'
 
@@ -68,15 +69,10 @@ const queuedSize = computed(() => queued.value.reduce((total, item) => total + i
 const overall = computed(() => uploading.value.length ? Math.round(uploading.value.reduce((total, item) => total + item.progress, 0) / uploading.value.length) : 0)
 
 const linkOf = (image: Image) => mediaLink(image, linkFormat.value, safeMediaURL(image.url))
-const formatLabel = computed(() => LINK_FORMATS.find(item => item.value === linkFormat.value)?.label ?? 'URL')
+const formatLabel = computed(() => linkFormatLabel(linkFormat.value))
 const copyAll = async () => {
   const lines = done.value.map(item => linkOf(item.image!))
-  try {
-    await copyMediaText(lines.join('\n'))
-    toast.success(`已复制 ${lines.length} 条 ${formatLabel.value} 链接`)
-  } catch {
-    toast.error('复制失败，请手动复制')
-  }
+  await copyWithToast(lines.join('\n'), `已复制 ${lines.length} 条 ${formatLabel.value} 链接`)
 }
 const itemSize = (item: UploadItem) => item.image?.file_size ?? item.size
 const savedLess = (item: UploadItem) => !!item.image && item.size > 0 && item.image.file_size < item.size
@@ -120,14 +116,7 @@ const loadStats = async () => {
   }
 }
 
-const copyRecent = async (image: Image) => {
-  try {
-    await copyMediaText(linkOf(image))
-    toast.success(`已复制 ${formatLabel.value} 链接`)
-  } catch {
-    toast.error('复制失败，请手动复制')
-  }
-}
+const copyRecent = (image: Image) => copyWithToast(linkOf(image), `已复制 ${formatLabel.value} 链接`)
 
 /* ---------- 查看与删除 ---------- */
 const viewerOpen = ref(false)
@@ -317,7 +306,7 @@ watch(completedBatches, () => { void loadStats() })
                 <template v-if="savedLess(item)"><span class="upload-sep" /><span>原 {{ formatBytes(item.size) }}</span></template>
                 <template v-if="item.bucketId && storageName(item.bucketId)"><span class="upload-sep" /><span>{{ storageName(item.bucketId) }}</span></template>
                 <span v-for="id in item.tagIds" :key="id" class="upload-pill !h-[18px] !text-[11px]">
-                  <span class="h-1.5 w-1.5 rounded-full" :style="{ background: tagColor(tagById(id)?.name || '') }" aria-hidden="true" />{{ tagById(id)?.name }}
+                  <TagDot :name="tagById(id)?.name" size="sm" />{{ tagById(id)?.name }}
                 </span>
               </div>
             </div>

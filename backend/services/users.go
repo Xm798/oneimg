@@ -141,15 +141,30 @@ func validatePassword(password string) error {
 	return nil
 }
 
-func validateAccount(username, password string, role int) (string, error) {
-	username = strings.TrimSpace(username)
-	if utf8.RuneCountInString(username) < 3 || utf8.RuneCountInString(username) > 50 {
+// trimmedName trims raw and reports whether its length in runes is within bounds.
+func trimmedName(raw string, minimum, maximum int) (string, bool) {
+	name := strings.TrimSpace(raw)
+	length := utf8.RuneCountInString(name)
+	return name, length >= minimum && length <= maximum
+}
+
+func validateUsername(raw string) (string, error) {
+	name, ok := trimmedName(raw, 3, 50)
+	if !ok {
 		return "", ErrUsernameInvalid
+	}
+	return name, nil
+}
+
+func validateAccount(username, password string, role int) (string, error) {
+	username, err := validateUsername(username)
+	if err != nil {
+		return "", err
 	}
 	if err := validatePassword(password); err != nil {
 		return "", err
 	}
-	if role != models.RoleAdmin && role != models.RoleUser {
+	if !activeRole(role) {
 		return "", ErrUserRoleInvalid
 	}
 	return username, nil
@@ -160,7 +175,7 @@ func validateAccount(username, password string, role int) (string, error) {
 // locks: its write transactions run one at a time, and one that waits longer
 // than the busy timeout fails with SQLITE_BUSY.
 func lockUsersForUpdate(tx *gorm.DB) *gorm.DB {
-	return forUpdate(tx.Order("id"))
+	return database.ForUpdate(tx.Order("id"))
 }
 
 func lockUsers(tx *gorm.DB, ids ...int) (map[int]models.User, error) {
@@ -297,14 +312,14 @@ func (s *UserService) Update(actor models.User, id int, username *string, role *
 func (s *UserService) update(actor models.User, id int, username *string, role *int) (models.User, error) {
 	updates := map[string]any{}
 	if username != nil {
-		name := strings.TrimSpace(*username)
-		if utf8.RuneCountInString(name) < 3 || utf8.RuneCountInString(name) > 50 {
-			return models.User{}, ErrUsernameInvalid
+		name, err := validateUsername(*username)
+		if err != nil {
+			return models.User{}, err
 		}
 		updates["username"] = name
-		updates["username_search"] = models.SearchKey(name)
+		models.SearchUpdates(updates)
 	}
-	if role != nil && *role != models.RoleAdmin && *role != models.RoleUser {
+	if role != nil && !activeRole(*role) {
 		return models.User{}, ErrUserRoleInvalid
 	}
 	if username == nil && role == nil {
@@ -388,7 +403,7 @@ func (s *UserService) setPermissions(actor models.User, id int, permission model
 		return models.User{}, err
 	}
 	permission.Codes = models.FilterPermissionCodes(permission.Codes)
-	permission.Buckets = uniqueInts(permission.Buckets)
+	permission.Buckets = UniquePositive(permission.Buckets)
 	if err := checkProtected(actor.ID, id); err != nil {
 		return models.User{}, err
 	}

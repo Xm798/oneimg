@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"oneimg/backend/database"
 	"oneimg/backend/models"
@@ -85,8 +84,8 @@ func (s *PasskeyService) BuildUser(userID int) (*passkeyutil.User, error) {
 }
 
 func (s *PasskeyService) PrepareRegistration(userID int, name, currentPassword string) (*passkeyutil.User, string, error) {
-	name = strings.TrimSpace(name)
-	if utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 50 {
+	name, ok := trimmedName(name, 1, 50)
+	if !ok {
 		return nil, "", ErrPasskeyNameInvalid
 	}
 	account, err := s.accounts.VerifyPassword(userID, currentPassword)
@@ -150,8 +149,8 @@ func (s *PasskeyService) Create(userID int, name string, credential *webauthn.Cr
 }
 
 func (s *PasskeyService) Rename(userID, id int, name string) (models.PasskeyCredential, error) {
-	name = strings.TrimSpace(name)
-	if utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 50 {
+	name, ok := trimmedName(name, 1, 50)
+	if !ok {
 		return models.PasskeyCredential{}, ErrPasskeyNameInvalid
 	}
 	var duplicate int64

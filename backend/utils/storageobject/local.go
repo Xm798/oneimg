@@ -1,6 +1,9 @@
 package storageobject
 
 import (
+	"errors"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -44,6 +47,29 @@ func SafeLocalPath(key string) (string, error) {
 		return "", ErrInvalidPath
 	}
 	return rel, nil
+}
+
+// WriteNewFile creates path and its directories. It returns ErrConflict and leaves
+// the file alone when path exists, and removes a file that it could not complete.
+func WriteNewFile(path string, body io.Reader) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if errors.Is(err, os.ErrExist) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, body)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func hasWindowsDrivePrefix(s string) bool {

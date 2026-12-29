@@ -12,7 +12,10 @@ import (
 	"time"
 
 	"oneimg/backend/models"
+	"oneimg/backend/utils/s3"
 	"oneimg/backend/utils/storageobject"
+
+	"github.com/google/uuid"
 )
 
 var ErrUnsupportedStorageType = errors.New("unsupported storage type")
@@ -93,6 +96,11 @@ func (defaultFactory) Open(bucket models.Buckets) (Store, error) {
 	}
 }
 
+// Invalidate drops the cached clients of a bucket whose configuration changed.
+func Invalidate(bucketID int) {
+	s3.InvalidateClient(bucketID)
+}
+
 // BucketForImage returns bucket as the storage that holds image's objects. The
 // record names where its file is: up to v4.5.2, import-local could register local
 // images in a remote bucket.
@@ -124,6 +132,16 @@ func probe(ctx context.Context, store Store, key string) error {
 		return err
 	}
 	return store.Delete(ctx, key)
+}
+
+// probeFileStore probes a store that keeps objects as files in directories.
+func probeFileStore(ctx context.Context, store Store) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := probe(ctx, store, ".oneimg-connection-test-"+uuid.NewString()+".txt"); err != nil {
+		return "", err
+	}
+	return "file write and delete succeeded", nil
 }
 
 // failureFor returns err unless status describes the request rather than a storage failure.

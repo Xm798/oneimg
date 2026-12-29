@@ -9,12 +9,10 @@ import SiteFooter from '@/components/shell/SiteFooter.vue'
 import { useLogout } from '@/components/shell/useLogout'
 import { toast, UiAvatar, UiButton, UiSegmented } from '@/components/ui'
 import { setSessionUser, useSession } from '@/composables/useSession'
-import { THEME_OPTIONS, useTheme, type ThemePreference } from '@/composables/useTheme'
-import { ROLE_ADMIN } from '@/utils/permissions.ts'
+import { THEME_OPTIONS, useTheme } from '@/composables/useTheme'
 
-const { user, roleLabel, mustChangePassword } = useSession()
+const { user, isAdmin, roleLabel, mustChangePassword } = useSession()
 const bootstrap = computed(() => !!user.value.bootstrap_verification_required)
-const isAdmin = computed(() => Number(user.value.role) === ROLE_ADMIN)
 const username = computed(() => user.value.username ?? '')
 const joined = ref('')
 
@@ -119,12 +117,8 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect())
 
 /* ---------- 手机端「我的」：外观和退出登录（桌面端在侧栏底部） ---------- */
-const { preference, setTheme } = useTheme()
+const { theme } = useTheme()
 const { logout, pending: loggingOut } = useLogout()
-const theme = computed({
-  get: () => preference.value,
-  set: (value: string) => setTheme(value as ThemePreference),
-})
 const themeOptions = THEME_OPTIONS.map(option => ({ value: option.value, label: option.label }))
 </script>
 

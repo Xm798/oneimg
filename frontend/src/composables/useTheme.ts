@@ -1,4 +1,5 @@
 import { computed, ref, watchEffect } from 'vue'
+import { readChoice, writeStorage } from '@/utils/storage'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 
@@ -14,16 +15,7 @@ export const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon:
 
 const isPreference = (value: unknown): value is ThemePreference => PREFERENCES.includes(value as ThemePreference)
 
-const readPreference = (): ThemePreference => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    return isPreference(saved) ? saved : 'system'
-  } catch {
-    return 'system'
-  }
-}
-
-const preference = ref<ThemePreference>(readPreference())
+const preference = ref<ThemePreference>(readChoice(STORAGE_KEY, PREFERENCES, 'system'))
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(media.matches)
 media.addEventListener('change', event => { systemDark.value = event.matches })
@@ -39,14 +31,16 @@ watchEffect(() => {
 
 const setTheme = (value: ThemePreference) => {
   preference.value = isPreference(value) ? value : 'system'
-  try {
-    localStorage.setItem(STORAGE_KEY, preference.value)
-  } catch {
-    // 无法写入时只在本次访问内生效
-  }
+  writeStorage(STORAGE_KEY, preference.value)
 }
 
 /** 侧栏的日夜切换：按当前实际显示的主题在浅色和深色之间切换 */
 const toggleTheme = () => setTheme(isDark.value ? 'light' : 'dark')
 
-export const useTheme = () => ({ preference, isDark, setTheme, toggleTheme })
+// Writable with a plain string, as the segmented controls bind it with v-model.
+const theme = computed({
+  get: () => preference.value,
+  set: (value: string) => setTheme(value as ThemePreference),
+})
+
+export const useTheme = () => ({ preference, theme, isDark, setTheme, toggleTheme })

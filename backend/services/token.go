@@ -76,10 +76,11 @@ func (s *TokenService) Create(userID int, input CreateTokenInput) (CreatedToken,
 	if len(bytes.TrimSpace(s.secret)) == 0 {
 		return CreatedToken{}, ErrTokenSecretRequired
 	}
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || len([]rune(input.Name)) > 50 {
+	name, ok := trimmedName(input.Name, 1, 50)
+	if !ok {
 		return CreatedToken{}, ErrInvalidTokenName
 	}
+	input.Name = name
 	scopes, err := normalizeScopes(input.Scopes)
 	if err != nil {
 		return CreatedToken{}, err
@@ -179,7 +180,7 @@ func (s *TokenService) Authenticate(plain string) (*models.PersonalAccessToken, 
 	if err := s.db.First(&user, token.UserID).Error; err != nil {
 		return nil, nil, tokenLookupError(err)
 	}
-	if user.Role != models.RoleAdmin && user.Role != models.RoleUser {
+	if !activeRole(user.Role) {
 		return nil, nil, ErrInvalidToken
 	}
 	if token.AuthVersion <= 0 || token.AuthVersion != user.AuthVersion || user.PasswordChangeRequired {

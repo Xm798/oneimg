@@ -49,10 +49,11 @@ export const canAccessRoute = (routeName: string | undefined, permissions: reado
 }
 
 export const useSession = () => {
+  const isAdmin = computed(() => Number(user.value.role) === ROLE_ADMIN)
   const roleLabel = computed(() => {
     if (isSuperAdmin(user.value)) return '超级管理员'
-    return Number(user.value.role) === ROLE_ADMIN ? '管理员' : '普通用户'
+    return isAdmin.value ? '管理员' : '普通用户'
   })
   const mustChangePassword = computed(() => !!user.value.password_change_required)
-  return { user: readonly(user), roleLabel, mustChangePassword }
+  return { user: readonly(user), isAdmin, roleLabel, mustChangePassword }
 }

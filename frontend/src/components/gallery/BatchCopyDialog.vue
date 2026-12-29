@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Image } from '@/api/client.ts'
-import { toast, UiButton, UiDialog, UiSegmented } from '@/components/ui'
-import { LINK_FORMATS, useLinkFormat, type LinkFormat } from '@/composables/useLinkFormat'
-import { copyMediaText, mediaLink, safeMediaURL } from '@/utils/media'
+import { UiButton, UiDialog, UiSegmented } from '@/components/ui'
+import { copyWithToast } from '@/composables/useCopy'
+import { LINK_FORMATS, linkFormatLabel, useLinkFormat, type LinkFormat } from '@/composables/useLinkFormat'
+import { mediaLink, safeMediaURL } from '@/utils/media'
 
 const props = defineProps<{ images: Image[] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -14,17 +15,11 @@ watch(open, value => { if (value) format.value = linkFormat.value })
 
 const options = LINK_FORMATS.map(item => ({ value: item.value, label: item.label }))
 const text = computed(() => props.images.map(image => mediaLink(image, format.value, safeMediaURL(image.url))).join('\n'))
-const label = computed(() => LINK_FORMATS.find(item => item.value === format.value)?.label ?? 'URL')
 
 const copy = async () => {
-  try {
-    await copyMediaText(text.value)
-    linkFormat.value = format.value as LinkFormat
-    toast.success(`已复制 ${props.images.length} 条 ${label.value} 链接`)
-    open.value = false
-  } catch {
-    toast.error('复制失败，请手动复制')
-  }
+  if (!await copyWithToast(text.value, `已复制 ${props.images.length} 条 ${linkFormatLabel(format.value)} 链接`)) return
+  linkFormat.value = format.value as LinkFormat
+  open.value = false
 }
 </script>
 

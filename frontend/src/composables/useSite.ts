@@ -49,7 +49,13 @@ const applyFavicon = (value: string) => {
   link.href = href
 }
 
-let loading: Promise<Readonly<SiteConfig>> | null = null
+const syncHead = () => {
+  setMetaTag('description', site.description)
+  setMetaTag('keywords', site.keywords)
+  applyFavicon(site.icon)
+}
+
+let loading: Promise<void> | null = null
 
 let failureNotified = false
 
@@ -67,16 +73,13 @@ export const loadSiteConfig = () => {
         publicSecurity: data.public_security || '',
         icon: data.icon || '',
       })
-      setMetaTag('description', site.description)
-      setMetaTag('keywords', site.keywords)
-      applyFavicon(site.icon)
+      syncHead()
     } catch (error) {
       loading = null
       console.error('获取站点信息失败:', error)
       if (!failureNotified) toast.error(errorMessage(error, '获取站点信息失败'))
       failureNotified = true
     }
-    return readonly(site)
   })()
   return loading
 }
@@ -85,9 +88,7 @@ export const loadSiteConfig = () => {
 export const applySiteConfig = (patch: Partial<SiteConfig>) => {
   Object.assign(site, patch)
   if (!site.title.trim()) site.title = PRODUCT_NAME
-  setMetaTag('description', site.description)
-  setMetaTag('keywords', site.keywords)
-  applyFavicon(site.icon)
+  syncHead()
 }
 
 export const useSite = () => readonly(site)

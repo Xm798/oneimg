@@ -1,6 +1,7 @@
 package database
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 
 func TestInitDBDoesNotCreateStorageSyncSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new.db")
-	if err := InitDB(&config.Config{SqlitePath: path}); err != nil {
+	if err := initTestDB(&config.Config{SqlitePath: path}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
@@ -46,7 +47,7 @@ func TestInitDBPreservesLegacyStorageSyncSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := InitDB(&config.Config{SqlitePath: path}); err != nil {
+	if err := initTestDB(&config.Config{SqlitePath: path}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
@@ -79,7 +80,7 @@ func TestInitDBAddsTagIndexWithoutRebuildingLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := InitDB(&config.Config{SqlitePath: path}); err != nil {
+	if err := initTestDB(&config.Config{SqlitePath: path}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
@@ -96,4 +97,17 @@ func TestInitDBAddsTagIndexWithoutRebuildingLinks(t *testing.T) {
 	if err := db.DB.Create(&models.ImageToTags{ImageId: 1, TagId: 2}).Error; err == nil {
 		t.Fatal("composite primary key should still reject duplicate links")
 	}
+}
+
+func initTestDB(cfg *config.Config) error {
+	value, err := Open(cfg)
+	if err != nil {
+		return err
+	}
+	if err := MigrateSchema(value.DB); err != nil {
+		_ = value.Close()
+		return fmt.Errorf("database schema initialization failed (%s)", ErrorCode(err))
+	}
+	db = value
+	return nil
 }

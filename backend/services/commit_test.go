@@ -73,11 +73,9 @@ func (t *hookedTx) Rollback() error {
 func uploadToFake(t *testing.T, db *gorm.DB, user models.User, ctx context.Context, store *fakeTopologyStore) UploadFileResult {
 	t.Helper()
 	header := makeTopologyPNGHeader(t, "photo.png")
-	c := newUploadTestGinContext(user)
-	c.Request = c.Request.WithContext(ctx)
 	service := NewUploadService(db)
 	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
-	results, err := service.UploadBatch(c, user, []*multipart.FileHeader{header}, 1, nil)
+	results, err := service.UploadBatch(ctx, user, []*multipart.FileHeader{header}, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

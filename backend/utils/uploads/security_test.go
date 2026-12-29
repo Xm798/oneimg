@@ -14,13 +14,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/storageobject"
 	"oneimg/internal/testdb"
+
+	"github.com/gin-gonic/gin"
 )
 
 // stubStore implements the Store calls an upload makes.
@@ -87,8 +88,6 @@ func TestS3AndR2ConditionalCreation(t *testing.T) {
 
 func TestCollisionRetriesAreBoundedAndUseNewKeys(t *testing.T) {
 	images.InitImageService()
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 	header := uploadHeader(t, "same.png", "image/png", []byte("test-only"))
 	setting := &models.Settings{SaveOriginalName: true}
 	processed := &preparedUpload{
@@ -106,7 +105,7 @@ func TestCollisionRetriesAreBoundedAndUseNewKeys(t *testing.T) {
 		t.Error("deleted an existing conflicting object")
 		return nil
 	}}
-	_, err := createProcessedUpload(c, setting, &models.Buckets{Type: "default"}, header, processed, store)
+	_, err := createProcessedUpload(context.Background(), 0, setting, &models.Buckets{Type: "default"}, header, processed, store)
 	if !errors.Is(err, storageobject.ErrConflict) || len(seen) != 3 {
 		t.Fatal("retry count is not three", len(seen), err)
 	}
@@ -117,9 +116,6 @@ func TestUploadKeysFollowStorageType(t *testing.T) {
 	header := uploadHeader(t, "photo.png", "image/png", []byte("test-only"))
 	setting := &models.Settings{DefaultPath: "/img/../{role}"}
 	for storageType, want := range map[string]string{"default": "/uploads/img/user/", "s3": "/img/user/", "ftp": "/img/user/"} {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-		c.Set("user_role", models.RoleUser)
 		processed := &preparedUpload{
 			ProcessedImage: &images.ProcessedImage{UniqueFileName: "photo.png", OutputExt: ".png", MimeType: "image/png"},
 			Body:           bytes.NewReader([]byte("test-only")),
@@ -129,7 +125,7 @@ func TestUploadKeysFollowStorageType(t *testing.T) {
 			key = k
 			return nil
 		}, remove: func(context.Context, string) error { return nil }}
-		if _, err := createProcessedUpload(c, setting, &models.Buckets{Type: storageType}, header, processed, store); err != nil {
+		if _, err := createProcessedUpload(context.Background(), models.RoleUser, setting, &models.Buckets{Type: storageType}, header, processed, store); err != nil {
 			t.Fatal(storageType, err)
 		}
 		if key != want+"photo.png" {
@@ -150,10 +146,7 @@ func TestLocalUploadOutsideUploadsPathStaysInUploadsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	setting := models.Settings{AllowedTypes: "image/png", MaxFileSize: 1024, DefaultPath: "/data/{year}"}
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-	c.Set("user_id", 1)
-	result, err := UploadWithStore(c, &setting, &models.Buckets{Id: 1, Type: "default"}, uploadHeader(t, "photo.png", "image/png", buf.Bytes()), storage.NewLocalStore())
+	result, err := UploadWithStore(context.Background(), models.User{ID: 1}, &setting, &models.Buckets{Id: 1, Type: "default"}, uploadHeader(t, "photo.png", "image/png", buf.Bytes()), storage.NewLocalStore())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,8 +253,6 @@ func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
 				remove: func(context.Context, string) error { return nil },
 			}
 
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 			errCh := make(chan error, 1)
 			go func() {
 				var err error
@@ -269,7 +260,7 @@ func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
 					prepared.Close()
 					errCh <- err
 				}()
-				_, err = createProcessedUpload(c, setting, &models.Buckets{Id: 2, Type: "s3"}, header, prepared, store)
+				_, err = createProcessedUpload(context.Background(), 0, setting, &models.Buckets{Id: 2, Type: "s3"}, header, prepared, store)
 			}()
 
 			<-entered
@@ -315,7 +306,7 @@ func TestExclusiveLocalCreationAndSameNameAcrossUsers(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/", nil)
 		c.Set("user_id", user)
-		result, err := UploadWithStore(c, &setting, &bucket, header, store)
+		result, err := UploadWithStore(context.Background(), models.User{ID: 1}, &setting, &bucket, header, store)
 		if err != nil {
 			t.Fatal(err)
 		}

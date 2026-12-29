@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"oneimg/backend/config"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,7 +22,6 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"oneimg/backend/config"
 )
 
 type Database struct{ DB *gorm.DB }
@@ -242,17 +242,4 @@ func IsWriteConflict(err error) bool {
 		return pg.Code == "40001" || pg.Code == "40P01"
 	}
 	return false
-}
-func InitDB(cfg *config.Config) error {
-	value, err := Open(cfg)
-	if err != nil {
-		return err
-	}
-	if err := MigrateSchema(value.DB); err != nil {
-		_ = value.Close()
-		return fmt.Errorf("database schema initialization failed (%s)", ErrorCode(err))
-	}
-	db = value
-	log.Printf("数据库初始化完成: %s", cfg.DatabaseType())
-	return nil
 }

@@ -109,8 +109,8 @@ func (s *ImageService) List(input ImageListQuery) ([]ImageRecord, int64, error) 
 	if input.Sort == "filename" {
 		field = database.BinaryOrder(s.db, field)
 	}
-	if input.Sort == "created_at" && s.db.Dialector.Name() == "sqlite" {
-		field = "julianday(images.created_at)"
+	if input.Sort == "created_at" {
+		field = database.TimeOrder(s.db, field)
 	}
 	orderClause := field + " " + input.Order
 	if input.Sort == "created_at" {
@@ -174,7 +174,7 @@ func (s *ImageService) Get(id int) (ImageRecord, error) {
 // GetRecords returns the records that exist, keyed by image ID.
 func (s *ImageService) GetRecords(ids []int) (map[int]ImageRecord, error) {
 	var images []models.Image
-	if err := s.db.Where("id IN ?", uniqueInts(ids)).Find(&images).Error; err != nil {
+	if err := s.db.Where("id IN ?", UniquePositive(ids)).Find(&images).Error; err != nil {
 		return nil, err
 	}
 	records, err := s.attachMetadata(images)
@@ -190,8 +190,8 @@ func (s *ImageService) GetRecords(ids []int) (map[int]ImageRecord, error) {
 
 func (s *ImageService) GetMany(ids []int) ([]models.Image, error) {
 	items := make([]models.Image, 0)
-	err := s.db.Where("id IN ?", uniqueInts(ids)).Find(&items).Error
-	if err == nil && len(items) != len(uniqueInts(ids)) {
+	err := s.db.Where("id IN ?", UniquePositive(ids)).Find(&items).Error
+	if err == nil && len(items) != len(UniquePositive(ids)) {
 		err = gorm.ErrRecordNotFound
 	}
 	return items, err
@@ -219,7 +219,7 @@ func (s *ImageService) attachMetadata(images []models.Image) ([]ImageRecord, err
 	}
 	var tags []models.Tags
 	if len(tagIDs) > 0 {
-		if err := s.db.Where("id IN ?", uniqueInts(tagIDs)).Find(&tags).Error; err != nil {
+		if err := s.db.Where("id IN ?", UniquePositive(tagIDs)).Find(&tags).Error; err != nil {
 			return nil, err
 		}
 	}
@@ -234,7 +234,7 @@ func (s *ImageService) attachMetadata(images []models.Image) ([]ImageRecord, err
 		}
 	}
 	var users []models.User
-	if err := s.db.Select("id", "role").Where("id IN ?", uniqueInts(userIDs)).Find(&users).Error; err != nil {
+	if err := s.db.Select("id", "role").Where("id IN ?", UniquePositive(userIDs)).Find(&users).Error; err != nil {
 		return nil, err
 	}
 	roleByUser := make(map[int]int, len(users))
@@ -246,7 +246,7 @@ func (s *ImageService) attachMetadata(images []models.Image) ([]ImageRecord, err
 		return nil, err
 	}
 	var buckets []models.Buckets
-	if err := s.db.Select("id", "type", "config").Where("id IN ?", uniqueInts(bucketIDs)).Find(&buckets).Error; err != nil {
+	if err := s.db.Select("id", "type", "config").Where("id IN ?", UniquePositive(bucketIDs)).Find(&buckets).Error; err != nil {
 		return nil, err
 	}
 	domainByBucket := make(map[int]string, len(buckets))

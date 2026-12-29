@@ -20,8 +20,6 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/services"
 	"oneimg/backend/utils/images"
-
-	"github.com/gin-gonic/gin"
 )
 
 func uploadRequest(t *testing.T, name string, shade color.Color) *http.Request {
@@ -82,10 +80,8 @@ func TestSQLiteConcurrentUploadsDeletesAndSettings(t *testing.T) {
 	for worker := range workers {
 		wg.Go(func() {
 			for i, request := range requests[worker] {
-				c, _ := gin.CreateTestContext(httptest.NewRecorder())
-				c.Request = request
 				upload := func() ([]services.UploadFileResult, error) {
-					return system.Services.Uploads.UploadBatch(c, admin, request.MultipartForm.File["images"], 0, nil)
+					return system.Services.Uploads.UploadBatch(request.Context(), admin, request.MultipartForm.File["images"], 0, nil)
 				}
 				results, err := upload()
 				// Decoding has a single global slot; clients retry when it is taken.

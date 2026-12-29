@@ -2,13 +2,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, errorMessage, type DashboardStats, type TrendPeriod, type TrendPoint } from '@/api/client.ts'
 import UploadTrendChart from '@/components/stats/UploadTrendChart.vue'
-import { UiButton, UiSegmented } from '@/components/ui'
+import { UiButton, UiLoadError, UiSegmented } from '@/components/ui'
 import { useSession } from '@/composables/useSession'
 import { formatBytes, formatCount } from '@/utils/format'
-import { ROLE_ADMIN } from '@/utils/permissions.ts'
+import { readChoice, writeStorage } from '@/utils/storage'
 
-const { user } = useSession()
-const isAdmin = computed(() => Number(user.value.role) === ROLE_ADMIN)
+const { isAdmin } = useSession()
 
 /* ---------- 概览、格式和大小分布 ---------- */
 const stats = ref<DashboardStats | null>(null)
@@ -83,13 +82,7 @@ const PERIODS: { value: TrendPeriod; label: string; range: string }[] = [
   { value: 'month', label: '月', range: '最近 12 个月' },
   { value: 'year', label: '年', range: '最近 5 年' },
 ]
-const readPeriod = (): TrendPeriod => {
-  try {
-    const saved = localStorage.getItem(PERIOD_KEY)
-    return PERIODS.some(item => item.value === saved) ? saved as TrendPeriod : 'day'
-  } catch { return 'day' }
-}
-const period = ref<TrendPeriod>(readPeriod())
+const period = ref<TrendPeriod>(readChoice(PERIOD_KEY, PERIODS.map(item => item.value), 'day'))
 const periodModel = computed({
   get: () => period.value,
   set: (value: string) => { period.value = value as TrendPeriod },
@@ -115,7 +108,7 @@ const loadTrend = async () => {
   }
 }
 watch(period, value => {
-  try { localStorage.setItem(PERIOD_KEY, value) } catch { /* 不保存也不影响使用 */ }
+  writeStorage(PERIOD_KEY, value)
   void loadTrend()
 })
 
@@ -132,11 +125,7 @@ onMounted(() => {
       <p class="mt-1.5 text-oi-muted">{{ isAdmin ? '全站所有用户的上传数据。' : '你自己上传的文件数据。' }}</p>
     </header>
 
-    <div v-if="statsError" class="mb-4 flex flex-wrap items-center gap-3 rounded-oi border border-oi-line bg-oi-danger-soft px-4 py-3 text-[13px] text-oi-danger" role="alert">
-      <i class="ri-error-warning-line" aria-hidden="true" />
-      <span class="min-w-0 flex-1">读取统计数据失败：{{ statsError }}</span>
-      <UiButton size="sm" @click="loadStats">重试</UiButton>
-    </div>
+    <UiLoadError v-if="statsError" :message="`读取统计数据失败：${statsError}`" @retry="loadStats" />
 
     <!-- 概览 -->
     <section class="mb-4 grid grid-cols-4 gap-3 max-[1280px]:grid-cols-2 max-[900px]:gap-2" aria-label="概览">

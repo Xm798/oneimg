@@ -3,12 +3,13 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api, errorMessage, type Image } from '@/api/client.ts'
 import LinkBox from '@/components/media/LinkBox.vue'
 import MediaThumb from '@/components/media/MediaThumb.vue'
+import TagDot from '@/components/tags/TagDot.vue'
 import TagPicker from '@/components/tags/TagPicker.vue'
 import { toast, UiButton, UiDrawer } from '@/components/ui'
 import { LINK_FORMATS } from '@/composables/useLinkFormat'
-import { loadTags, tagColor } from '@/composables/useTags'
+import { refreshTags } from '@/composables/useTags'
 import { formatBytes, formatDateTime, formatDuration } from '@/utils/format'
-import { isVideo, mediaLink, safeDownloadName, safeMediaURL } from '@/utils/media'
+import { isVideo, mediaLink, mediaName, safeDownloadName, safeMediaURL } from '@/utils/media'
 import type { MediaStorage } from './types'
 
 // 文件详情：从右侧滑出，列出各格式链接、标签和文件信息
@@ -32,7 +33,7 @@ const open = defineModel<boolean>('open', { default: false })
 const url = computed(() => props.image ? safeMediaURL(props.image.url) : '')
 const posterUrl = computed(() => props.image ? safeMediaURL(props.image.poster) : '')
 const video = computed(() => !!props.image && isVideo(props.image))
-const name = computed(() => props.image ? props.image.original_file_name || props.image.file_name || '文件' : '')
+const name = computed(() => props.image ? mediaName(props.image) : '')
 const formats = computed(() => LINK_FORMATS.filter(format => format.value !== 'gif' || video.value || !!posterUrl.value))
 const storage = computed(() => props.storages.find(item => item.id === props.image?.bucket_id))
 const roleLabel = computed(() => {
@@ -79,7 +80,7 @@ const updateTags = async (next: number[]) => {
       ...removed.map(id => api.removeImageTag(image.id, id)),
     ])
     emit('updated', await api.getImage(image.id))
-    void loadTags(true).catch(() => undefined)
+    refreshTags()
   } catch (error) {
     toast.error(errorMessage(error, '修改标签失败'))
     // 部分请求可能已经成功，重新读取以显示实际状态
@@ -133,7 +134,7 @@ const removeTag = (id: number) => updateTags(tagIds.value.filter(item => item !=
         <h3 id="inspector-tags" class="inspector-title">标签 <span class="font-normal">{{ image.tags.length }} 个</span></h3>
         <div class="flex flex-wrap gap-1.5">
           <span v-for="tag in image.tags" :key="tag.id" class="inline-flex h-6 max-w-full items-center gap-[5px] whitespace-nowrap rounded-full border border-oi-line bg-oi-panel pl-2 pr-1 text-xs text-oi-ink">
-            <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+            <TagDot :name="tag.name" />
             <span class="truncate">{{ tag.name }}</span>
             <button
               v-if="canRemoveTag"

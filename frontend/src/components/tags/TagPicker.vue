@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
 import { errorMessage, type TagUsage } from '@/api/client.ts'
-import { toast } from '@/components/ui'
-import { createTag, markTagUsed, tagById, tagColor, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
+import { toast, UiCheckMark } from '@/components/ui'
+import { byTagUsage, createTag, markTagUsed, tagById, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
+import TagDot from './TagDot.vue'
 
 const props = withDefaults(defineProps<{
   /** 可以直接创建不存在的标签（需要 tag:create） */
@@ -24,17 +25,14 @@ const creating = ref(false)
 
 const keyword = computed(() => query.value.trim().toLowerCase())
 type Tag = TagUsage
-const byName = (a: Tag, b: Tag) => a.name.localeCompare(b.name, 'zh')
-// 使用次数多的排在前面，次数相同时按名称
-const byUsage = (a: Tag, b: Tag) => b.count - a.count || byName(a, b)
 
 const recent = computed(() => keyword.value ? [] : recentIds.value.map(tagById).filter((tag): tag is Tag => !!tag))
 const matches = computed(() => {
   const k = keyword.value
-  if (!k) return tags.value.filter(tag => !recentIds.value.includes(tag.id)).sort(byUsage)
+  if (!k) return tags.value.filter(tag => !recentIds.value.includes(tag.id)).sort(byTagUsage)
   // 名称以关键词开头的排在前面
   const starts = (tag: Tag) => Number(tag.name.toLowerCase().startsWith(k))
-  return tags.value.filter(tag => tag.name.toLowerCase().includes(k)).sort((a, b) => starts(b) - starts(a) || byUsage(a, b))
+  return tags.value.filter(tag => tag.name.toLowerCase().includes(k)).sort((a, b) => starts(b) - starts(a) || byTagUsage(a, b))
 })
 const options = computed(() => [...recent.value, ...matches.value])
 const canCreate = computed(() => props.allowCreate && !!keyword.value && !tags.value.some(tag => tag.name.toLowerCase() === keyword.value))
@@ -143,7 +141,7 @@ onMounted(() => {
         :key="tag.id"
         class="inline-flex h-6 max-w-full items-center gap-[5px] whitespace-nowrap rounded-full border border-oi-line bg-oi-panel pl-2 pr-1 text-xs text-oi-ink"
       >
-        <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+        <TagDot :name="tag.name" />
         <span class="truncate">{{ tag.name }}</span>
         <button
           type="button"
@@ -169,8 +167,8 @@ onMounted(() => {
             @mousedown.prevent
             @click="toggle(tag)"
           >
-            <span :class="['grid h-4 w-4 flex-none place-items-center rounded-[5px] border-[1.5px] text-[11px] transition-colors', model.includes(tag.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']" aria-hidden="true"><i class="ri-check-line" /></span>
-            <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+            <UiCheckMark :checked="model.includes(tag.id)" size="sm" class="transition-colors" />
+            <TagDot :name="tag.name" />
             <span class="min-w-0 flex-1 truncate">{{ tag.name }}</span>
             <span class="text-[11.5px] tabular-nums text-oi-faint">{{ tag.count }}</span>
           </div>
@@ -189,8 +187,8 @@ onMounted(() => {
             @mousedown.prevent
             @click="toggle(tag)"
           >
-            <span :class="['grid h-4 w-4 flex-none place-items-center rounded-[5px] border-[1.5px] text-[11px] transition-colors', model.includes(tag.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']" aria-hidden="true"><i class="ri-check-line" /></span>
-            <span class="h-[7px] w-[7px] flex-none rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />
+            <UiCheckMark :checked="model.includes(tag.id)" size="sm" class="transition-colors" />
+            <TagDot :name="tag.name" />
             <span class="min-w-0 flex-1 truncate">
               <template v-for="(part, partIndex) in parts(tag.name)" :key="partIndex">
                 <mark v-if="part.hit" class="rounded-[3px] bg-oi-accent-soft px-px text-oi-accent-2">{{ part.text }}</mark>

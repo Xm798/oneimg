@@ -3,8 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"strings"
-	"unicode/utf8"
 
 	"oneimg/backend/models"
 
@@ -31,8 +29,8 @@ func (s *TagService) WithContext(ctx context.Context) *TagService {
 }
 
 func validateTagName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 10 {
+	name, ok := trimmedName(name, 1, 10)
+	if !ok {
 		return "", ErrTagNameInvalid
 	}
 	return name, nil
@@ -155,7 +153,7 @@ func (s *TagService) UpdateImageTags(imageIDs, addTagIDs, removeTagIDs []int) er
 			if err := tx.Model(&models.Tags{}).Where("id IN ?", allTags).Count(&tagCount).Error; err != nil {
 				return err
 			}
-			unique := uniqueInts(allTags)
+			unique := UniquePositive(allTags)
 			if tagCount != int64(len(unique)) {
 				return gorm.ErrRecordNotFound
 			}
@@ -178,7 +176,8 @@ func (s *TagService) UpdateImageTags(imageIDs, addTagIDs, removeTagIDs []int) er
 	})
 }
 
-func uniqueInts(values []int) []int {
+// UniquePositive keeps the first occurrence of each positive value and never returns nil.
+func UniquePositive(values []int) []int {
 	seen := make(map[int]struct{}, len(values))
 	result := make([]int, 0, len(values))
 	for _, value := range values {

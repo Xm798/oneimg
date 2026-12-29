@@ -1,20 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { UiAvatar, UiMenu, UiMenuItem, UiMenuLabel, UiMenuSegmented, UiMenuSeparator } from '@/components/ui'
 import { useSession } from '@/composables/useSession'
-import { THEME_OPTIONS, useTheme, type ThemePreference } from '@/composables/useTheme'
+import { THEME_OPTIONS, useTheme } from '@/composables/useTheme'
 import { useLogout } from './useLogout'
 
 const { user, roleLabel, mustChangePassword } = useSession()
-const { preference, setTheme } = useTheme()
+const { theme } = useTheme()
 const { logout } = useLogout()
 
 const open = ref(false)
 const themeOptions = THEME_OPTIONS.map(option => ({ value: option.value, icon: option.icon, title: option.label }))
-const theme = computed({
-  get: () => preference.value,
-  set: (value: string) => setTheme(value as ThemePreference),
-})
 </script>
 
 <template>

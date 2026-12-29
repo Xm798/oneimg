@@ -49,6 +49,12 @@ type Config struct {
 	ImageMaxDimension int
 }
 
+// SecureCookies reports whether cookies need the Secure attribute, which
+// browsers reject on plain HTTP deployments.
+func (c *Config) SecureCookies() bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.AppURL)), "https://")
+}
+
 // 全局配置实例
 var App *Config
 

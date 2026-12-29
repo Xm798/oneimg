@@ -13,7 +13,6 @@ import (
 	"oneimg/backend/models"
 	"oneimg/backend/storage"
 	"oneimg/backend/utils/publicurl"
-	"oneimg/backend/utils/s3"
 	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/shutdown"
 
@@ -109,7 +108,7 @@ func (s *StorageService) WithContext(ctx context.Context) *StorageService {
 
 func (s *StorageService) List() ([]StorageBucketSummary, error) {
 	items := make([]models.Buckets, 0)
-	if err := s.db.Where("type <> ?", "telegram").Order("id ASC").Find(&items).Error; err != nil {
+	if err := s.db.Scopes(models.SupportedBuckets).Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	aggregates, err := loadStorageAggregates(s.db)
@@ -125,7 +124,7 @@ func (s *StorageService) UploadOptions(user models.User) (models.Settings, []mod
 		return setting, nil, err
 	}
 	var buckets []models.Buckets
-	if err := s.db.Where("type <> ?", "telegram").Order("id ASC").Find(&buckets).Error; err != nil {
+	if err := s.db.Scopes(models.SupportedBuckets).Order("id ASC").Find(&buckets).Error; err != nil {
 		return setting, nil, err
 	}
 	result := make([]models.Buckets, 0, len(buckets))
@@ -142,7 +141,7 @@ func (s *StorageService) UploadOptions(user models.User) (models.Settings, []mod
 // acceptsUploads reports whether user can choose bucket for new files. The upload
 // default is open to everyone and stays selectable when it is full.
 func acceptsUploads(user models.User, setting models.Settings, bucket models.Buckets) bool {
-	if bucket.Disabled || bucket.Type == "telegram" {
+	if bucket.Disabled || bucket.Type == models.RemovedStorageTelegram {
 		return false
 	}
 	if bucket.Id == setting.DefaultStorage {
@@ -151,7 +150,7 @@ func acceptsUploads(user models.User, setting models.Settings, bucket models.Buc
 	if bucket.Capacity > 0 && bucket.Usage >= bucket.Capacity {
 		return false
 	}
-	return user.Role == models.RoleAdmin || models.IntSliceContains(user.Permission.Buckets, bucket.Id)
+	return user.Role == models.RoleAdmin || slices.Contains(user.Permission.Buckets, bucket.Id)
 }
 
 func (s *StorageService) Get(id int) (StorageBucketSummary, error) {
@@ -169,12 +168,7 @@ func (s *StorageService) Get(id int) (StorageBucketSummary, error) {
 func (s *StorageService) summarize(items []models.Buckets, aggregates map[int]storageAggregate) []StorageBucketSummary {
 	result := make([]StorageBucketSummary, 0, len(items))
 	for _, item := range items {
-		aggregate := aggregates[item.Id]
-		usageExact := aggregate.UnknownCount == 0
-		usageBytes := nonNegativeBytes(aggregate.ExactBytes)
-		if !usageExact {
-			usageBytes = maxUint64(item.Usage, nonNegativeBytes(aggregate.FallbackBytes))
-		}
+		usageBytes, usageExact := aggregates[item.Id].usage(item.Usage)
 		item.Config = secureconfig.MaskBucketConfigValues(item.Config)
 		summary := StorageBucketSummary{Bucket: item, UsageBytes: usageBytes, UsageExact: usageExact}
 		if item.Type == "default" && s.filesystemMetrics != nil {
@@ -345,7 +339,7 @@ func (s *StorageService) Update(id int, input StorageInput) (models.Buckets, err
 	if err != nil {
 		return existing, err
 	}
-	s3.InvalidateClient(id)
+	storage.Invalidate(id)
 	existing.Config = secureconfig.MaskBucketConfigValues(encrypted)
 	return existing, nil
 }
@@ -365,12 +359,8 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if disabled {
-			var defaultRefs int64
-			if err := tx.Model(&models.Settings{}).Where("default_storage = ?", id).Count(&defaultRefs).Error; err != nil {
+			if err := ensureNotUploadDefault(tx, id); err != nil {
 				return err
-			}
-			if defaultRefs > 0 {
-				return ErrStorageInUseAsDefault
 			}
 		}
 		return tx.Model(&models.Buckets{}).Where("id = ?", id).Update("disabled", disabled).Error
@@ -378,7 +368,7 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 	if err != nil {
 		return bucket, err
 	}
-	s3.InvalidateClient(id)
+	storage.Invalidate(id)
 	bucket.Disabled = disabled
 	return bucket, nil
 }
@@ -408,14 +398,21 @@ func (s *StorageService) withDeletableBucket(id int, fn func(bucket models.Bucke
 		return err
 	}
 	// 删除前拒绝当前上传默认存储，避免上传默认值被静默改回本地存储。
-	var defaultRefs int64
-	if err := s.db.Model(&models.Settings{}).Where("default_storage = ?", id).Count(&defaultRefs).Error; err != nil {
+	if err := ensureNotUploadDefault(s.db, id); err != nil {
 		return err
 	}
-	if defaultRefs > 0 {
+	return fn(bucket)
+}
+
+func ensureNotUploadDefault(db *gorm.DB, id int) error {
+	var references int64
+	if err := db.Model(&models.Settings{}).Where("default_storage = ?", id).Count(&references).Error; err != nil {
+		return err
+	}
+	if references > 0 {
 		return ErrStorageInUseAsDefault
 	}
-	return fn(bucket)
+	return nil
 }
 
 // purgeBucket deletes the objects and records of a bucket in batches and then
@@ -565,12 +562,12 @@ func commitDetached(db *gorm.DB, fn func(tx *gorm.DB) error) error {
 // instead of letting them deadlock. Transactions over several buckets use
 // lockBucketRows.
 func lockBucketRow(tx *gorm.DB, id int) error {
-	return forUpdate(tx).Select("id").First(&models.Buckets{}, id).Error
+	return database.ForUpdate(tx).Select("id").First(&models.Buckets{}, id).Error
 }
 
 // lockBucketRows locks the buckets that query selects, in ID order.
 func lockBucketRows(query *gorm.DB) error {
-	return forUpdate(query).Select("id").Order("id ASC").Find(&[]models.Buckets{}).Error
+	return database.ForUpdate(query).Select("id").Order("id ASC").Find(&[]models.Buckets{}).Error
 }
 
 // commitDeletedImages removes the records of images whose objects are already
@@ -646,7 +643,7 @@ func (s *StorageService) deleteBucketRecords(bucket models.Buckets) error {
 	if err != nil {
 		return err
 	}
-	s3.InvalidateClient(id)
+	storage.Invalidate(id)
 	return nil
 }
 

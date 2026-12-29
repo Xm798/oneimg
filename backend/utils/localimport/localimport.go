@@ -11,8 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"mime"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +22,7 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
+	"oneimg/backend/utils/storageobject"
 	"oneimg/backend/utils/uploads"
 )
 
@@ -119,9 +118,7 @@ func NewImporter(db *gorm.DB, options Options) *Importer {
 	if options.Logger == nil {
 		options.Logger = defaults.Logger
 	}
-	if images.ImageSvc == nil {
-		images.InitImageService()
-	}
+	images.InitImageService()
 
 	return &Importer{db: db, options: options}
 }
@@ -257,17 +254,12 @@ func (i *Importer) importFile(root, path string, summary *Summary) error {
 		return fmt.Errorf("read file: %w", err)
 	}
 
-	mimeType := detectImageMimeType(path, fileBytes)
-	info, err := images.ImageSvc.InspectOriginalImageContext(ctx, fileBytes, filepath.Base(path), mimeType)
+	info, err := images.ImageSvc.InspectOriginalImageContext(ctx, fileBytes)
 	if err != nil {
 		return err
 	}
 	if !isAllowedImageMimeType(setting.AllowedTypes, info.MimeType) {
 		return images.ErrUnsupportedFormat
-	}
-	mimeType = info.MimeType
-	if mimeType == "" {
-		mimeType = detectImageMimeType(path, fileBytes)
 	}
 
 	thumbnailURL := ""
@@ -298,7 +290,7 @@ func (i *Importer) importFile(root, path string, summary *Summary) error {
 		OriginalFileName: filepath.Base(path),
 		OriginalFileSize: int64(len(fileBytes)),
 		FileSize:         int64(len(fileBytes)),
-		MimeType:         mimeType,
+		MimeType:         info.MimeType,
 		Width:            info.Width,
 		Height:           info.Height,
 		Storage:          "default",
@@ -384,22 +376,7 @@ func (i *Importer) updateExistingImage(existing *models.Image, path string, crea
 
 func (i *Importer) writeThumbnail(thumbnailURL string, data []byte) error {
 	thumbPath := filepath.Join(i.options.DataRoot, strings.TrimPrefix(thumbnailURL, "/"))
-	if err := os.MkdirAll(filepath.Dir(thumbPath), 0755); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(thumbPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(file, bytes.NewReader(data))
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(thumbPath)
-	}
-	return err
+	return storageobject.WriteNewFile(thumbPath, bytes.NewReader(data))
 }
 
 func (i *Importer) createdAtForImage(imageURL string, fileInfo os.FileInfo) (time.Time, error) {
@@ -482,16 +459,6 @@ func thumbnailURLFromImageURL(imageURL string) string {
 		return "/thumbnails/" + name
 	}
 	return "/thumbnails/" + strings.Trim(dir, "/") + "/" + name
-}
-
-func detectImageMimeType(path string, fileBytes []byte) string {
-	if mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); mimeType != "" {
-		return strings.Split(mimeType, ";")[0]
-	}
-	if len(fileBytes) == 0 {
-		return ""
-	}
-	return http.DetectContentType(fileBytes)
 }
 
 func isSupportedImageFile(path string) bool {

@@ -8,11 +8,6 @@ import (
 
 const HeaderLimit = 64 * 1024
 
-func IsVideo(mime string) bool {
-	mime = strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
-	return mime == "video/mp4" || mime == "video/webm"
-}
-
 // Detect checks bounded container structure, not codecs or full-file integrity.
 func Detect(data []byte) string {
 	// ISO BMFF: locate an ftyp box, allowing leading free/skip boxes.

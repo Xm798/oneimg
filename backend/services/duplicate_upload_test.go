@@ -86,7 +86,7 @@ func TestUploadStoresTheFileWhenItsDuplicateIsBeingDeleted(t *testing.T) {
 	service := NewUploadService(db)
 	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
 	upload := func() UploadFileResult {
-		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 2, nil)
+		results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 2, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func lostDuplicate(t *testing.T) (db *gorm.DB, original models.Image, upload fun
 		t.Fatal(err)
 	}
 	upload = func() UploadFileResult {
-		results, err := NewUploadService(db).UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, []int{1})
+		results, err := NewUploadService(db).UploadBatch(context.Background(), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, []int{1})
 		if err != nil {
 			t.Error(err)
 			return UploadFileResult{}
@@ -318,7 +318,7 @@ func TestUploadKeepsADuplicateWhoseObjectCannotBeChecked(t *testing.T) {
 	service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
 	var ids []int
 	for range 2 {
-		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, nil)
+		results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{makeTopologyPNGHeader(t, "photo.png")}, 1, nil)
 		if err != nil || results[0].Error != nil {
 			t.Fatal(err, results)
 		}

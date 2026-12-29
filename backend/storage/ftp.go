@@ -8,10 +8,8 @@ import (
 	"time"
 
 	"oneimg/backend/models"
-	utilsBuckets "oneimg/backend/utils/buckets"
 	"oneimg/backend/utils/ftp"
-
-	"github.com/google/uuid"
+	"oneimg/backend/utils/secureconfig"
 )
 
 type ftpStore struct {
@@ -19,15 +17,23 @@ type ftpStore struct {
 }
 
 func newFTPStore(bucket models.Buckets) (Store, error) {
-	cfg, err := utilsBuckets.ConvertToFTPBucket(bucket.Config)
+	host, err := secureconfig.GetStringValue(bucket.Config, "ftp_host")
+	if err != nil {
+		return nil, err
+	}
+	user, err := secureconfig.GetStringValue(bucket.Config, "ftp_user")
+	if err != nil {
+		return nil, err
+	}
+	pass, err := secureconfig.GetStringValue(bucket.Config, "ftp_pass")
 	if err != nil {
 		return nil, err
 	}
 	client := ftp.NewFTPUtil(ftp.FTPConfig{
-		Host:     cfg.FTPHost,
-		Port:     cfg.FTPPort,
-		User:     cfg.FTPUser,
-		Password: cfg.FTPPass,
+		Host:     host,
+		Port:     secureconfig.GetInt(bucket.Config, "ftp_port"),
+		User:     user,
+		Password: pass,
 		Timeout:  30,
 	})
 	return &ftpStore{client: client}, nil
@@ -48,13 +54,7 @@ func (s *ftpStore) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *ftpStore) TestConnection(ctx context.Context) (string, error) {
-	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	testPath := ".oneimg-connection-test-" + uuid.NewString() + ".txt"
-	if err := probe(testCtx, s, testPath); err != nil {
-		return "", err
-	}
-	return "file write and delete succeeded", nil
+	return probeFileStore(ctx, s)
 }
 
 type ftpMediaBody struct {

@@ -24,11 +24,9 @@ func (s *Server) listTags(c *gin.Context) {
 		writeInternalProblem(c, "tag_list_failed", "读取标签失败", err)
 		return
 	}
-	result := make([]tagUsageDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, tagUsageDTO{ID: item.Tag.Id, Name: item.Tag.Name, Count: item.Count})
-	}
-	writeData(c, http.StatusOK, result, nil)
+	writeData(c, http.StatusOK, mapSlice(items, func(item services.TagUsage) tagUsageDTO {
+		return tagUsageDTO{ID: item.Tag.Id, Name: item.Tag.Name, Count: item.Count}
+	}), nil)
 }
 
 func (s *Server) createTag(c *gin.Context) {

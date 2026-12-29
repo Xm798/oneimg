@@ -264,7 +264,7 @@ func TestStatsMonthEndDSTAndErrors(t *testing.T) {
 		if err := db.Create(&image).Error; err != nil {
 			t.Fatal(err)
 		}
-		condition, args := windowCondition(db, timeWindow{start: date, end: end})
+		condition, args := database.TimeWindow(db, "created_at", date, end)
 		var count int64
 		err := db.Model(&models.Image{}).Where(condition, args...).Count(&count).Error
 		if err != nil || count != 1 {

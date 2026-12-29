@@ -3,7 +3,6 @@ package v1
 import (
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"oneimg/backend/middlewares/sessionstore"
@@ -146,15 +145,11 @@ func (s *Server) register(c *gin.Context) {
 }
 
 func (s *Server) logout(c *gin.Context) {
-	session := sessions.Default(c)
-	session.Clear()
-	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), SameSite: http.SameSiteStrictMode})
-	if err := session.Save(); err != nil {
+	if err := s.expireSession(c); err != nil {
 		writeInternalProblem(c, "session_clear_failed", "无法退出登录", err)
 		return
 	}
-	c.SetSameSite(http.SameSiteStrictMode)
-	c.SetCookie(csrfCookieName, "", -1, "/", "", strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), false)
+	s.setCSRFCookie(c, "", -1)
 	writeNoContent(c)
 }
 
@@ -223,12 +218,8 @@ func (s *Server) updateMe(c *gin.Context) {
 		writeInternalProblem(c, "account_update_failed", "无法更新账户", err)
 		return
 	}
-	session := sessions.Default(c)
-	session.Clear()
-	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), SameSite: http.SameSiteStrictMode})
-	_ = session.Save()
-	c.SetSameSite(http.SameSiteStrictMode)
-	c.SetCookie(csrfCookieName, "", -1, "/", "", strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"), false)
+	_ = s.expireSession(c)
+	s.setCSRFCookie(c, "", -1)
 	writeData(c, http.StatusOK, gin.H{"user": toUserDTO(updated), "reauthentication_required": true}, nil)
 }
 
@@ -246,12 +237,17 @@ func (s *Server) establishSession(c *gin.Context, user *models.User) error {
 	store.Regenerate(gs)
 	session := sessions.Default(c)
 	session.Set("user_id", user.ID)
-	session.Set("user_role", user.Role)
-	session.Set("username", user.Username)
 	session.Set("logged_in", true)
 	session.Set("auth_version", user.AuthVersion)
 	session.Options(sessions.Options{MaxAge: 24 * 60 * 60, HttpOnly: true,
-		Secure:   strings.HasPrefix(strings.ToLower(s.services.Config.AppURL), "https://"),
+		Secure:   s.services.Config.SecureCookies(),
 		SameSite: http.SameSiteStrictMode, Path: "/"})
+	return session.Save()
+}
+
+func (s *Server) expireSession(c *gin.Context) error {
+	session := sessions.Default(c)
+	session.Clear()
+	session.Options(sessions.Options{MaxAge: -1, Path: "/", HttpOnly: true, Secure: s.services.Config.SecureCookies(), SameSite: http.SameSiteStrictMode})
 	return session.Save()
 }

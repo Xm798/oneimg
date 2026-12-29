@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api, errorMessage, type Image } from '@/api/client.ts'
 import TagPicker from '@/components/tags/TagPicker.vue'
 import { toast, UiButton, UiDialog, UiSegmented } from '@/components/ui'
-import { loadTags } from '@/composables/useTags'
+import { refreshTags } from '@/composables/useTags'
 
 // 批量添加或移除标签；没有权限的文件跳过（后端接口为 add_tag_ids / remove_tag_ids，没有「替换」）
 
@@ -41,7 +41,7 @@ const apply = async () => {
       ...(mode.value === 'add' ? { add_tag_ids: tagIds.value } : { remove_tag_ids: tagIds.value }),
     })
     toast.success(`已更新 ${allowed.value.length} 个文件${skipped.value ? `，${skipped.value} 个无权限已跳过` : ''}`)
-    void loadTags(true).catch(() => undefined)
+    refreshTags()
     open.value = false
     emit('done')
   } catch (error) {

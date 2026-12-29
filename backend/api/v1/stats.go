@@ -31,20 +31,13 @@ func (s *Server) dashboardStats(c *gin.Context) {
 		writeInternalProblem(c, "stats_read_failed", "读取统计数据失败", err)
 		return
 	}
-	recent := make([]imageDTO, 0, len(item.RecentImages))
-	for _, image := range item.RecentImages {
-		recent = append(recent, toImageDTO(image))
-	}
-	trends := toTrendDTOs(item.UploadTrend)
-	formats := make([]formatStatsDTO, 0, len(item.FormatStats))
-	for _, value := range item.FormatStats {
-		formats = append(formats, formatStatsDTO{Format: value.Format, Count: value.Count, Size: value.Size})
-	}
-	sizes := make([]sizeStatsDTO, 0, len(item.SizeDistribution))
-	for _, value := range item.SizeDistribution {
-		sizes = append(sizes, sizeStatsDTO{Range: value.Range, Count: value.Count})
-	}
-	writeData(c, http.StatusOK, gin.H{"total_images": item.TotalImages, "total_videos": item.TotalVideos, "image_size": item.ImageSize, "video_size": item.VideoSize, "today_image_uploads": item.TodayImageUploads, "today_video_uploads": item.TodayVideoUploads, "month_image_uploads": item.MonthImageUploads, "month_video_uploads": item.MonthVideoUploads, "total_size": item.TotalSize, "today_uploads": item.TodayUploads, "month_uploads": item.MonthUploads, "recent_images": recent, "upload_trend": trends, "format_stats": formats, "size_distribution": sizes}, nil)
+	formats := mapSlice(item.FormatStats, func(value services.FormatStat) formatStatsDTO {
+		return formatStatsDTO{Format: value.Format, Count: value.Count, Size: value.Size}
+	})
+	sizes := mapSlice(item.SizeDistribution, func(value services.SizeStat) sizeStatsDTO {
+		return sizeStatsDTO{Range: value.Range, Count: value.Count}
+	})
+	writeData(c, http.StatusOK, gin.H{"total_images": item.TotalImages, "total_videos": item.TotalVideos, "image_size": item.ImageSize, "video_size": item.VideoSize, "today_image_uploads": item.TodayImageUploads, "today_video_uploads": item.TodayVideoUploads, "month_image_uploads": item.MonthImageUploads, "month_video_uploads": item.MonthVideoUploads, "total_size": item.TotalSize, "today_uploads": item.TodayUploads, "month_uploads": item.MonthUploads, "recent_images": mapSlice(item.RecentImages, toImageDTO), "upload_trend": mapSlice(item.UploadTrend, toTrendDTO), "format_stats": formats, "size_distribution": sizes}, nil)
 }
 
 func (s *Server) imageStats(c *gin.Context) {
@@ -59,13 +52,9 @@ func (s *Server) imageStats(c *gin.Context) {
 		writeInternalProblem(c, "stats_read_failed", "读取统计数据失败", err)
 		return
 	}
-	writeData(c, http.StatusOK, toTrendDTOs(items), nil)
+	writeData(c, http.StatusOK, mapSlice(items, toTrendDTO), nil)
 }
 
-func toTrendDTOs(items []services.TrendPoint) []trendDTO {
-	result := make([]trendDTO, 0, len(items))
-	for _, item := range items {
-		result = append(result, trendDTO{Date: item.Date, Count: item.Count, ImageCount: item.ImageCount, VideoCount: item.VideoCount})
-	}
-	return result
+func toTrendDTO(item services.TrendPoint) trendDTO {
+	return trendDTO{Date: item.Date, Count: item.Count, ImageCount: item.ImageCount, VideoCount: item.VideoCount}
 }

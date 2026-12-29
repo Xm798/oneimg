@@ -32,6 +32,24 @@ describe('router guard', () => {
     expect(requests).not.toContain('GET /me')
   })
 
+  it('asks for the site config and the account at the same time', async () => {
+    storeUser(makeUser())
+    let sendConfig!: () => void
+    const requests = stubApi({
+      'GET /public/config': () => new Promise(resolve => { sendConfig = () => resolve(siteConfig['GET /public/config']()) }),
+      'GET /me': problem(401, 'invalid_session'),
+    })
+    const { router } = await load()
+    const navigation = router.push('/stats')
+    await vi.waitFor(() => expect([...requests].sort()).toEqual(['GET /me', 'GET /public/config']))
+    // Lets the rejected account request settle before the config arrives.
+    await new Promise(resolve => setTimeout(resolve))
+    sendConfig()
+    await navigation
+    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/stats')
+    expect(document.title).toBe('登录 - My Images')
+  })
+
   it('opens the page and takes over the account data from the server', async () => {
     storeUser(makeUser({ role: 1, permission: { codes: [], bucket_ids: [] } }))
     stubApi({ ...siteConfig, 'GET /me': ok(makeUser({ role: 1, permission: { codes: ['user:list'], bucket_ids: [] } })) })

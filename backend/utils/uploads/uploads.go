@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -11,8 +12,6 @@ import (
 	"oneimg/backend/database"
 	"oneimg/backend/interfaces"
 	"oneimg/backend/models"
-
-	"github.com/gin-gonic/gin"
 )
 
 func buildThumbnailPath(subDir, uniqueFileName string) string {
@@ -53,7 +52,7 @@ func IsPosterFileName(name string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), ".poster.webp")
 }
 
-func findDuplicateUploadResult(c *gin.Context, bucket *models.Buckets, contentHash string) (*interfaces.ImageUploadResult, error) {
+func findDuplicateUploadResult(ctx context.Context, userID int, bucket *models.Buckets, contentHash string) (*interfaces.ImageUploadResult, error) {
 	if strings.TrimSpace(contentHash) == "" {
 		return nil, nil
 	}
@@ -64,8 +63,8 @@ func findDuplicateUploadResult(c *gin.Context, bucket *models.Buckets, contentHa
 	}
 
 	var imageModel models.Image
-	result := db.DB.WithContext(c.Request.Context()).
-		Where("content_hash = ? AND storage = ? AND bucket_id = ? AND user_id = ?", contentHash, bucket.Type, bucket.Id, c.GetInt("user_id")).
+	result := db.DB.WithContext(ctx).
+		Where("content_hash = ? AND storage = ? AND bucket_id = ? AND user_id = ?", contentHash, bucket.Type, bucket.Id, userID).
 		Order("id ASC").
 		Limit(1).
 		Find(&imageModel)

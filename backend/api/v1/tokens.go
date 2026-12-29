@@ -45,11 +45,7 @@ func (s *Server) listTokens(c *gin.Context) {
 		writeInternalProblem(c, "token_list_failed", "无法读取个人 Token", err)
 		return
 	}
-	items := make([]tokenDTO, 0, len(tokens))
-	for _, token := range tokens {
-		items = append(items, toTokenDTO(token))
-	}
-	writeData(c, http.StatusOK, items, nil)
+	writeData(c, http.StatusOK, mapSlice(tokens, toTokenDTO), nil)
 }
 
 func (s *Server) createToken(c *gin.Context) {

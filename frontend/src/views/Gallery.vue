@@ -9,25 +9,27 @@ import GalleryInspector from '@/components/gallery/GalleryInspector.vue'
 import { SORT_OPTIONS, type GalleryFilter, type GallerySort, type MediaKind, type MediaStorage, type UploaderRole } from '@/components/gallery/types'
 import MediaThumb from '@/components/media/MediaThumb.vue'
 import MediaViewer from '@/components/media/MediaViewer.vue'
+import TagDot from '@/components/tags/TagDot.vue'
 import TagManagerDialog from '@/components/tags/TagManagerDialog.vue'
-import { confirm, toast, UiButton, UiDrawer, UiSegmented, UiSelect } from '@/components/ui'
-import { LINK_FORMATS, useLinkFormat } from '@/composables/useLinkFormat'
+import { confirm, toast, UiButton, UiCheckMark, UiDrawer, UiSegmented, UiSelect } from '@/components/ui'
+import { copyWithToast } from '@/composables/useCopy'
+import { LINK_FORMATS, linkFormatLabel, useLinkFormat } from '@/composables/useLinkFormat'
 import { useSession } from '@/composables/useSession'
-import { loadTags, tagById, tagColor } from '@/composables/useTags'
+import { loadTags, refreshTags, tagById } from '@/composables/useTags'
 import { formatBytes, formatCount, formatDateTime, formatDay } from '@/utils/format'
-import { copyMediaText, isVideo, mediaLink, previewURL, safeMediaURL } from '@/utils/media'
-import { canManageImage, hasPermission, ROLE_ADMIN } from '@/utils/permissions.ts'
+import { isVideo, mediaLink, mediaName, previewURL, safeMediaURL } from '@/utils/media'
+import { canManageImage, hasPermission } from '@/utils/permissions.ts'
 import { first, positiveInt } from '@/utils/query'
+import { readChoice, writeStorage } from '@/utils/storage'
 
 const PAGE_SIZE = 20
 const VIEW_KEY = 'gallery-view'
 
 const route = useRoute()
 const router = useRouter()
-const { user } = useSession()
+const { user, isAdmin } = useSession()
 const linkFormat = useLinkFormat()
 
-const isAdmin = computed(() => Number(user.value.role) === ROLE_ADMIN)
 const can = (image: Image, permission: string) => canManageImage(image, permission, user.value)
 const canCreateTag = computed(() => hasPermission('tag:create', user.value))
 const tagPermissions = computed(() => ({
@@ -143,9 +145,8 @@ const loadStorages = async () => {
 }
 
 /* ---------- 显示 ---------- */
-const readView = () => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid' } catch { return 'grid' } }
-const view = ref<string>(readView())
-watch(view, value => { try { localStorage.setItem(VIEW_KEY, value) } catch { /* 不保存也不影响使用 */ } })
+const view = ref<string>(readChoice(VIEW_KEY, ['grid', 'list'], 'grid'))
+watch(view, value => writeStorage(VIEW_KEY, value))
 const viewOptions = [{ value: 'grid', icon: 'ri-layout-grid-line', title: '网格' }, { value: 'list', icon: 'ri-list-check', title: '列表' }]
 
 // 按最新上传排序时按天分组
@@ -160,7 +161,6 @@ const groups = computed(() => {
   }
   return result
 })
-const name = (image: Image) => image.original_file_name || image.file_name || '文件'
 const subtitle = (image: Image) => `${formatBytes(image.file_size)} · ${isVideo(image) ? (image.mime_type.split('/')[1] || '').toUpperCase() : `${image.width}×${image.height}`}`
 const hasFilters = computed(() => filter.type !== 'all' || filter.tags.length > 0 || filter.untagged || !!filter.storage || filter.role !== 'all' || !!filter.q.trim())
 const clearFilters = () => {
@@ -172,19 +172,14 @@ const clearFilters = () => {
 const removeTagFilter = (id: number) => { filter.tags = filter.tags.filter(item => item !== id) }
 
 /* ---------- 复制 ---------- */
-const formatLabel = computed(() => LINK_FORMATS.find(item => item.value === linkFormat.value)?.label ?? 'URL')
+const formatLabel = computed(() => linkFormatLabel(linkFormat.value))
 const copiedId = ref<number | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 const copyLink = async (image: Image) => {
-  try {
-    await copyMediaText(mediaLink(image, linkFormat.value, safeMediaURL(image.url)))
-    toast.success(`已复制 ${formatLabel.value} 链接`)
-    copiedId.value = image.id
-    clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => { copiedId.value = null }, 1400)
-  } catch {
-    toast.error('复制失败，请手动复制')
-  }
+  if (!await copyWithToast(mediaLink(image, linkFormat.value, safeMediaURL(image.url)), `已复制 ${formatLabel.value} 链接`)) return
+  copiedId.value = image.id
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => { copiedId.value = null }, 1400)
 }
 
 /* ---------- 选择与批量操作 ---------- */
@@ -233,7 +228,7 @@ const deleteImages = async (targets: Image[]) => {
   }
   const skipped = targets.length - allowed.length
   const ok = await confirm({
-    title: allowed.length === 1 ? `删除「${name(allowed[0])}」？` : `删除 ${allowed.length} 个文件？`,
+    title: allowed.length === 1 ? `删除「${mediaName(allowed[0])}」？` : `删除 ${allowed.length} 个文件？`,
     description: `文件会从存储中移除，已发布的外链将失效，无法撤销。${skipped ? `另有 ${skipped} 个文件无权删除，将跳过。` : ''}`,
     danger: true,
     confirmText: '删除',
@@ -253,7 +248,7 @@ const deleteImages = async (targets: Image[]) => {
   if (failed) toast.error(allowed.length === 1 ? errorMessage(lastError, '删除失败') : `${failed} 个文件删除失败`)
   if (inspectId.value && allowed.some(image => image.id === inspectId.value)) inspectOpen.value = false
   await loadImages()
-  void loadTags(true).catch(() => undefined)
+  refreshTags()
   void loadStorages()
 }
 
@@ -307,7 +302,7 @@ onBeforeUnmount(() => {
         <div v-if="filter.tags.length || filter.untagged" class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12.5px]">
           <span class="text-oi-muted">标签含任一：</span>
           <span v-for="id in filter.tags" :key="id" class="inline-flex h-6 items-center gap-[5px] rounded-full border border-oi-line bg-oi-panel pl-2 pr-1 text-xs text-oi-ink">
-            <span class="h-[7px] w-[7px] rounded-full" :style="{ background: tagColor(tagById(id)?.name || '') }" aria-hidden="true" />{{ tagById(id)?.name ?? `#${id}` }}
+            <TagDot :name="tagById(id)?.name" />{{ tagById(id)?.name ?? `#${id}` }}
             <button type="button" class="grid h-[18px] w-[18px] place-items-center rounded-full text-[13px] text-oi-muted hover:bg-oi-line hover:text-oi-ink" :aria-label="`取消筛选 ${tagById(id)?.name ?? id}`" @click="removeTagFilter(id)"><i class="ri-close-line" aria-hidden="true" /></button>
           </span>
           <span v-if="filter.untagged" class="inline-flex h-6 items-center gap-[5px] rounded-full border border-oi-line bg-oi-panel pl-2 pr-1 text-xs text-oi-ink">
@@ -368,18 +363,18 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="block h-full w-full focus-visible:outline-none"
-                    :aria-label="`${selecting ? '选择' : '查看详情'} ${name(image)}`"
+                    :aria-label="`${selecting ? '选择' : '查看详情'} ${mediaName(image)}`"
                     @click="onTileClick(image, $event)"
                     @dblclick="openViewer(image)"
                     @keydown.space.prevent="toggleSelected(image.id)"
                   >
-                    <MediaThumb :src="previewURL(image)" :alt="name(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
+                    <MediaThumb :src="previewURL(image)" :alt="mediaName(image)" :video="isVideo(image)" class="h-full w-full transition-transform duration-[450ms] ease-[cubic-bezier(.3,.7,.4,1)] group-hover:scale-[1.04]" />
                   </button>
                   <button
                     type="button"
                     role="checkbox"
                     :aria-checked="selected.includes(image.id)"
-                    :aria-label="`选择 ${name(image)}`"
+                    :aria-label="`选择 ${mediaName(image)}`"
                     class="tile-check absolute left-2 top-2 z-[2]"
                     @click="toggleSelected(image.id)"
                   >
@@ -392,18 +387,18 @@ onBeforeUnmount(() => {
                     动图
                   </span>
                   <div class="tile-quick absolute bottom-2 right-2 z-[2] flex gap-1">
-                    <button type="button" class="tile-quick-btn w-7 !px-0" :aria-label="`放大查看 ${name(image)}`" title="放大查看" @click="openViewer(image)"><i class="ri-zoom-in-line" aria-hidden="true" /></button>
-                    <button type="button" :class="['tile-quick-btn', copiedId === image.id && '!text-[#0b8352]']" :aria-label="`复制 ${name(image)} 的${formatLabel}链接`" @click="copyLink(image)">
+                    <button type="button" class="tile-quick-btn w-7 !px-0" :aria-label="`放大查看 ${mediaName(image)}`" title="放大查看" @click="openViewer(image)"><i class="ri-zoom-in-line" aria-hidden="true" /></button>
+                    <button type="button" :class="['tile-quick-btn', copiedId === image.id && '!text-[#0b8352]']" :aria-label="`复制 ${mediaName(image)} 的${formatLabel}链接`" @click="copyLink(image)">
                       <i :class="copiedId === image.id ? 'ri-check-line' : 'ri-file-copy-line'" aria-hidden="true" />{{ copiedId === image.id ? '已复制' : '复制' }}
                     </button>
                   </div>
                 </div>
                 <div class="px-0.5 pt-2">
-                  <div class="truncate text-[13px] font-[540] text-oi-ink" :title="name(image)">{{ name(image) }}</div>
+                  <div class="truncate text-[13px] font-[540] text-oi-ink" :title="mediaName(image)">{{ mediaName(image) }}</div>
                   <div class="mt-px flex items-center gap-1.5 text-[11.5px] text-oi-muted">
                     <span class="truncate">{{ subtitle(image) }}</span>
                     <span class="ml-auto inline-flex gap-[3px]">
-                      <span v-for="tag in image.tags.slice(0, 6)" :key="tag.id" class="h-[7px] w-[7px] rounded-full" :style="{ background: tagColor(tag.name) }" :title="tag.name" />
+                      <TagDot v-for="tag in image.tags.slice(0, 6)" :key="tag.id" :name="tag.name" titled />
                     </span>
                   </div>
                 </div>
@@ -418,7 +413,7 @@ onBeforeUnmount(() => {
               <tr class="[&>th]:border-b [&>th]:border-oi-line [&>th]:px-3 [&>th]:py-2 [&>th]:text-left [&>th]:text-xs [&>th]:font-[550] [&>th]:text-oi-muted">
                 <th class="w-9">
                   <button type="button" role="checkbox" :aria-checked="allSelected" aria-label="全选本页" @click="toggleAll">
-                    <span :class="['grid h-[18px] w-[18px] place-items-center rounded-md border-[1.5px] text-[13px]', allSelected ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']"><i class="ri-check-line" aria-hidden="true" /></span>
+                    <UiCheckMark :checked="allSelected" />
                   </button>
                 </th>
                 <th>文件</th>
@@ -436,17 +431,17 @@ onBeforeUnmount(() => {
                 :class="['[&>td]:border-b [&>td]:border-oi-line [&>td]:px-3 [&>td]:py-[9px]', selected.includes(image.id) ? '[&>td]:bg-oi-accent-soft' : 'hover:[&>td]:bg-oi-panel']"
               >
                 <td>
-                  <button type="button" role="checkbox" :aria-checked="selected.includes(image.id)" :aria-label="`选择 ${name(image)}`" @click="toggleSelected(image.id)">
-                    <span :class="['grid h-[18px] w-[18px] place-items-center rounded-md border-[1.5px] text-[13px]', selected.includes(image.id) ? 'border-oi-accent bg-oi-accent text-white' : 'border-oi-line-2 bg-oi-raised text-transparent']"><i class="ri-check-line" aria-hidden="true" /></span>
+                  <button type="button" role="checkbox" :aria-checked="selected.includes(image.id)" :aria-label="`选择 ${mediaName(image)}`" @click="toggleSelected(image.id)">
+                    <UiCheckMark :checked="selected.includes(image.id)" />
                   </button>
                 </td>
                 <td>
                   <div class="flex min-w-0 items-center gap-3">
-                    <button type="button" class="h-10 w-10 flex-none overflow-hidden rounded-lg border border-oi-line" :aria-label="`放大查看 ${name(image)}`" @click="openViewer(image)">
-                      <MediaThumb :src="previewURL(image)" :alt="name(image)" :video="isVideo(image)" class="h-full w-full" />
+                    <button type="button" class="h-10 w-10 flex-none overflow-hidden rounded-lg border border-oi-line" :aria-label="`放大查看 ${mediaName(image)}`" @click="openViewer(image)">
+                      <MediaThumb :src="previewURL(image)" :alt="mediaName(image)" :video="isVideo(image)" class="h-full w-full" />
                     </button>
-                    <button type="button" class="min-w-0 text-left" :aria-label="`查看详情 ${name(image)}`" @click="inspect(image)">
-                      <span class="block max-w-[260px] truncate font-[540] text-oi-ink">{{ name(image) }}</span>
+                    <button type="button" class="min-w-0 text-left" :aria-label="`查看详情 ${mediaName(image)}`" @click="inspect(image)">
+                      <span class="block max-w-[260px] truncate font-[540] text-oi-ink">{{ mediaName(image) }}</span>
                       <span class="block max-w-[260px] truncate font-oi-mono text-[11.5px] text-oi-muted">{{ image.file_name }}</span>
                     </button>
                   </div>
@@ -454,7 +449,7 @@ onBeforeUnmount(() => {
                 <td class="max-[900px]:hidden">
                   <div class="flex flex-wrap gap-1">
                     <span v-for="tag in image.tags" :key="tag.id" class="inline-flex h-[22px] items-center gap-[5px] whitespace-nowrap rounded-full border border-oi-line bg-oi-panel px-2 text-xs">
-                      <span class="h-1.5 w-1.5 rounded-full" :style="{ background: tagColor(tag.name) }" aria-hidden="true" />{{ tag.name }}
+                      <TagDot :name="tag.name" size="sm" />{{ tag.name }}
                     </span>
                   </div>
                 </td>
@@ -464,7 +459,7 @@ onBeforeUnmount(() => {
                 <td class="whitespace-nowrap tabular-nums max-[900px]:hidden">{{ formatBytes(image.file_size) }}</td>
                 <td class="whitespace-nowrap tabular-nums text-oi-muted max-[900px]:hidden">{{ formatDateTime(image.created_at) }}</td>
                 <td class="text-right">
-                  <UiButton size="sm" :aria-label="`复制 ${name(image)} 的${formatLabel}链接`" @click="copyLink(image)">
+                  <UiButton size="sm" :aria-label="`复制 ${mediaName(image)} 的${formatLabel}链接`" @click="copyLink(image)">
                     <i :class="copiedId === image.id ? 'ri-check-line' : 'ri-file-copy-line'" aria-hidden="true" />{{ copiedId === image.id ? '已复制' : '复制' }}
                   </UiButton>
                 </td>

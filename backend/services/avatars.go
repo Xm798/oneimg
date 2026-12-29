@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	"oneimg/backend/models"
 	"oneimg/backend/utils/images"
+	"oneimg/backend/utils/storageobject"
 
 	"gorm.io/gorm"
 )
@@ -132,22 +134,7 @@ func (s *AvatarService) Open(userID int) (*os.File, string, error) {
 }
 
 func (s *AvatarService) writeFile(name string, data []byte) error {
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return err
-	}
-	path := filepath.Join(s.dir, name)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(data)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-	}
-	return err
+	return storageobject.WriteNewFile(filepath.Join(s.dir, name), bytes.NewReader(data))
 }
 
 func (s *AvatarService) removeFile(name string) {

@@ -173,15 +173,6 @@ func makeSizedPNGHeader(t *testing.T, filename string, side int) *multipart.File
 	return buildMultipartFileHeader(t, "images", filename, "image/png", encoded.Bytes())
 }
 
-func newUploadTestGinContext(user models.User) *gin.Context {
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/images", nil)
-	c.Set("user_id", user.ID)
-	c.Set("user_role", user.Role)
-	return c
-}
-
 func TestOtherWorkProceedsWhileAnUploadIsBlocked(t *testing.T) {
 	t.Chdir(t.TempDir())
 	db, user := setupUploadTopologyEnv(t)
@@ -208,7 +199,7 @@ func TestOtherWorkProceedsWhileAnUploadIsBlocked(t *testing.T) {
 		header := makeSizedPNGHeader(t, "photo.png", side)
 		service := NewUploadService(db)
 		service.storageFactory = &fakeTopologyFactory{openFn: func(models.Buckets) (*fakeTopologyStore, error) { return store, nil }}
-		results, err := service.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{header}, bucketID, nil)
+		results, err := service.UploadBatch(context.Background(), user, []*multipart.FileHeader{header}, bucketID, nil)
 		if err != nil {
 			return err
 		}
@@ -306,7 +297,7 @@ func TestSetDisabledDoesNotBlockOnUploadAndRollsBackCommit(t *testing.T) {
 	}
 	done := make(chan uploadOutcome, 1)
 	go func() {
-		res, err := uploadSvc.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
+		res, err := uploadSvc.UploadBatch(context.Background(), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
 		done <- uploadOutcome{res, err}
 	}()
 
@@ -401,7 +392,7 @@ func TestIdentityChangingUpdateMidUploadRejectsCommitAndCleansOldStore(t *testin
 	}
 	done := make(chan uploadOutcome, 1)
 	go func() {
-		res, err := uploadSvc.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
+		res, err := uploadSvc.UploadBatch(context.Background(), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
 		done <- uploadOutcome{res, err}
 	}()
 
@@ -511,7 +502,7 @@ func TestCredentialAndMetadataOnlyUpdateMidUploadAllowsCommit(t *testing.T) {
 	}
 	done := make(chan uploadOutcome, 1)
 	go func() {
-		res, err := uploadSvc.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
+		res, err := uploadSvc.UploadBatch(context.Background(), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
 		done <- uploadOutcome{res, err}
 	}()
 
@@ -642,7 +633,7 @@ func TestBucketDeletePurgeMidUploadDoesNotBlockAndCleansNewObject(t *testing.T) 
 	}
 	done := make(chan uploadOutcome, 1)
 	go func() {
-		res, err := uploadSvc.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
+		res, err := uploadSvc.UploadBatch(context.Background(), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
 		done <- uploadOutcome{res, err}
 	}()
 
@@ -740,7 +731,7 @@ func TestUncertainUploadOutcomeWithConcurrentUpdateNeverDeletes(t *testing.T) {
 	}
 	done := make(chan uploadOutcome, 1)
 	go func() {
-		res, err := uploadSvc.UploadBatch(newUploadTestGinContext(user), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
+		res, err := uploadSvc.UploadBatch(context.Background(), user, []*multipart.FileHeader{hdr}, bucket.Id, nil)
 		done <- uploadOutcome{res, err}
 	}()
 
