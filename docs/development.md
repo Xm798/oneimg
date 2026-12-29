@@ -17,7 +17,7 @@
 | `frontend/src/` | Vue 页面、组件及 API 调用 |
 | `api/openapi.yaml` | 公共 API 契约源文件 |
 | `frontend/src/api/generated/` | 从契约生成的 TypeScript 客户端，不手工编辑 |
-| `frontend/tests/unit/` | 前端 API 客户端与工具函数的单元测试，使用 Node.js 内置测试运行器 |
+| `frontend/tests/unit/` | 前端 API 客户端、组合式函数、路由守卫与工具函数的单元测试，使用 Vitest 和 happy-dom |
 | `frontend/tests/security/` | Playwright 三浏览器安全回归 |
 | `internal/securityfixture/` | 临时数据库与媒体的浏览器测试服务 |
 | `internal/imagebudgetprobe/` | 隔离 Linux 容器中的正常图像内存探针 |
@@ -76,6 +76,7 @@ cd ..
 cd frontend
 pnpm install --frozen-lockfile
 pnpm run openapi:check
+pnpm run lint
 pnpm run test:unit
 pnpm run build
 cd ..
@@ -89,11 +90,11 @@ pnpm run test:security
 cd ..
 ```
 
-`gofmt -l` 无输出表示格式通过；有输出时对列出的文件运行 `gofmt -w` 后复查。`pnpm run build` 包含 TypeScript 类型检查；Playwright 会启动 `internal/securityfixture`，监听 `127.0.0.1:18089`，使用临时 SQLite / 媒体、固定测试账号，不复用已有服务。fixture 不是生产入口，不应映射到公网，也不会代替真实远端存储验收。
+`gofmt -l` 无输出表示格式通过；有输出时对列出的文件运行 `gofmt -w` 后复查。`pnpm run lint` 使用 ESLint 检查正确性问题（不检查排版），出现警告即失败；禁用规则时须在注释中写明原因。应用代码只能通过 `src/api/client.ts` 发起请求，直接调用 `fetch` 会报错。单独调试某个单元测试可运行 `pnpm exec vitest tests/unit/router.test.ts`。`pnpm run build` 包含应用与单元测试的 TypeScript 类型检查；Playwright 会启动 `internal/securityfixture`，监听 `127.0.0.1:18089`，使用临时 SQLite / 媒体、固定测试账号，不复用已有服务。fixture 不是生产入口，不应映射到公网，也不会代替真实远端存储验收。
 
 浏览器回归覆盖上传页 / 图库恶意历史元数据、预览操作、移动端和历史 SVG 主动内容阻断。存储、上传、去重、公开读取、Range、动画 WebP、视频、本地导入、认证撤销等后端行为由相关 Go 回归覆盖；仍需按本次改动补充缺失用例。
 
-`Security` 先构建一次前端、运行单元测试并检查 OpenAPI 契约，产物供后续任务共用；随后并行执行 `gofmt` / `go vet` / govulncheck、SQLite 竞态测试、PostgreSQL 16、17、18 全量后端矩阵（17 执行竞态），以及在 Playwright 官方镜像中按浏览器拆分、分别连接 SQLite 与 PostgreSQL 17 的三浏览器检查；浏览器任务使用预编译的 fixture，镜像标签由 CI 从锁文件读取的 Playwright 版本决定。只改 `docs/` 或 Markdown 的 PR 跳过测试与矩阵，推送和标签始终全量执行。`Build` 以 `Security` 为门禁，再在原生 amd64 / arm64 runner 上分别构建镜像并合并为多架构清单，标签构建同样执行门禁；本地验证不触发发布。它们不验证部署者的真实代理、生产存储或目标机器内存上界。
+`Security` 先构建一次前端、运行 ESLint 和单元测试并检查 OpenAPI 契约，产物供后续任务共用；随后并行执行 `gofmt` / `go vet` / govulncheck、SQLite 竞态测试、PostgreSQL 16、17、18 全量后端矩阵（17 执行竞态），以及在 Playwright 官方镜像中按浏览器拆分、分别连接 SQLite 与 PostgreSQL 17 的三浏览器检查；浏览器任务使用预编译的 fixture，镜像标签由 CI 从锁文件读取的 Playwright 版本决定。只改 `docs/` 或 Markdown 的 PR 跳过测试与矩阵，推送和标签始终全量执行。`Build` 以 `Security` 为门禁，再在原生 amd64 / arm64 runner 上分别构建镜像并合并为多架构清单，标签构建同样执行门禁；本地验证不触发发布。它们不验证部署者的真实代理、生产存储或目标机器内存上界。
 
 纯文档与工作流显示名称变更，可检查链接、命令与当前实现的一致性、工作流结构、变更范围和 `git diff --check`，无需访问真实存储或重复跑资源压力测试。其他改动按范围选择检查；报告时分别列明本次通过、未运行及环境受限项目，不引用旧结果冒充本次验证。
 

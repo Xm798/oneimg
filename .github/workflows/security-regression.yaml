@@ -63,11 +63,12 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - name: Locked dependencies, API contract and build
+      - name: Locked dependencies, API contract, lint, unit tests and build
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm run openapi:check
+          pnpm run lint
           pnpm run test:unit
           pnpm run build
       # Every Go job embeds frontend/dist (go:embed), so it is built once and shared.
