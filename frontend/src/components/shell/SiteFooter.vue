@@ -8,7 +8,7 @@ import packageInfo from '../../../package.json'
 const site = useSite()
 const year = new Date().getFullYear()
 const version = packageInfo.version
-const releaseUrl = `https://github.com/mikusaa/oneimg/releases/tag/v${version}`
+const releaseUrl = `https://github.com/Xm798/oneimg/releases/tag/v${version}`
 const versionLabel = computed(() => site.title === PRODUCT_NAME ? `v${version}` : `${PRODUCT_NAME} v${version}`)
 </script>
 
