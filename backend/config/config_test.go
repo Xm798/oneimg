@@ -173,7 +173,7 @@ func TestParseEnvironmentDefaults(t *testing.T) {
 	want := &Config{
 		Port: "8080", AppURL: "http://localhost:8080", SqlitePath: "./data/data.db", DBType: "sqlite",
 		DBMaxOpenConns: 10, DBMaxIdleConns: 5, DBConnMaxLifetime: 30 * time.Minute, DBConnMaxIdleTime: 5 * time.Minute,
-		DefaultUser: "admin", PasskeyRPName: "OneImg", ImageMaxPixels: 40000000, ImageMaxDimension: 16384,
+		DefaultUser: "admin", PasskeyRPName: "OneImg", ImageMaxPixels: 40000000, ImageMaxDimension: 16384, WebPCacheMaxMB: 1024,
 	}
 	empty := map[string]string{}
 	fields := reflect.TypeFor[Config]()

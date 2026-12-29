@@ -82,6 +82,11 @@ func ImageProxy(c *gin.Context) bool {
 		log.Printf("图片[%s]元信息不完整（宽高为0），继续代理访问", cleanPath)
 	}
 
+	webp, served := serveCachedWebP(c, imageModel, setting)
+	if served {
+		return true
+	}
+
 	var bucket models.Buckets
 	if err := queryDB.Where("id = ?", imageModel.BucketId).First(&bucket).Error; err != nil {
 		code := "media_bucket_lookup"
@@ -109,6 +114,9 @@ func ImageProxy(c *gin.Context) bool {
 	}
 	defer store.Close()
 
+	if webp.convertAndServe(c, store, queryDB) {
+		return true
+	}
 	serveMediaStore(c, store, bucket.Id, cleanPath, mimeType)
 	return true
 }

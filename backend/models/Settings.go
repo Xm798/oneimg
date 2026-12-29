@@ -5,6 +5,7 @@ type Settings struct {
 	ID               int    `gorm:"type:integer;primarykey;column:id;autoIncrement" json:"id"`
 	OriginalImage    bool   `gorm:"column:original_image;default:false" json:"original_image"` // Takes precedence over SaveWebp
 	SaveWebp         bool   `gorm:"column:save_webp;default:false" json:"save_webp"`
+	WebpOnRequest    bool   `gorm:"column:webp_on_request;default:false" json:"webp_on_request"` // Serve main images as WebP for ?format=webp
 	Thumbnail        bool   `gorm:"column:thumbnail;default:true" json:"thumbnail"`
 	AnimatedPoster   bool   `gorm:"column:animated_poster;default:true" json:"animated_poster"` // Store a still first frame next to animated images
 	StripMetadata    bool   `gorm:"column:strip_metadata;default:true" json:"strip_metadata"`   // Applies to images kept in their original format

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"oneimg/backend/storage"
 	"oneimg/backend/utils/storageobject"
@@ -33,7 +34,9 @@ func mediaHeaders(c *gin.Context, mime, storage string) {
 			c.Writer = &svgPolicyWriter{c.Writer}
 		}
 	} else {
-		c.Header("Cache-Control", "public, max-age=31536000")
+		if c.Writer.Header().Get("Cache-Control") == "" {
+			c.Header("Cache-Control", "public, max-age=31536000")
+		}
 		// An empty Content-Type lets net/http sniff stored bytes into text/html or text/xml on the app origin.
 		if mime = strings.TrimSpace(mime); mime == "" {
 			mime = "application/octet-stream"
@@ -115,22 +118,27 @@ func (r *trackedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// serveSeekable requires mediaHeaders to have run.
+func serveSeekable(c *gin.Context, name string, modTime time.Time, content io.ReadSeeker) {
+	if requestedRange(c) == "" {
+		c.Request.Header.Del("Range")
+	}
+	http.ServeContent(c.Writer, c.Request, name, modTime, content)
+	if status := c.Writer.Status(); status >= http.StatusBadRequest && !c.Writer.Written() {
+		// A failed If-Match or If-Unmodified-Since leaves the long-lived media headers in place.
+		writeStatus(c, status, nil)
+	}
+}
+
 func writeMediaResult(c *gin.Context, storageType string, bucketID int, res *storage.MediaResult, mime string) {
 	if res.File != nil {
 		defer res.File.Close()
 		mediaHeaders(c, mime, storageType)
-		if requestedRange(c) == "" {
-			c.Request.Header.Del("Range")
-		}
 		src := &trackedReader{Reader: res.File}
-		http.ServeContent(c.Writer, c.Request, res.FileInfo.Name(), res.FileInfo.ModTime(), struct {
+		serveSeekable(c, res.FileInfo.Name(), res.FileInfo.ModTime(), struct {
 			io.Reader
 			io.Seeker
 		}{src, res.File})
-		if status := c.Writer.Status(); status >= http.StatusBadRequest && !c.Writer.Written() {
-			// A failed If-Match or If-Unmodified-Since leaves the long-lived media headers in place.
-			writeStatus(c, status, nil)
-		}
 		if src.err != nil {
 			abortTruncated(c, readFailure(storageType, bucketID, src.err))
 		}

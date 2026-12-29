@@ -49,11 +49,13 @@ type Config struct {
 	TrustedProxies    []string `env:"TRUSTED_PROXIES"`
 	ImageMaxPixels    int      `env:"IMAGE_MAX_PIXELS" envDefault:"40000000"`
 	ImageMaxDimension int      `env:"IMAGE_MAX_DIMENSION" envDefault:"16384"`
+	WebPCacheMaxMB    int      `env:"WEBP_CACHE_MAX_MB" envDefault:"1024"`
 }
 
 const (
 	maxImagePixels    = 40000000
 	maxImageDimension = 16384
+	maxWebPCacheMB    = 1 << 20
 )
 
 var App *Config
@@ -107,6 +109,7 @@ APP_URL=http://localhost:8080
 TRUSTED_PROXIES=
 IMAGE_MAX_PIXELS=40000000
 IMAGE_MAX_DIMENSION=16384
+WEBP_CACHE_MAX_MB=1024
 
 # 数据库（postgres 使用 DATABASE_URL，默认验证 TLS 证书及主机名）
 DB_TYPE=sqlite
@@ -253,6 +256,7 @@ func (c *Config) validate() error {
 		proxyErr,
 		validateLimit("IMAGE_MAX_PIXELS", c.ImageMaxPixels, maxImagePixels),
 		validateLimit("IMAGE_MAX_DIMENSION", c.ImageMaxDimension, maxImageDimension),
+		validateLimit("WEBP_CACHE_MAX_MB", c.WebPCacheMaxMB, maxWebPCacheMB),
 		c.validateDatabase(),
 	)
 }

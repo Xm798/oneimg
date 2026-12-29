@@ -21,7 +21,10 @@ var (
 	budgetMu              sync.RWMutex
 	maxPixels             = DefaultMaxPixels
 	maxDimension          = DefaultMaxDimension
-	processingSlot        = make(chan struct{}, 1)
+	// uploadSlot is taken before processingSlot, so that uploads turn each other
+	// away but wait for a background job.
+	uploadSlot     = make(chan struct{}, 1)
+	processingSlot = make(chan struct{}, 1)
 )
 
 type slotKey struct{}
@@ -52,12 +55,37 @@ func AcquireProcessing(ctx context.Context) (context.Context, func(), error) {
 		return ctx, func() {}, nil
 	}
 	select {
-	case processingSlot <- struct{}{}:
-		return context.WithValue(ctx, slotKey{}, true), func() { <-processingSlot }, nil
+	case uploadSlot <- struct{}{}:
 	default:
 		return ctx, nil, ErrProcessingBusy
 	}
+	select {
+	case processingSlot <- struct{}{}:
+	case <-ctx.Done():
+		<-uploadSlot
+		return ctx, nil, ctx.Err()
+	}
+	return context.WithValue(ctx, slotKey{}, true), func() {
+		<-processingSlot
+		<-uploadSlot
+	}, nil
 }
+
+func acquireBackgroundProcessing(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case processingSlot <- struct{}{}:
+		return func() { <-processingSlot }, nil
+	default:
+		return nil, ErrProcessingBusy
+	}
+}
+
+// ProcessingBusy lets background jobs skip their preparation. Only acquiring the
+// slot is decisive.
+func ProcessingBusy() bool { return len(processingSlot) > 0 }
 
 func validateDimensions(width, height int) error {
 	budgetMu.RLock()

@@ -751,7 +751,7 @@ func TestPatchSettingsReturnsOnlyUpdatedGroups(t *testing.T) {
 	}
 }
 
-func TestStripMetadataSettingDefaultsOnAndCanBeChanged(t *testing.T) {
+func TestImageSwitchesHaveDefaultsAndCanBeChanged(t *testing.T) {
 	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "oneimg.db"), SessionSecret: "test-session-secret", ConfigSecret: "test-config-secret-with-enough-bytes"}
 	router, system := setupTestRouter(t, cfg)
 	user := models.User{Username: "image-settings", Password: "unused", Role: models.RoleAdmin, Permission: models.Permission{Codes: []string{"setting:image"}, Buckets: []int{}}}
@@ -763,14 +763,18 @@ func TestStripMetadataSettingDefaultsOnAndCanBeChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
-		method, body string
-		want         bool
+		method, body, key string
+		want              bool
 	}{
-		{http.MethodGet, "", true},
-		{http.MethodPatch, `{"strip_metadata":false}`, false},
-		{http.MethodGet, "", false},
-		{http.MethodPatch, `{"strip_metadata":true}`, true},
-		{http.MethodGet, "", true},
+		{http.MethodGet, "", "strip_metadata", true},
+		{http.MethodPatch, `{"strip_metadata":false}`, "strip_metadata", false},
+		{http.MethodGet, "", "strip_metadata", false},
+		{http.MethodPatch, `{"strip_metadata":true}`, "strip_metadata", true},
+		{http.MethodGet, "", "strip_metadata", true},
+		{http.MethodGet, "", "save_webp", false},
+		{http.MethodGet, "", "webp_on_request", false},
+		{http.MethodPatch, `{"webp_on_request":true}`, "webp_on_request", true},
+		{http.MethodGet, "", "webp_on_request", true},
 	} {
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(step.method, "/api/v1/settings", strings.NewReader(step.body))
@@ -783,8 +787,8 @@ func TestStripMetadataSettingDefaultsOnAndCanBeChanged(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if recorder.Code != http.StatusOK || envelope.Data["strip_metadata"] != step.want {
-			t.Fatalf("%s %s = %d %v, want %v", step.method, step.body, recorder.Code, envelope.Data["strip_metadata"], step.want)
+		if recorder.Code != http.StatusOK || envelope.Data[step.key] != step.want {
+			t.Fatalf("%s %s: %s = %d %v, want %v", step.method, step.body, step.key, recorder.Code, envelope.Data[step.key], step.want)
 		}
 	}
 }

@@ -34,6 +34,7 @@ type SettingsService struct{ db *gorm.DB }
 type SettingsPatch struct {
 	OriginalImage       *bool   `json:"original_image,omitempty"`
 	SaveWebP            *bool   `json:"save_webp,omitempty"`
+	WebPOnRequest       *bool   `json:"webp_on_request,omitempty"`
 	Thumbnail           *bool   `json:"thumbnail,omitempty"`
 	AnimatedPoster      *bool   `json:"animated_poster,omitempty"`
 	StripMetadata       *bool   `json:"strip_metadata,omitempty"`
@@ -85,6 +86,7 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 		updates := map[string]any{}
 		putIfSet(updates, "original_image", input.OriginalImage)
 		putIfSet(updates, "save_webp", input.SaveWebP)
+		putIfSet(updates, "webp_on_request", input.WebPOnRequest)
 		putIfSet(updates, "thumbnail", input.Thumbnail)
 		putIfSet(updates, "animated_poster", input.AnimatedPoster)
 		putIfSet(updates, "strip_metadata", input.StripMetadata)

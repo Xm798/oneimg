@@ -24,7 +24,7 @@ type settingGroup struct {
 // settingGroups decides which permission each setting needs, for reads and writes.
 var settingGroups = []settingGroup{
 	{"upload", "setting:upload", []string{"default_storage", "default_path", "file_name", "max_file_size", "video_upload_enabled", "max_video_file_size", "allowed_types", "save_original_name", "cdn_domain"}},
-	{"image", "setting:image", []string{"original_image", "save_webp", "thumbnail", "animated_poster", "strip_metadata", "main_image_quality", "skip_compress_formats"}},
+	{"image", "setting:image", []string{"original_image", "save_webp", "webp_on_request", "thumbnail", "animated_poster", "strip_metadata", "main_image_quality", "skip_compress_formats"}},
 	{"security", "setting:security", []string{"registration_enabled", "referer_white_enable", "referer_white_list"}},
 	{"seo", "setting:seo", []string{"seo_title", "seo_description", "seo_keywords", "seo_icp", "public_security", "seo_icon"}},
 }
@@ -175,7 +175,7 @@ func settingsForGroups(item models.Settings, groups []settingGroup) map[string]a
 func settingsMap(item models.Settings) map[string]any {
 	return map[string]any{
 		"video_upload_enabled": item.VideoUploadEnabled, "max_video_file_size": item.MaxVideoFileSize,
-		"original_image": item.OriginalImage, "save_webp": item.SaveWebp, "thumbnail": item.Thumbnail, "animated_poster": item.AnimatedPoster,
+		"original_image": item.OriginalImage, "save_webp": item.SaveWebp, "webp_on_request": item.WebpOnRequest, "thumbnail": item.Thumbnail, "animated_poster": item.AnimatedPoster,
 		"strip_metadata":       item.StripMetadata,
 		"registration_enabled": item.StartRegister, "save_original_name": item.SaveOriginalName,
 		"default_storage": item.DefaultStorage, "max_file_size": item.MaxFileSize, "allowed_types": item.AllowedTypes,

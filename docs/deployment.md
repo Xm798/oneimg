@@ -83,7 +83,7 @@ docker run -d \
 
 默认数据库路径为 `/app/data/data.db`。远端存储的媒体不在这些目录中，需要独立备份；数据库与配置仍需保留。备份应保持数据库、配置和媒体一致，操作见[升级指南](upgrading.md#通用升级流程)。
 
-`STATE_DIR` 存放头像、初始管理员密码和恢复码；未设置时，SQLite 使用数据库所在目录，PostgreSQL 使用 `./data`。缩略图固定在 `data/thumbnails`，本地媒体固定在 `uploads`；`STATE_DIR` 不影响这些文件的位置、URL 或 `.env` 的查找位置。使用 PostgreSQL 仍须持久化应用配置、状态与媒体。
+`STATE_DIR` 存放头像、初始管理员密码、恢复码和 WebP 缓存（`webp-cache/`，可随时删除，不需要备份）；未设置时，SQLite 使用数据库所在目录，PostgreSQL 使用 `./data`。缩略图固定在 `data/thumbnails`，本地媒体固定在 `uploads`；`STATE_DIR` 不影响这些文件的位置、URL 或 `.env` 的查找位置。使用 PostgreSQL 仍须持久化应用配置、状态与媒体。
 
 容器默认以 root 执行入口脚本，每次启动会把 `/app/data`、`/app/uploads` 中属主不匹配的文件改为 `PUID:PGID`，再以该身份运行应用，默认 `1000:1000`。Linux 上可用以下命令确认需要使用的属主：
 
@@ -150,6 +150,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 | `TRUSTED_PROXIES` | 空，不信任转发身份；仅填写真实代理的 IP / CIDR |
 | `IMAGE_MAX_PIXELS` | `40000000`，图像像素预算，只能降低 |
 | `IMAGE_MAX_DIMENSION` | `16384`，单边尺寸上限，只能降低 |
+| `WEBP_CACHE_MAX_MB` | `1024`，[按请求返回 WebP](usage.md#按请求返回-webp) 的本地缓存上限，单位 MiB |
 
 上传开关、单文件大小、压缩、存储桶等界面设置保存在数据库中；后台不能提高进程级图像预算。
 

@@ -15,6 +15,7 @@ import (
 	"oneimg/backend/utils/publicurl"
 	"oneimg/backend/utils/secureconfig"
 	"oneimg/backend/utils/shutdown"
+	"oneimg/backend/utils/webpcache"
 
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
@@ -587,7 +588,7 @@ func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) erro
 		freedBytes += imageStorageBytes(img)
 		deletedUnknown = deletedUnknown || img.StorageBytes == nil
 	}
-	return commitDetached(db, func(tx *gorm.DB) error {
+	err := commitDetached(db, func(tx *gorm.DB) error {
 		if err := lockBucketRow(tx, bucketID); err != nil {
 			return err
 		}
@@ -601,15 +602,23 @@ func commitDeletedImages(db *gorm.DB, bucketID int, deleted []models.Image) erro
 		}
 		return releaseBucketUsage(tx, bucketID, freedBytes, deletedUnknown)
 	})
+	if err == nil {
+		webpcache.Current().RemoveImages(ids...)
+	}
+	return err
 }
 
 func (s *StorageService) deleteBucketRecords(bucket models.Buckets) error {
 	id := bucket.Id
+	var imageIDs []int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := lockBucketRow(tx, id); err != nil {
 			return err
 		}
 		if err := tx.Where("image_id IN (SELECT id FROM images WHERE bucket_id = ?)", id).Delete(&models.ImageToTags{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.Image{}).Where("bucket_id = ?", id).Pluck("id", &imageIDs).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("bucket_id = ?", id).Delete(&models.Image{}).Error; err != nil {
@@ -647,6 +656,7 @@ func (s *StorageService) deleteBucketRecords(bucket models.Buckets) error {
 		return err
 	}
 	storage.Invalidate(id)
+	webpcache.Current().RemoveImages(imageIDs...)
 	return nil
 }
 

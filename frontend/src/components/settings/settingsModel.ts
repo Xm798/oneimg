@@ -20,6 +20,7 @@ export interface SettingsDraft {
   save_original_name: boolean
   original_image: boolean
   save_webp: boolean
+  webp_on_request: boolean
   main_image_quality: number
   /** MIME types or extensions; other values already stored are kept. */
   skip_compress_formats: string[]
@@ -49,6 +50,7 @@ export const FIELD_GROUP: Record<SettingsKey, SettingsGroup> = {
   save_original_name: 'upload',
   original_image: 'image',
   save_webp: 'image',
+  webp_on_request: 'image',
   main_image_quality: 'image',
   skip_compress_formats: 'image',
   thumbnail: 'image',
@@ -75,6 +77,7 @@ export const FIELD_LABEL: Record<string, string> = {
   save_original_name: '文件名',
   original_image: '保存原图',
   save_webp: '保存为 WebP',
+  webp_on_request: '按请求返回 WebP',
   main_image_quality: '压缩质量',
   skip_compress_formats: '跳过压缩的格式',
   thumbnail: '生成缩略图',

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"oneimg/backend/config"
@@ -14,6 +15,7 @@ import (
 	"oneimg/backend/services"
 	"oneimg/backend/utils/images"
 	"oneimg/backend/utils/passkeys"
+	"oneimg/backend/utils/webpcache"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -109,6 +111,7 @@ func initializeDatabaseContext(ctx context.Context, cfg *config.Config, db *data
 	config.App = cfg
 	images.InitImageService()
 	budgetErr := images.ConfigureBudget(cfg.ImageMaxPixels, cfg.ImageMaxDimension)
+	webpcache.SetCurrent(webpcache.New(filepath.Join(cfg.StateDirectory(), "webp-cache"), int64(cfg.WebPCacheMaxMB)<<20))
 	runtimeStateMu.Unlock()
 	if budgetErr != nil {
 		return nil, budgetErr
