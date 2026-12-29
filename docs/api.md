@@ -183,7 +183,7 @@ unset ONEIMG_TOKEN
 | `501` `random_images_not_implemented` | 随机图片接口尚未提供 |
 | `502` `storage_connection_failed` / `storage_delete_failed` / `file_upload_failed` | 存储拒绝或无法完成操作，原因记录在服务器日志；删除失败可重试，上传失败先核对图库再重试 |
 | `503` `image_processing_busy` | 稍后重试失败项；请求级响应带 `Retry-After`，不要无限自动重试 |
-| `503` `config_secret_required` | 服务器未配置 `CONFIG_SECRET`，不能创建 PAT 或读写存储凭据；**不要重试**，由部署者[补上配置](upgrading.md#升级至-v452-之后版本的密钥与凭据) |
+| `503` `config_secret_required` | 服务器未配置 `CONFIG_SECRET`，不能创建 PAT 或读写存储凭据；**不要重试**，由部署者[补上配置](upgrading.md#升级至-v500-的密钥与凭据) |
 | `503` `passkey_unavailable` | Passkey 配置无效而未启用，由部署者检查[配置](deployment.md#passkey)，重试不会成功 |
 | `504` `storage_connection_timeout` | 存储连接测试超时，检查端点与网络，按 `Retry-After` 重试 |
 | `504` `storage_delete_timeout` | 删除存储桶超时；已完成的部分已保存，再次提交同一删除请求即可继续 |

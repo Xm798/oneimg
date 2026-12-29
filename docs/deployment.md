@@ -34,7 +34,7 @@ PASSKEY_RP_NAME=OneImg
 检出已审阅的版本，在 `docker-compose.yml` 中注释 `image:` 行并启用 `build: .`：
 
 ```bash
-git clone --branch v4.5.1 --depth 1 https://github.com/Xm798/oneimg.git
+git clone --branch v5.0.0 --depth 1 https://github.com/Xm798/oneimg.git
 cd oneimg
 cp docker-compose.yml.example docker-compose.yml
 mkdir -p data uploads
@@ -61,7 +61,7 @@ docker run -d \
   -e APP_URL=http://localhost:8080 \
   -v "$(pwd)/data:/app/data" \
   -v "$(pwd)/uploads:/app/uploads" \
-  ghcr.io/xm798/oneimg:v4.5.1
+  ghcr.io/xm798/oneimg:v5.0.0
 ```
 
 连接 PostgreSQL 时增加 `-e DB_TYPE=postgres` 和 `-e DATABASE_URL=...`，要求见[连接已有 PostgreSQL](#连接已有-postgresql)。连接地址含密码，不要写进 shell 历史或公开脚本，可改用 `--env-file` 指向权限为 `0600` 的文件。初始密码用 `docker exec oneimg cat /app/data/.initial_admin_password` 读取。
@@ -187,7 +187,7 @@ PostgreSQL 会话时区固定 UTC；统计日、周、月、年边界使用应�
 [PostgreSQL 模板](../docker-compose.postgres.yml.example)同时启动应用和固定版本 `postgres:17.11`。数据库只接入内部网络，不映射宿主机端口，也不能访问外网；应用同时接入可访问远端存储的普通网络。
 
 ```bash
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v4.5.1/docker-compose.postgres.yml.example
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v5.0.0/docker-compose.postgres.yml.example
 mkdir -p data uploads
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" > .env
 chmod 600 .env
@@ -265,7 +265,7 @@ Docker 里的代理来源不一定是宿主机的 `127.0.0.1`，应按实际拓�
 
 例如 `https://oneimg.example.com:8443` 是 Origin，RP ID 仍为 `oneimg.example.com`。`http://localhost:8080` 只适合本机测试，其 Passkey 不能直接迁移到生产域名。
 
-新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v452-之后版本的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
+新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v500-的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
 
 ```bash
 openssl rand -base64 32

@@ -69,7 +69,7 @@ OneImg 是面向个人图床和受控多账号使用的自托管媒体管理工�
 
 ```bash
 mkdir oneimg && cd oneimg
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v4.5.1/docker-compose.yml.example
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v5.0.0/docker-compose.yml.example
 mkdir -p data uploads
 docker compose up -d
 ```
@@ -80,7 +80,7 @@ docker compose up -d
 
 ```bash
 mkdir oneimg && cd oneimg
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v4.5.1/docker-compose.postgres.yml.example
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Xm798/oneimg/v5.0.0/docker-compose.postgres.yml.example
 mkdir -p data uploads
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" > .env
 chmod 600 .env
@@ -133,8 +133,13 @@ docker compose exec oneimg cat /app/data/.initial_admin_password
 
 升级前应备份一致的数据库、配置和媒体，再将 `docker-compose.yml` 中的镜像改为新版本，执行 `docker compose pull` 和 `docker compose up -d`，详见[通用升级流程](docs/upgrading.md#通用升级流程)。
 
-v4.5.0 新增可选 PostgreSQL，已有 SQLite 部署无需改配置即可升级。首次启动会回填搜索字段，图片较多时启动更慢；图库和用户搜索改为统一的大小写规则，见[搜索兼容性](docs/upgrading.md#搜索与降级兼容性)。改用 PostgreSQL 需停机迁移；切换后接受新写入，就不能无损回到 SQLite。
+升级至 v5.0.0 时，镜像地址由 `ghcr.io/mikusaa/oneimg` 改为 `ghcr.io/xm798/oneimg`，挂载目录和配置不变。首次启动会建立图片索引，图片较多时启动更慢，浏览器会话需要重新登录。升级前检查：
 
-跨越多个版本时，逐项检查[升级指南](docs/upgrading.md#按版本检查兼容性)：v4.4.1 收紧 HTTPS 证书校验；v4.4.0 起用户头像保存在 `data/avatars`；v4.3.0 起本地存储新文件统一写入 `uploads`，直链域名改为按存储设置；v4.2.0 起删除存储默认保留远端文件；v4.1.3 起改密或管理员重置会使旧会话和 PAT 失效。历史默认密码账号、可信代理、SVG 出口与缓存、图像限制及单实例运行要求同样见升级指南；不要用旧数据库备份让已撤销的凭据重新生效。
+- 从未设置 `CONFIG_SECRET` 的部署，先[沿用原 `SESSION_SECRET` 的值](docs/upgrading.md#升级至-v500-的密钥与凭据)，否则已保存的存储凭据无法读取。
+- 在已有 `docker-compose.yml` 中添加 [`stop_grace_period: 40s`](docs/deployment.md#健康检查与停止)。
+- SQLite 默认启用 [WAL 模式](docs/upgrading.md#升级至-v500-的-sqlite-wal-模式)，`data` 必须位于本地文件系统，运行期间不能只复制 `data.db`。
+- 远端存储升级后重新执行连接测试，见[存储客户端](docs/upgrading.md#升级至-v500-的存储客户端)。
 
-查看 [v4.5.1 发布说明](https://github.com/Xm798/oneimg/releases/tag/v4.5.1)或[所有 Releases](https://github.com/Xm798/oneimg/releases)。
+跨越多个版本时，逐项检查[升级指南](docs/upgrading.md#按版本检查兼容性)：v4.5.0 新增可选 PostgreSQL，首次启动回填搜索字段并统一大小写规则，见[搜索兼容性](docs/upgrading.md#搜索与降级兼容性)；v4.4.1 收紧 HTTPS 证书校验；v4.4.0 起用户头像保存在 `data/avatars`；v4.3.0 起本地存储新文件统一写入 `uploads`，直链域名改为按存储设置；v4.2.0 起删除存储默认保留远端文件；v4.1.3 起改密或管理员重置会使旧会话和 PAT 失效。历史默认密码账号、可信代理、SVG 出口与缓存、图像限制及单实例运行要求同样见升级指南；不要用旧数据库备份让已撤销的凭据重新生效。
+
+查看 [v5.0.0 发布说明](https://github.com/Xm798/oneimg/releases/tag/v5.0.0)或[所有 Releases](https://github.com/Xm798/oneimg/releases)。
