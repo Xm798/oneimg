@@ -162,7 +162,8 @@ func TestBatchedBucketPurgeSharedObjectsAndCrossBucketOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify S3 <-> R2 cross-bucket reference with leading-slash variant and default port normalization.
+	// Both name one object: the keys differ in the leading slash, and the endpoints
+	// of the buckets in the default port.
 	s3Img := models.Image{FileName: "s3.png", Url: "/same-obj.png", Storage: "s3", BucketId: 4, UserId: 1}
 	r2Img := models.Image{FileName: "r2.png", Thumbnail: "same-obj.png", Storage: "r2", BucketId: 5, UserId: 1}
 	if err := errors.Join(db.Create(&s3Img).Error, db.Create(&r2Img).Error); err != nil {
@@ -183,7 +184,7 @@ func TestBatchedBucketPurgeSharedObjectsAndCrossBucketOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Populate bucket 2 with 25 images across 5 batches of size 5.
+	// The purge below handles 5 images per batch.
 	var b2Images []models.Image
 	for i := 1; i <= 25; i++ {
 		size := int64(50)
@@ -301,7 +302,7 @@ func TestBatchedBucketPurgeLargeCountDefaultBatchSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Shared object referenced by bucket 1 (with leading slash) and bucket 2 (without leading slash).
+	// Bucket 2 names the same object without the leading slash.
 	writeAccountingFile(t, "uploads/shared-large.png", []byte("shared"))
 	if err := db.Create(&models.Image{
 		FileName: "shared-large.png", Url: "/uploads/shared-large.png", Storage: "default", BucketId: 1, UserId: 1,

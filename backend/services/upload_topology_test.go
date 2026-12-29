@@ -829,7 +829,6 @@ func TestConfigVersionNormalizationEdgeCases(t *testing.T) {
 			t.Fatalf("WebDAV base path change config_version = %d, want 2", dav.ConfigVersion)
 		}
 
-		// IPv6 default port alias should also not change identity.
 		changed, err := storage.LocationChanged(
 			"webdav",
 			map[string]any{"webdav_url": "https://[2001:db8::1]/media"},

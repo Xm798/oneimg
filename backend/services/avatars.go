@@ -20,15 +20,18 @@ import (
 
 var ErrAvatarNotFound = errors.New("avatar does not exist")
 
-// 只接受服务端生成的文件名，数据库中的异常值不会被拼进路径。
+// Only names that the server generates may be joined into a path, whatever the
+// database holds.
 var avatarFilePattern = regexp.MustCompile(`^[0-9a-f]{32}\.webp$`)
 
-// AvatarService 把头像保存在数据目录下，不进入用户存储，也不参与配额和统计。
+// AvatarService keeps avatars in the data directory rather than in a bucket, so
+// they count toward no quota or statistics.
 type AvatarService struct {
 	db      *gorm.DB
 	dir     string
 	encoder *images.ImageService
-	// mu 串行化头像字段的读改写，避免并发替换或删除用户时留下孤儿文件。
+	// mu serialises changes of the avatar column: a concurrent replacement or
+	// user deletion would otherwise leave an orphaned file.
 	mu *sync.Mutex
 }
 
@@ -45,7 +48,8 @@ func (s *AvatarService) WithContext(ctx context.Context) *AvatarService {
 	return &cp
 }
 
-// AvatarVersion 返回头像版本，用于前端地址的缓存失效；没有头像时返回空字符串。
+// AvatarVersion changes with every new avatar and invalidates caches as part of
+// the avatar URL. It is empty for a user without an avatar.
 func AvatarVersion(user models.User) string {
 	if user.Avatar == nil || !avatarFilePattern.MatchString(*user.Avatar) {
 		return ""
@@ -53,7 +57,7 @@ func AvatarVersion(user models.User) string {
 	return strings.TrimSuffix(*user.Avatar, ".webp")
 }
 
-// Set 重新编码并保存新头像，成功后删除旧文件。调用方可以提前持有图像处理槽位。
+// Set accepts a ctx that already holds the slot from images.AcquireProcessing.
 func (s *AvatarService) Set(ctx context.Context, userID int, data []byte) (models.User, error) {
 	s = s.WithContext(ctx)
 	encoded, err := s.encoder.EncodeAvatar(ctx, data)
@@ -76,7 +80,7 @@ func (s *AvatarService) Set(ctx context.Context, userID int, data []byte) (model
 		s.removeFile(name)
 		return models.User{}, err
 	}
-	// 先复制旧值：GORM 更新时会改写指针指向的字符串。
+	// Copied first: the GORM update overwrites the string behind the pointer.
 	previous := ""
 	if user.Avatar != nil {
 		previous = *user.Avatar
@@ -96,7 +100,6 @@ func (s *AvatarService) Set(ctx context.Context, userID int, data []byte) (model
 	return user, nil
 }
 
-// Remove 清除头像并删除文件；没有头像时直接返回当前用户。
 func (s *AvatarService) Remove(userID int) (models.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,7 +119,8 @@ func (s *AvatarService) Remove(userID int) (models.User, error) {
 	return user, nil
 }
 
-// Open 返回用户头像文件和版本；用户不存在时返回 gorm.ErrRecordNotFound。
+// Open returns gorm.ErrRecordNotFound for an unknown user and ErrAvatarNotFound
+// for a user without an avatar.
 func (s *AvatarService) Open(userID int) (*os.File, string, error) {
 	var user models.User
 	if err := s.db.Select("id", "avatar").First(&user, userID).Error; err != nil {

@@ -191,7 +191,6 @@ func TestPreparedImageSpoolsToDiskAndReleasesSlotBeforeStorage(t *testing.T) {
 		prepared.Close()
 		t.Fatalf("expected 1 spool file before Close, got %v (err=%v)", spools, err)
 	}
-	// Slot must already be released so slow remote storage I/O does not block other uploads/avatars.
 	_, release, err := images.AcquireProcessing(context.Background())
 	if err != nil {
 		prepared.Close()
@@ -264,7 +263,6 @@ func TestSlowStorageWriteDoesNotHoldProcessingSlotAndCleansSpool(t *testing.T) {
 			}()
 
 			<-entered
-			// While remote upload is blocked in writer.create, another upload/avatar must acquire the slot immediately.
 			_, release, err := images.AcquireProcessing(context.Background())
 			if err != nil {
 				close(unblock)

@@ -386,7 +386,7 @@ func (s *UserService) delete(actor models.User, id int) error {
 	}); err != nil {
 		return err
 	}
-	// 头像文件只在数据库删除提交后清理，失败只记录日志，不回滚已删除的用户。
+	// The file goes only after the commit; a failure is logged and leaves an orphan.
 	if s.avatars != nil && user.Avatar != nil {
 		s.avatars.removeFile(*user.Avatar)
 	}

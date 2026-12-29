@@ -3,10 +3,10 @@ import { Label } from 'reka-ui'
 
 defineProps<{
   label?: string
-  /** 关联的输入框 id，点击标签时聚焦 */
+  /** Id of the labelled input. */
   for?: string
   hint?: string
-  /** 有值时显示为错误提示，代替 hint */
+  /** Replaces the hint when set. */
   error?: string
 }>()
 </script>

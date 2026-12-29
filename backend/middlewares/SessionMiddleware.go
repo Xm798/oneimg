@@ -13,16 +13,15 @@ import (
 // maxAnonymousSessions bounds pending passkey ceremonies; a full table evicts the oldest.
 const maxAnonymousSessions = 10000
 
-// SessionMiddleware 配置session中间件
 func SessionMiddleware(cfg *config.Config) gin.HandlerFunc {
 	store := sessionstore.NewStore([]byte(cfg.SessionSecret), passkeyutil.CeremonyTimeout, maxAnonymousSessions)
 
 	store.Options(sessions.Options{
-		MaxAge:   24 * 60 * 60, // 24小时，单位秒
-		HttpOnly: true,         // 防止XSS攻击
+		MaxAge:   24 * 60 * 60, // seconds
+		HttpOnly: true,
 		Secure:   cfg.SecureCookies(),
 		SameSite: http.SameSiteStrictMode,
-		Path:     "/", // cookie路径
+		Path:     "/",
 	})
 
 	return sessions.Sessions("oneimg-session", store)

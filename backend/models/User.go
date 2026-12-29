@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// 用户模型
 type User struct {
 	ID                     int        `json:"id" gorm:"type:integer;primaryKey;autoIncrement"`
 	Role                   int        `json:"role" gorm:"default:1"`
@@ -62,7 +61,6 @@ var allPermissionCodes = []string{
 	"setting:upload", "setting:image", "setting:security", "setting:seo",
 }
 
-// Permission 保存后台功能权限及用户可使用的存储桶。
 type Permission struct {
 	Codes   []string `json:"codes" gorm:"default:[]"`
 	Buckets []int    `json:"buckets" gorm:"default:[]"`

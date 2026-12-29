@@ -14,7 +14,7 @@ export interface SessionUser {
 
 const STORAGE_KEY = 'userInfo'
 
-// 登录信息仍存在 localStorage 的 userInfo 里（旧页面直接读取它），这里额外保留一份响应式副本给外壳使用
+// Reactive copy of the session user in localStorage.
 const user = ref<SessionUser>(getStoredUser())
 
 export const toSessionUser = (value: User): SessionUser => ({
@@ -38,10 +38,7 @@ export const clearSession = () => {
   localStorage.removeItem(STORAGE_KEY)
 }
 
-/**
- * 页面权限：带 permissions 的页面只对拥有其中任一权限码的管理员开放；
- * 需要改密的账户只能进入账户设置。
- */
+/** Any one of the codes grants access. Until its password is changed, an account can only open the account page. */
 export const canAccessRoute = (routeName: string | undefined, permissions: readonly string[] | undefined, value: DeepReadonly<SessionUser>) => {
   if (value.password_change_required) return routeName === 'Account'
   if (!permissions?.length) return true

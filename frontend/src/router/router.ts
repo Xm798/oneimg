@@ -33,14 +33,14 @@ const routes: RouteRecordRaw[] = [
   navRoute('Users', () => import('@/views/Users.vue')),
   navRoute('Settings', () => import('@/views/Settings.vue')),
   navRoute('Account', () => import('@/views/Account.vue')),
-  // 旧地址继续可用，避免书签失效
+  // Older paths redirect so that bookmarks keep working.
   { path: '/', redirect: '/upload' },
   { path: '/buckets', redirect: to => ({ path: '/storage', query: to.query, hash: to.hash }) },
   { path: '/tags', redirect: to => ({ path: '/gallery', query: { ...to.query, view: 'tags' } }) },
   { path: '/:pathMatch(.*)*', redirect: '/upload' },
 ]
 
-// 开发环境专用：新界面基础组件预览，生产构建不包含这个页面
+// Component preview, left out of production builds.
 if (import.meta.env.DEV) {
   routes.push({
     path: '/_ui',
@@ -107,7 +107,7 @@ router.beforeEach(async (to, from) => {
       clearSession()
       return loginRedirect(to)
     }
-    // 服务器不可用时沿用本地登录信息：各接口仍独立鉴权，下次导航再确认
+    // When the server is unavailable, the stored session still opens the page: every API call is authorized on its own, and the next navigation checks again.
     noticeTransientFailure()
     return accessTarget(to, userInfo)
   }
@@ -129,7 +129,7 @@ onSessionExpired(() => {
   router.replace(loginRedirect(current))
 })
 
-// 被取消的导航（如设置页「留在本页」）也会调用 afterEach，这时不改标题
+// Also runs for cancelled navigations, such as staying on the settings page, which keep the current title.
 router.afterEach((to, _from, failure) => {
   if (!failure) document.title = getPageTitle(to)
 })

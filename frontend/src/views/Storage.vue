@@ -16,12 +16,12 @@ const can = (code: string) => hasPermission(code, user.value)
 const canCreate = computed(() => can('storage:create'))
 const canUpdate = computed(() => can('storage:update'))
 const canDelete = computed(() => can('storage:delete'))
-// 默认存储和本地 CDN 域名仍是系统设置（setting:upload）
+// The default storage and the local CDN domain are system settings.
 const canSettings = computed(() => can('setting:upload'))
 
 const storages = ref<StorageBucket[]>([])
 const defaultStorage = ref(0)
-// 只有 setting:upload 能读取；读不到时为 null，本地存储卡片不判断是否直连
+// null when the user lacks setting:upload and cannot read it.
 const cdnDomain = ref<string | null>(null)
 const loading = ref(true)
 const loadError = ref('')
@@ -45,14 +45,12 @@ const load = async () => {
     loading.value = false
   }
 }
-// 上传页的存储列表跟着刷新
 const refresh = async () => {
   await load()
   refreshUploadOptions()
 }
 onMounted(load)
 
-/* ---------- 默认存储 ---------- */
 const selectedDefault = ref(0)
 const savingDefault = ref(false)
 const defaultSelect = ref<InstanceType<typeof UiSelect> | null>(null)
@@ -70,7 +68,7 @@ const saveDefault = async () => {
   }
 }
 
-// 当前默认存储不能停用或删除（后端返回 409 storage_is_upload_default）
+// The server rejects disabling or deleting the default storage (409 storage_is_upload_default).
 const explainDefault = async (storage: StorageBucket, action: '停用' | '删除') => {
   if (!canSettings.value) {
     toast.info(`「${storage.name}」是当前默认存储，${action}前需要有「存储与上传」设置权限的管理员先切换默认存储`)
@@ -84,7 +82,7 @@ const explainDefault = async (storage: StorageBucket, action: '停用' | '删除
     confirmText: '去切换',
   })
   if (!ok) return
-  // 弹窗关闭时会把焦点还给触发按钮，等它卸载后再移动焦点
+  // A closing dialog returns the focus to its trigger, so the focus moves once it has unmounted.
   await dialogsClosed()
   defaultSelect.value?.el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   defaultSelect.value?.el?.focus()
@@ -98,7 +96,6 @@ const dialogsClosed = () => new Promise<void>(resolve => {
   check()
 })
 
-/* ---------- 停用 / 启用、测试连接 ---------- */
 const setDisabled = async (storage: StorageBucket, disabled: boolean, skipConfirm = false) => {
   if (disabled && storage.id === defaultStorage.value) return explainDefault(storage, '停用')
   if (disabled && !skipConfirm) {
@@ -136,7 +133,6 @@ const testConnection = async (storage: StorageBucket) => {
   }
 }
 
-/* ---------- 弹窗 ---------- */
 const formOpen = ref(false)
 const formStorage = ref<StorageBucket | null>(null)
 const openForm = (storage: StorageBucket | null) => {

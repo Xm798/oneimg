@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { PRODUCT_NAME, useSite } from '@/composables/useSite'
 import AppLogo from './AppLogo.vue'
 
-// 品牌区：站点名称来自系统设置（默认 OneImg）；改过名称时下方注明 OneImg；设置了网站图标时用它代替 Logo
 const site = useSite()
 const renamed = computed(() => site.title !== PRODUCT_NAME)
 </script>

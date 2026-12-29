@@ -28,7 +28,6 @@ const linkFormat = useLinkFormat()
 const canCreateTag = computed(() => hasPermission('tag:create', user.value))
 const pasteKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ V' : 'Ctrl V'
 
-/* ---------- 存储与标签 ---------- */
 const storageMenuOpen = ref(false)
 const tagPickerOpen = ref(false)
 const currentStorage = computed(() => options.storages.find(storage => storage.id === bucketId.value))
@@ -48,7 +47,6 @@ const limits = computed(() => {
 })
 const accept = computed(() => [...options.allowedTypes.filter(type => type.startsWith('image/')), ...(options.videoEnabled ? ['.mp4', '.webm'] : [])].join(','))
 
-/* ---------- 添加文件 ---------- */
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragDepth = ref(0)
 const pick = () => fileInput.value?.click()
@@ -60,10 +58,9 @@ const onPick = (event: Event) => {
 const hasFiles = (event: DragEvent) => [...(event.dataTransfer?.types || [])].includes('Files')
 const onDragEnter = (event: DragEvent) => { if (hasFiles(event)) dragDepth.value += 1 }
 const onDragLeave = (event: DragEvent) => { if (hasFiles(event)) dragDepth.value = Math.max(0, dragDepth.value - 1) }
-// 放下的文件由外壳统一加入队列（拖到页面其他位置也一样），这里只负责高亮
+// GlobalUploadInput adds the dropped files to the queue; this page only clears the highlight.
 const onDrop = () => { dragDepth.value = 0 }
 
-/* ---------- 上传列表 ---------- */
 const done = computed(() => items.value.filter(item => item.status === 'done' && item.image))
 const queuedSize = computed(() => queued.value.reduce((total, item) => total + item.size, 0))
 const overall = computed(() => uploading.value.length ? Math.round(uploading.value.reduce((total, item) => total + item.progress, 0) / uploading.value.length) : 0)
@@ -77,7 +74,6 @@ const copyAll = async () => {
 const itemSize = (item: UploadItem) => item.image?.file_size ?? item.size
 const savedLess = (item: UploadItem) => !!item.image && item.size > 0 && item.image.file_size < item.size
 
-/* ---------- URL 导入 ---------- */
 const urlDialogOpen = ref(false)
 const importUrl = ref('')
 const importError = ref('')
@@ -105,7 +101,6 @@ const submitImport = async () => {
   }
 }
 
-/* ---------- 今日与最近上传 ---------- */
 const stats = ref<DashboardStats | null>(null)
 const recent = computed(() => (stats.value?.recent_images ?? []).slice(0, 6))
 const loadStats = async () => {
@@ -118,11 +113,9 @@ const loadStats = async () => {
 
 const copyRecent = (image: Image) => copyWithToast(linkOf(image), `已复制 ${formatLabel.value} 链接`)
 
-/* ---------- 查看与删除 ---------- */
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
 const viewerItems = ref<Image[]>([])
-// 在本次上传或最近上传的范围内左右切换
 const preview = (image: Image, list: Image[]) => {
   viewerItems.value = list
   viewerIndex.value = Math.max(0, list.findIndex(item => item.id === image.id))
@@ -164,7 +157,6 @@ watch(completedBatches, () => { void loadStats() })
         <p class="mt-1.5 text-oi-muted">先确认存储和标签，再添加文件；上传完成后直接复制链接。</p>
       </header>
 
-      <!-- 存储、标签、自动上传 -->
       <div class="mb-3.5 flex flex-wrap items-center gap-2">
         <UiMenu v-model:open="storageMenuOpen">
           <template #trigger>
@@ -220,7 +212,6 @@ watch(completedBatches, () => { void loadStats() })
         <i class="ri-error-warning-line" aria-hidden="true" />没有可以上传的存储，请联系管理员授权或启用存储。
       </p>
 
-      <!-- 拖放区：没有文件时大，有文件后收起 -->
       <section
         :class="['upload-drop', { compact: items.length, over: dragDepth > 0 }]"
         role="button"
@@ -263,7 +254,6 @@ watch(completedBatches, () => { void loadStats() })
         <input ref="fileInput" type="file" multiple :accept="accept" hidden @change="onPick">
       </section>
 
-      <!-- 待上传 / 本次上传 -->
       <section v-if="items.length" class="mt-4 overflow-hidden rounded-oi-lg border border-oi-line bg-oi-raised" aria-labelledby="upload-list-title">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-oi-line py-3 pl-[18px] pr-3.5">
           <h2 id="upload-list-title" class="flex items-center gap-2 text-sm font-[620] text-oi-ink">
@@ -349,7 +339,6 @@ watch(completedBatches, () => { void loadStats() })
       </section>
     </div>
 
-    <!-- 今日与最近上传 -->
     <aside class="flex flex-col gap-[26px] border-l border-oi-line bg-oi-panel px-[22px] py-7 max-[1280px]:grid max-[1280px]:grid-cols-2 max-[1280px]:border-l-0 max-[1280px]:border-t max-[1280px]:px-9 max-[1080px]:px-6 max-[900px]:grid-cols-1 max-[900px]:px-4 max-[900px]:pb-8 max-[900px]:pt-5">
       <section aria-labelledby="upload-today-title">
         <h2 id="upload-today-title" class="upload-side-title">今日 <RouterLink to="/stats">统计 <i class="ri-arrow-right-s-line" aria-hidden="true" /></RouterLink></h2>

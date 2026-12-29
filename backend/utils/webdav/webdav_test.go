@@ -192,7 +192,6 @@ func TestWebDAVMediaOmitsEmptyValidatorsAndSendsBasicAuthWithEmptyPassword(t *te
 		t.Fatalf("BasicAuth = (%q, %q, %v), want (token-user, \"\", true)", gotUser, gotPass, hasAuth)
 	}
 
-	// Verify BasicAuth with empty password on PROPFIND / DELETE / PUT too.
 	for _, fn := range []struct {
 		name string
 		call func() error
@@ -240,7 +239,6 @@ func TestWebDAVPathTraversalRejectedBeforeNetwork(t *testing.T) {
 		}
 	}
 
-	// Empty object paths are rejected on object methods.
 	for _, p := range []string{"", "/", "."} {
 		if err := c.WebDAVCreate(ctx, p, bytes.NewReader([]byte("x"))); !errors.Is(err, storageobject.ErrInvalidPath) {
 			t.Fatalf("WebDAVCreate(%q) = %v, want ErrInvalidPath", p, err)

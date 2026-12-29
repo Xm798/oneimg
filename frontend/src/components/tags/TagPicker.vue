@@ -6,10 +6,10 @@ import { byTagUsage, createTag, markTagUsed, tagById, tagNameError, TAG_NAME_MAX
 import TagDot from './TagDot.vue'
 
 const props = withDefaults(defineProps<{
-  /** 可以直接创建不存在的标签（需要 tag:create） */
+  /** Offers to create a missing tag; requires tag:create. */
   allowCreate?: boolean
   autofocus?: boolean
-  /** 不显示已选标签（外部已经列出时） */
+  /** For callers that already list the selected tags. */
   hideSelected?: boolean
 }>(), { allowCreate: false, autofocus: false, hideSelected: false })
 
@@ -30,7 +30,6 @@ const recent = computed(() => keyword.value ? [] : recentIds.value.map(tagById).
 const matches = computed(() => {
   const k = keyword.value
   if (!k) return tags.value.filter(tag => !recentIds.value.includes(tag.id)).sort(byTagUsage)
-  // 名称以关键词开头的排在前面
   const starts = (tag: Tag) => Number(tag.name.toLowerCase().startsWith(k))
   return tags.value.filter(tag => tag.name.toLowerCase().includes(k)).sort((a, b) => starts(b) - starts(a) || byTagUsage(a, b))
 })
@@ -42,7 +41,7 @@ const selected = computed(() => model.value.map(tagById).filter((tag): tag is Ta
 const optionId = (index: number) => `${id}-option-${index}`
 const activeId = computed(() => total.value ? optionId(active.value) : undefined)
 
-// 关键词中匹配的部分高亮显示；按文本渲染，不使用 v-html
+// Splits the name around the match so that it is highlighted as text, without v-html.
 const parts = (name: string) => {
   const k = keyword.value
   const index = k ? name.toLowerCase().indexOf(k) : -1

@@ -62,7 +62,7 @@ onMounted(async () => {
     registrationEnabled.value = config.registration_enabled === true
     passkeyAvailable.value = config.passkey_available === true
   } catch {
-    // 读不到时只隐藏注册入口和 Passkey，不影响密码登录
+    // Registration and passkeys stay hidden; password login still works.
   }
   if (username.value) (passwordInput.value?.$el as HTMLElement | undefined)?.querySelector('input')?.focus()
 })

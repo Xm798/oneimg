@@ -102,7 +102,7 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Empty CONFIG_SECRET rejects storage create and decryption without falling back to SessionSecret.
+	// SessionSecret is set to detect a fallback to it.
 	config.App = &config.Config{ConfigSecret: "", SessionSecret: "session-secret"}
 	if _, err := service.Create(StorageInput{
 		Name: "dav-empty", Type: "webdav",
@@ -114,7 +114,6 @@ func TestStorageDecryptFailureNeverSendsCiphertextToRemote(t *testing.T) {
 		t.Fatalf("opening a WebDAV store with empty CONFIG_SECRET err = %v, want ErrConfigSecretRequired", err)
 	}
 
-	// Wrong CONFIG_SECRET must fail TestConnection, opening a store, and deleteStoredImage with ZERO upstream requests.
 	config.App = &config.Config{ConfigSecret: "wrong-secret"}
 	actor := models.User{ID: models.SuperAdminID, Role: models.RoleAdmin}
 	if _, err := service.TestConnection(context.Background(), actor, StorageInput{}, &stored.Id); err == nil {

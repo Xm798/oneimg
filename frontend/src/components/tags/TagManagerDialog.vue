@@ -5,8 +5,6 @@ import { toast, UiButton, UiCheckMark, UiDialog, UiSelect } from '@/components/u
 import { byTagName, byTagUsage, createTag, deleteTag, renameTag, tagNameError, TAG_NAME_MAX, useTags } from '@/composables/useTags'
 import TagDot from './TagDot.vue'
 
-// 管理标签：搜索、排序、新建、重命名、单个或批量删除；「未使用」配合「全选未使用」用来清理
-
 const props = defineProps<{
   canCreate: boolean
   canUpdate: boolean

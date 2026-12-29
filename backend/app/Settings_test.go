@@ -27,7 +27,6 @@ func TestInitSettingsUsesOneImgDefaults(t *testing.T) {
 	if setting.SEOTitle != models.DefaultSEOTitle || setting.SEODescription != models.DefaultSEODescription || setting.SEOKeywords != models.DefaultSEOKeywords {
 		t.Fatalf("site defaults = %q / %q / %q", setting.SEOTitle, setting.SEODescription, setting.SEOKeywords)
 	}
-	// 其他字段仍使用列默认值
 	if setting.DefaultStorage != 1 || setting.MainImageQuality != 85 {
 		t.Fatalf("column defaults not applied: default_storage=%d quality=%d", setting.DefaultStorage, setting.MainImageQuality)
 	}

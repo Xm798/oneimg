@@ -16,7 +16,6 @@ const bootstrap = computed(() => !!user.value.bootstrap_verification_required)
 const username = computed(() => user.value.username ?? '')
 const joined = ref('')
 
-/* ---------- 头像：服务器裁成正方形并转为 WebP，不计入存储配额 ---------- */
 const AVATAR_MAX_BYTES = 10 * 1024 * 1024
 const avatarInput = ref<HTMLInputElement | null>(null)
 const avatarBusy = ref(false)
@@ -52,7 +51,6 @@ const removeAvatar = async () => {
   }
 }
 
-/* ---------- Passkey 与令牌 ---------- */
 const passkeys = ref<PasskeyRecord[]>([])
 const tokens = ref<PersonalAccessToken[]>([])
 const loadingPasskeys = ref(true)
@@ -83,14 +81,13 @@ const loadTokens = async () => {
 }
 
 onMounted(async () => {
-  // 需要改密的账户只能调用 /me，其他接口都会被拒绝
+  // Until the password is changed, the server accepts only /me and logout.
   if (mustChangePassword.value) return
   void api.me().then(me => { joined.value = me.created_at }).catch(() => undefined)
   void api.getPublicConfig().then(config => { serverPasskeys.value = config.passkey_available === true }).catch(() => undefined)
   await Promise.all([loadPasskeys(), loadTokens()])
 })
 
-/* ---------- 分区导航：点击滚动，滚动时高亮当前分区 ---------- */
 const SECTIONS = [
   { id: 'account-profile', label: '资料与密码', icon: 'ri-user-3-line' },
   { id: 'account-passkey', label: 'Passkey', icon: 'ri-fingerprint-line' },
@@ -116,7 +113,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-/* ---------- 手机端「我的」：外观和退出登录（桌面端在侧栏底部） ---------- */
 const { theme } = useTheme()
 const { logout, pending: loggingOut } = useLogout()
 const themeOptions = THEME_OPTIONS.map(option => ({ value: option.value, label: option.label }))

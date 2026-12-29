@@ -1,6 +1,6 @@
 # 部署指南
 
-新部署的最短启动步骤见 [README](../README.md#快速启动)。本篇说明部署方式、持久化、配置、数据库和公网访问；已有部署请先阅读[升级指南](upgrading.md)。
+新部署的最短启动步骤见 [README](../README.md#快速启动)；已有部署请先阅读[升级指南](upgrading.md)。
 
 ## 使用 Compose 部署
 
@@ -11,7 +11,7 @@
 | [docker-compose.yml.example](../docker-compose.yml.example) | SQLite，或已有的 PostgreSQL | 单个应用容器；连接外部数据库时启用模板中的两行，见[连接已有 PostgreSQL](#连接已有-postgresql) |
 | [docker-compose.postgres.yml.example](../docker-compose.postgres.yml.example) | 内置 PostgreSQL | 同时启动数据库容器，见 [PostgreSQL Compose](#postgresql-compose) |
 
-最短步骤见 [README](../README.md#快速启动)：下载模板为 `docker-compose.yml`，创建 `data`、`uploads`，执行 `docker compose up -d`。
+下载所选模板为 `docker-compose.yml`，创建 `data`、`uploads`，执行 `docker compose up -d`。
 
 模板中的 `${变量}` 由项目目录的 `.env` 覆盖，常用项如下；本机试用可不创建此文件：
 
@@ -83,7 +83,7 @@ docker run -d \
 
 默认数据库路径为 `/app/data/data.db`。远端存储的媒体不在这些目录中，需要独立备份；数据库与配置仍需保留。备份应保持数据库、配置和媒体一致，操作见[升级指南](upgrading.md#通用升级流程)。
 
-头像、初始管理员密码和恢复码由 `STATE_DIR` 承载。SQLite 未设置此项时仍使用数据库所在目录；PostgreSQL 默认 `./data`。缩略图仍在 `data/thumbnails`，本地媒体仍在 `uploads`，设置 `STATE_DIR` 不会移动这些文件或改变 URL，也不改变 `.env` 的查找位置。使用 PostgreSQL 仍须持久化应用配置、状态与媒体。
+`STATE_DIR` 存放头像、初始管理员密码和恢复码；未设置时，SQLite 使用数据库所在目录，PostgreSQL 使用 `./data`。缩略图固定在 `data/thumbnails`，本地媒体固定在 `uploads`；`STATE_DIR` 不影响这些文件的位置、URL 或 `.env` 的查找位置。使用 PostgreSQL 仍须持久化应用配置、状态与媒体。
 
 容器默认以 root 执行入口脚本，每次启动会把 `/app/data`、`/app/uploads` 中属主不匹配的文件改为 `PUID:PGID`，再以该身份运行应用，默认 `1000:1000`。Linux 上可用以下命令确认需要使用的属主：
 
@@ -92,7 +92,7 @@ id -u
 id -g
 ```
 
-不要同时设置 Compose 的 `user` 或 `docker run --user` 来依赖入口脚本修复权限：非 root 启动时会跳过属主调整。挂载目录必须允许预期的权限操作；如启动时报 `chown` 失败，应先核对宿主目录及文件系统权限，不要将数据库或配置改为全局可写。
+设置 Compose 的 `user` 或 `docker run --user` 后，容器以非 root 启动，入口脚本会跳过属主调整，须自行保证挂载目录可写。启动时报 `chown` 失败，应先核对宿主目录及文件系统权限，不要将数据库或配置改为全局可写。
 
 ### 本地目录未挂载时的删除
 
@@ -122,7 +122,7 @@ multipart 上传和远程导入都先把文件写入系统临时目录（容器�
 
 ## 配置来源与优先级
 
-三种配置位置用途不同，不能混用：
+三处配置的用途不同：
 
 | 位置 | 谁读取 | 实际作用 |
 | --- | --- | --- |
@@ -132,9 +132,9 @@ multipart 上传和远程导入都先把文件写入系统临时目录（容器�
 
 Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（取消注释后还有 `PASSKEY_RP_ID`、`PASSKEY_ORIGINS`），以及数据库连接用的 `POSTGRES_PASSWORD` / `DATABASE_URL` 使用插值。将 `TRUSTED_PROXIES`、`IMAGE_MAX_PIXELS` 或 `IMAGE_MAX_DIMENSION` 只写进项目根目录的 `.env` **不会生效**；使用模板时，应修改宿主机持久化目录中的 `data/.env`。
 
-应用选择配置文件的顺序是：`ONEIMG_ENV_FILE` 指定的路径 → 工作目录中已存在的 `.env` → `data/.env`。这是选择一个文件，不是依次合并三个文件。标准镜像工作目录为 `/app`，通常使用 `/app/data/.env`；直接运行源码时要特别注意根目录 `.env` 可能被当成应用配置。
+应用选择配置文件的顺序是：`ONEIMG_ENV_FILE` 指定的路径 → 工作目录中已存在的 `.env` → `data/.env`。只使用其中一个文件，不合并。标准镜像工作目录为 `/app`，通常使用 `/app/data/.env`；从源码目录直接运行时，根目录的 `.env` 会被当成应用配置。
 
-选定文件只补充进程中尚未设置的变量，**进程环境变量优先于文件**。即使显式传入空值，也可能遮蔽持久化值；不要传入空的 `CONFIG_SECRET` 或 `SESSION_SECRET`。Compose 已传入的 `APP_URL` 等字段，应在 Compose 的配置来源修改，而不是期待修改 `data/.env` 覆盖它们。
+选定文件只补充进程中尚未设置的变量，**进程环境变量优先于文件**。显式传入的空值同样会遮蔽文件中的值，因此不要传入空的 `CONFIG_SECRET` 或 `SESSION_SECRET`。Compose 已传入的 `APP_URL` 等字段须在 Compose 的配置来源修改，改 `data/.env` 不生效。
 
 | 常用应用配置 | 默认值 / 用途 |
 | --- | --- |
@@ -151,7 +151,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 | `IMAGE_MAX_PIXELS` | `40000000`，图像像素预算，只能降低 |
 | `IMAGE_MAX_DIMENSION` | `16384`，单边尺寸上限，只能降低 |
 
-上传开关、单文件大小、压缩、存储桶等界面设置保存在数据库中，不等同于上述进程配置；后台不能提高进程级图像预算。
+上传开关、单文件大小、压缩、存储桶等界面设置保存在数据库中；后台不能提高进程级图像预算。
 
 修改配置后的启动方式也不同：
 
@@ -163,7 +163,7 @@ Compose 模板只对 `PUID`、`PGID`、`TZ`、`APP_URL`、`PASSKEY_RP_NAME`（�
 
 ## 数据库选择
 
-SQLite 为默认数据库，无需额外配置。v4.5.0 起可选择 PostgreSQL 16、17、18，此前版本不包含此能力。PostgreSQL 首期只支持单个 OneImg 实例直连标准服务器、专用数据库和 `public` schema；连接池代理、多实例、读写分离及早期 PostgreSQL 数据库直接升级尚未支持。
+SQLite 为默认数据库，无需额外配置。v4.5.0 起可选择 PostgreSQL 16、17、18，只支持单个 OneImg 实例直连标准服务器、专用数据库和 `public` schema；不支持连接池代理、多实例、读写分离及早期 PostgreSQL 数据库直接升级。
 
 | 配置 | 默认值 | 规则 |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ SQLite 为默认数据库，无需额外配置。v4.5.0 起可选择 PostgreSQL 
 
 SQLite 每个数据库文件只支持单个应用进程访问，默认启用 WAL 模式，运行时会在 `data.db` 同目录生成 `data.db-wal` 和 `data.db-shm` 伴随文件；数据库目录必须位于本地文件系统，不支持 NFS、SMB 等网络文件系统。不要让多个 OneImg 实例或外部写入进程同时打开同一个 SQLite 文件；备份方法见[SQLite 备份与恢复](#sqlite-备份与恢复)。
 
-PostgreSQL URL 的 `connect_timeout` 默认 5 秒，支持 1–300 秒；初次连接检查也受此限制。连接失败或结构迁移失败会停止启动，不能通过自动创建 SQLite 绕过失败。已有业务对象但没有受支持迁移标记的 PostgreSQL schema 会被拒绝，应按[停机迁移](upgrading.md#sqlite-迁移到-postgresql)重新准备空目标。
+PostgreSQL URL 的 `connect_timeout` 默认 5 秒，支持 1–300 秒；初次连接检查也受此限制。连接失败或结构迁移失败会停止启动，不会回退到 SQLite。已有业务对象但没有受支持迁移标记的 PostgreSQL schema 会被拒绝，应按[停机迁移](upgrading.md#sqlite-迁移到-postgresql)重新准备空目标。
 
 PostgreSQL 会话时区固定 UTC；统计日、周、月、年边界使用应用时区，因此切换时保留原 `TZ`。已有 SQLite 部署不能只修改 `DB_TYPE` 后启动，应先完成迁移。
 
@@ -249,9 +249,9 @@ docker compose exec -T postgres pg_dump -U oneimg -d oneimg -Fc > backup/oneimg.
 TRUSTED_PROXIES=127.0.0.1,::1
 ```
 
-Docker 里的代理来源不一定是宿主机的 `127.0.0.1`，应按实际拓扑填写，不要直接照抄，不自动信任 Docker 网段或全部私网。入口还必须覆盖客户端自带的转发头，防止伪造来源影响限流。
+不要直接照抄上例，Docker 里的代理来源应按实际拓扑填写；应用不自动信任 Docker 网段或全部私网。入口还必须覆盖客户端自带的转发头，防止伪造来源影响限流。
 
-代理应正确转发 `GET`、`HEAD` 和单段 `Range`，并保留媒体响应的安全头。使用独立 CDN、静态文件服务或存储直链时，应分别核对 Range 和[历史 SVG 响应策略](upgrading.md#历史-svg-出口与缓存)，不能认为应用内的保护会自动覆盖外部出口。
+代理应正确转发 `GET`、`HEAD` 和单段 `Range`，并保留媒体响应的安全头。使用独立 CDN、静态文件服务或存储直链时，应分别核对 Range 和[历史 SVG 响应策略](upgrading.md#历史-svg-出口与缓存)，应用内的保护不覆盖这些外部出口。
 
 ## Passkey
 
@@ -265,7 +265,7 @@ Docker 里的代理来源不一定是宿主机的 `127.0.0.1`，应按实际拓�
 
 例如 `https://oneimg.example.com:8443` 是 Origin，RP ID 仍为 `oneimg.example.com`。`http://localhost:8080` 只适合本机测试，其 Passkey 不能直接迁移到生产域名。
 
-新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v500-的密钥与凭据)；其他缺少该值的部署先生成一个固定值，再安全写入持久化应用配置并备份；不要替换已有有效密钥：
+新部署无需手工生成密钥。从 v4.5.2 或更早版本升级且一直缺少 `CONFIG_SECRET` 的部署，应[沿用原 `SESSION_SECRET` 的值](upgrading.md#升级至-v500-的密钥与凭据)；其他缺少该值的部署用以下命令生成一个固定值，写入持久化应用配置并备份。不要替换已有的有效密钥：
 
 ```bash
 openssl rand -base64 32

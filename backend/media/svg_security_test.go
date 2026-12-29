@@ -31,7 +31,6 @@ func TestRemoteSVGMIMEProtectsNonSVGExtension(t *testing.T) {
 			method, byteRange string
 			status            int
 		}{{"GET", "", 200}, {"HEAD", "", 200}, {"GET", "bytes=0-9", 206}}
-		// Object HEAD preserves MIME before range validation; WebDAV errors may omit it.
 		if storage != "webdav" {
 			cases = append(cases, struct {
 				method, byteRange string
@@ -95,7 +94,6 @@ func TestLegacySVGPolicyOnGETHEADRangeAndValidation(t *testing.T) {
 				proxyWebDAVFile(c, "legacy.svg", "image/webp", int64(len(data)), models.Buckets{Type: "webdav", Config: map[string]any{"webdav_url": upstream.URL}})
 			}
 			c.Writer.WriteHeaderNow()
-			// WebDAV forwards cache validators below, preserving the upstream status.
 			if w.Code != test.status {
 				t.Fatal(storage, test, w.Code)
 			}

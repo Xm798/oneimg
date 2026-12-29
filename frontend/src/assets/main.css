@@ -5,7 +5,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 页面外观都由 tokens.css 的 --oi- 变量和组件里的 Tailwind 类决定，这里只放全局基础样式 */
 @layer base {
   :root {
     color-scheme: light;
@@ -50,7 +49,7 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* 组件自己画焦点环时会用 focus-visible:outline-none 覆盖这里 */
+  /* Components that draw their own focus ring override this with focus-visible:outline-none. */
   :focus-visible {
     outline: 2px solid var(--oi-accent);
     outline-offset: 2px;

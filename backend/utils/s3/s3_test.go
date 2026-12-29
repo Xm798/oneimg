@@ -48,7 +48,6 @@ func TestClientCacheHitMissInvalidateBypassAndLRU(t *testing.T) {
 		t.Fatal("expected identical cached *awss3.Client pointer on cache hit")
 	}
 
-	// Verify plaintext secret is never present in cache keys.
 	cache.mu.Lock()
 	for k := range cache.entries {
 		if strings.Contains(k.fingerprint, "sk-secret-value-1") || strings.Contains(k.fingerprint, "ak-1") {
@@ -58,7 +57,6 @@ func TestClientCacheHitMissInvalidateBypassAndLRU(t *testing.T) {
 	}
 	cache.mu.Unlock()
 
-	// Config change produces a different client instance.
 	bucket1Changed := models.Buckets{
 		Id:   10,
 		Type: "s3",
@@ -77,7 +75,6 @@ func TestClientCacheHitMissInvalidateBypassAndLRU(t *testing.T) {
 		t.Fatal("expected cache miss on config change")
 	}
 
-	// Invalidate evicts all entries for bucket 10.
 	cache.Invalidate(10)
 	if cache.Len() != 0 {
 		t.Fatalf("cache.Len() after Invalidate = %d, want 0", cache.Len())
@@ -90,7 +87,6 @@ func TestClientCacheHitMissInvalidateBypassAndLRU(t *testing.T) {
 		t.Fatal("expected fresh client after Invalidate")
 	}
 
-	// bucket.Id == 0 bypasses cache completely.
 	unsaved := bucket1
 	unsaved.Id = 0
 	u1, err := cache.GetForBucket(unsaved)
@@ -108,7 +104,6 @@ func TestClientCacheHitMissInvalidateBypassAndLRU(t *testing.T) {
 		t.Fatalf("cache.Len() after unsaved calls = %d, want 1", cache.Len())
 	}
 
-	// LRU capacity bound (max 2): add bucket 11, touch bucket 10, add bucket 12 -> bucket 11 evicted.
 	bucket2 := models.Buckets{
 		Id:   11,
 		Type: "r2",
@@ -285,7 +280,6 @@ func TestClassifyPutError(t *testing.T) {
 		t.Fatalf("nil => %v", err)
 	}
 
-	// Conflicts
 	for _, err := range []error{
 		httpErr(http.StatusPreconditionFailed, "PreconditionFailed"),
 		httpErr(http.StatusConflict, "ConditionalRequestConflict"),
@@ -299,7 +293,6 @@ func TestClassifyPutError(t *testing.T) {
 		}
 	}
 
-	// Explicit non-write 4xx -> regular error, NOT ErrOutcomeUncertain
 	for _, tc := range []struct {
 		code    int
 		apiCode string
@@ -322,7 +315,6 @@ func TestClassifyPutError(t *testing.T) {
 		}
 	}
 
-	// 408, 429, 5xx, network errors -> ErrOutcomeUncertain
 	for _, err := range []error{
 		httpErr(http.StatusRequestTimeout, "RequestTimeout"),
 		httpErr(http.StatusTooManyRequests, "SlowDown"),

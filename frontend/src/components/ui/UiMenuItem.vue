@@ -4,11 +4,11 @@ import { DropdownMenuItem } from 'reka-ui'
 import type { RouteLocationRaw } from 'vue-router'
 
 const props = defineProps<{
-  /** Remix Icon 类名 */
+  /** Remix Icon class. */
   icon?: string
   danger?: boolean
   disabled?: boolean
-  /** 传入时渲染为站内链接 */
+  /** Renders a router link. */
   to?: RouteLocationRaw
 }>()
 

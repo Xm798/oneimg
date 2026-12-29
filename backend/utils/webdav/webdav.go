@@ -134,7 +134,6 @@ func (c *WebDAVClient) setBasicAuth(req *http.Request) {
 	}
 }
 
-// 创建WebDAV客户端
 func Client(cfg Config) *WebDAVClient {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 30 * time.Second
@@ -152,7 +151,6 @@ func Client(cfg Config) *WebDAVClient {
 	}
 }
 
-// WebDAVStat 检查路径是否存在
 func (c *WebDAVClient) WebDAVStat(ctx context.Context, rawPath string) (bool, error) {
 	cleanPath, err := ValidatePath(rawPath)
 	if err != nil {
@@ -185,7 +183,6 @@ func (c *WebDAVClient) WebDAVStat(ctx context.Context, rawPath string) (bool, er
 	}
 }
 
-// WebDAVMkdirAll 递归创建目录
 func (c *WebDAVClient) WebDAVMkdirAll(ctx context.Context, dirPath string) error {
 	cleanDir, err := ValidatePath(dirPath)
 	if err != nil {
@@ -232,7 +229,7 @@ func (c *WebDAVClient) WebDAVMkdirAll(ctx context.Context, dirPath string) error
 		statusCode := resp.StatusCode
 		DrainAndClose(resp.Body)
 
-		// 兼容更多状态码：201=创建成功，405=已存在，204=无内容（部分服务器返回）
+		// 405 means that the directory exists. Some servers answer 204 instead of 201.
 		if statusCode != 201 && statusCode != 405 && statusCode != 204 {
 			return fmt.Errorf("创建目录 %s 失败：%w", currentPath, StatusError(statusCode))
 		}
@@ -282,7 +279,6 @@ func (c *WebDAVClient) WebDAVCreate(ctx context.Context, rawPath string, body io
 	}
 }
 
-// WebDAVDelete 删除文件/目录
 func (c *WebDAVClient) WebDAVDelete(ctx context.Context, rawPath string) error {
 	cleanPath, err := validateObjectPath(rawPath)
 	if err != nil {

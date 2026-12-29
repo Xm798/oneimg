@@ -6,7 +6,7 @@ import { formatCount } from '@/utils/format'
 
 const props = defineProps<{
   storage: StorageBucket | null
-  /** 可以改为停用（有 storage:update 且存储未停用） */
+  /** The user has storage:update and the storage is still enabled. */
   canDisable: boolean
 }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -29,7 +29,7 @@ watch(open, async isOpen => {
   try {
     const page = await api.listImagesPage({ bucket_id: props.storage.id, page_size: 1 })
     if (seq === countSeq) records.value = page.meta?.pagination?.total ?? null
-  } catch { /* 读不到数量时只说明影响范围 */ }
+  } catch { /* the text then leaves out the number */ }
 })
 
 const name = computed(() => props.storage?.name ?? '')

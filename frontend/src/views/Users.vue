@@ -25,7 +25,6 @@ const canRevokePasskeys = computed(() => can('user:passkey:reset'))
 const canDelete = computed(() => can('user:delete'))
 const hasMoreActions = computed(() => canReset.value || canRevokePasskeys.value || canDelete.value)
 
-/* ---------- 筛选（同步到地址栏） ---------- */
 const query = ref(first(route.query.q))
 const searchInput = ref(query.value)
 const role = ref(['1', '3'].includes(first(route.query.role)) ? first(route.query.role) : 'all')
@@ -43,7 +42,6 @@ watch(searchInput, value => {
 watch(role, () => { page.value = 1 })
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
-/* ---------- 列表 ---------- */
 const users = ref<ManagedUser[]>([])
 const total = ref(0)
 const totalPages = ref(1)
@@ -64,7 +62,7 @@ const load = async () => {
     users.value = result.data ?? []
     total.value = result.meta?.pagination?.total ?? users.value.length
     totalPages.value = Math.max(1, result.meta?.pagination?.total_pages ?? 1)
-    // 删除最后一页的最后一个用户后回到上一页
+    // Deleting the last user on the last page leaves the page out of range.
     if (page.value > totalPages.value) page.value = totalPages.value
   } catch (error) {
     if (current !== sequence) return
@@ -83,7 +81,6 @@ watch([query, role, page], () => {
   void load()
 })
 
-/* ---------- 存储（权限抽屉用） ---------- */
 const storages = ref<UserStorage[]>([])
 const storagesPartial = ref(false)
 const defaultStorage = ref(0)
@@ -94,7 +91,7 @@ const loadStorages = async () => {
     if (buckets) {
       storages.value = buckets.map(item => ({ id: item.id, name: item.name, type: item.type, disabled: item.disabled }))
     } else {
-      // 没有存储管理权限时读不到完整列表，退回到当前可上传的存储
+      // Without a storage permission, only the storages open for uploads can be read.
       const list = Array.isArray(options.storage_buckets) ? options.storage_buckets as Record<string, unknown>[] : []
       storages.value = list.map(item => ({ id: Number(item.id), name: String(item.name ?? ''), type: String(item.type ?? ''), disabled: false }))
       storagesPartial.value = true
@@ -109,7 +106,6 @@ onMounted(() => {
   if (canEditPermissions.value) void loadStorages()
 })
 
-/* ---------- 显示 ---------- */
 const manageable = (user: ManagedUser) => canManage(user, me.value)
 const reloadOnStale = (error: unknown) => {
   if (isStaleError(error)) void load()
@@ -135,7 +131,6 @@ const formatDate = (value: string) => {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN')
 }
 
-/* ---------- 新建、编辑 ---------- */
 const createOpen = ref(false)
 const drawerOpen = ref(false)
 const editing = ref<ManagedUser | null>(null)
@@ -144,7 +139,6 @@ const openDrawer = (user: ManagedUser) => {
   drawerOpen.value = true
 }
 
-/* ---------- 重置密码、撤销 Passkey、删除 ---------- */
 const tempPassword = ref<{ username: string; password: string } | null>(null)
 const tempOpen = ref(false)
 const resetPassword = async (user: ManagedUser) => {

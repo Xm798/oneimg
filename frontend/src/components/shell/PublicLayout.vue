@@ -5,7 +5,6 @@ import { useTheme } from '@/composables/useTheme'
 import AppBrand from './AppBrand.vue'
 import SiteFooter from './SiteFooter.vue'
 
-// 登录、注册等公开页面：日夜切换和页脚。登录、注册（meta.auth）的品牌放在卡片里，背景加柔和的光晕
 const route = useRoute()
 const { isDark, toggleTheme } = useTheme()
 const themeLabel = computed(() => isDark.value ? '切换到浅色' : '切换到深色')

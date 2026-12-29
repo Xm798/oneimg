@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 const USER_CODES = ['user:list', 'user:create', 'user:delete', 'user:permission:update', 'user:password:reset', 'user:passkey:reset']
 const now = '2026-01-01T00:00:00Z'
 
-// A limited admin without 修改角色; the list holds a peer, a lower admin and a
+// A limited admin without user:role:update; the list holds a peer, a lower admin and a
 // plain user with stale codes stored on its row.
 const actor = { id: 2, username: 'limited', role: 1, password_change_required: false, permission: { codes: [...USER_CODES, 'tag:create'], bucket_ids: [] } }
 const rows = [

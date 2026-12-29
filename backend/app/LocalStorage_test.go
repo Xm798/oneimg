@@ -29,7 +29,6 @@ func TestInitDefaultStorageNamesNewLocalStorage(t *testing.T) {
 	}
 }
 
-// 已有安装保留原来的名称（包括旧默认名「本地默认存储」和管理员改过的名称）
 func TestInitDefaultStorageKeepsExistingName(t *testing.T) {
 	db := storageInitDB(t)
 	existing := models.Buckets{Id: 1, Name: "本地默认存储", Type: "default", Config: map[string]any{"storagePath": "/uploads"}}

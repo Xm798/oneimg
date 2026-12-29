@@ -46,7 +46,6 @@ func TestMediaRanges(t *testing.T) {
 				c, _ := gin.CreateTestContext(recorder)
 				c.Request = httptest.NewRequest(tt.method, "/sample.mp4", nil)
 				c.Request.Header.Set("Range", tt.byteRange)
-				// Local ServeContent supports multipart ranges by default; the public proxy normalizes these below.
 				switch storage {
 				case "default":
 					proxyLocalFile(c, "sample.mp4", "video/mp4")
@@ -60,8 +59,9 @@ func TestMediaRanges(t *testing.T) {
 				c.Writer.WriteHeaderNow()
 				expectedRange := tt.contentRange
 				if storage == "webdav" && tt.byteRange == "bytes=8-3" {
+					// The upstream http.ServeContent sends no Content-Range for a malformed range.
 					expectedRange = ""
-				} // Preserve upstream invalid-range response.
+				}
 				if recorder.Code != tt.status || recorder.Header().Get("Content-Range") != expectedRange {
 					t.Fatalf("%s %s: status %d headers %v body %s", tt.method, tt.byteRange, recorder.Code, recorder.Header(), recorder.Body.String())
 				}

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import AppBrand from '@/components/shell/AppBrand.vue'
 
-// 登录、注册共用的卡片：品牌、标题、说明，底部放切换链接
 defineProps<{ title: string; description?: string }>()
 </script>
 

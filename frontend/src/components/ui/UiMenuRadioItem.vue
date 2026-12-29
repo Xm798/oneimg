@@ -8,7 +8,7 @@ defineProps<{
 </script>
 
 <template>
-  <!-- 放在 UiMenuRadioGroup 里使用；选中项右侧显示对勾 -->
+  <!-- Requires a surrounding UiMenuRadioGroup. -->
   <DropdownMenuRadioItem
     :value="value"
     :disabled="disabled"

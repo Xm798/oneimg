@@ -1,8 +1,8 @@
 import { hasTemplateError, isRandomName } from './template'
 
 /*
- * 系统设置页的表单模型。字段名与 PATCH /settings 一致；
- * 默认存储和本地 CDN 域名在存储页设置，这里不包含。
+ * Form model of the settings page. Field names match PATCH /settings.
+ * The default storage and the local CDN domain are edited on the storage page.
  */
 
 export type SettingsGroup = 'upload' | 'image' | 'security' | 'seo'
@@ -21,7 +21,7 @@ export interface SettingsDraft {
   original_image: boolean
   save_webp: boolean
   main_image_quality: number
-  /** MIME 或扩展名，保留后端里已有的其他写法 */
+  /** MIME types or extensions; other values already stored are kept. */
   skip_compress_formats: string[]
   thumbnail: boolean
   animated_poster: boolean
@@ -89,7 +89,7 @@ export const FIELD_LABEL: Record<string, string> = {
   seo_icon: '网站图标',
   seo_icp: 'ICP 备案号',
   public_security: '公安备案号',
-  // 不在本页编辑，但后端可能报出
+  // Edited on the storage page, but the server can report errors for them.
   default_storage: '默认存储',
   cdn_domain: '本地 CDN 域名',
 }
@@ -98,7 +98,7 @@ export const SETTINGS_KEYS = Object.keys(FIELD_GROUP) as SettingsKey[]
 
 const splitList = (value: unknown) => String(value ?? '').split(',').map(item => item.trim()).filter(Boolean)
 
-/** 服务器返回的设置 → 表单值；只包含响应里有的字段（取决于分组权限） */
+/** Returns only the fields in the response, which depend on the user's setting permissions. */
 export const fromServer = (data: Record<string, unknown>): Partial<SettingsDraft> => {
   const result: Record<string, unknown> = {}
   for (const key of SETTINGS_KEYS) {
@@ -112,7 +112,6 @@ export const fromServer = (data: Record<string, unknown>): Partial<SettingsDraft
   return result as Partial<SettingsDraft>
 }
 
-/** 表单值 → PATCH 请求里的值 */
 export const toServer = <K extends SettingsKey>(key: K, value: SettingsDraft[K]) => Array.isArray(value) ? value.join(',') : value
 
 export const sameValue = (a: unknown, b: unknown) => {
@@ -120,7 +119,7 @@ export const sameValue = (a: unknown, b: unknown) => {
   return a === b
 }
 
-/** 客户端检查，规则与后端 services/settings.go 一致；返回 { 字段: 提示 } */
+/** Mirrors the limits in backend/services/settings.go. Returns messages keyed by field. */
 export const validateDraft = (draft: Partial<SettingsDraft>, dirty: (key: SettingsKey) => boolean) => {
   const errors: Partial<Record<SettingsKey, string>> = {}
   if (draft.allowed_types && !draft.allowed_types.length) errors.allowed_types = '至少保留一种图片类型'
@@ -137,7 +136,7 @@ export const validateDraft = (draft: Partial<SettingsDraft>, dirty: (key: Settin
     if (!Number.isInteger(value) || value < 0 || value > 100) errors.main_image_quality = '需要是 0–100 的整数'
   }
   if (draft.skip_compress_formats && !draft.skip_compress_formats.length) errors.skip_compress_formats = '至少保留一种格式'
-  // 和后端一样只检查改过的模板：升级前保存的旧值不阻止保存其他设置
+  // As on the server, only changed templates are checked: an invalid value saved by an older version does not block other settings.
   if (draft.default_path !== undefined && dirty('default_path') && hasTemplateError(draft.default_path, 'path')) errors.default_path = '存储路径有错误'
   if (draft.file_name !== undefined && dirty('file_name') && !draft.save_original_name && !isRandomName(draft.file_name) && hasTemplateError(draft.file_name, 'name')) errors.file_name = '文件名有错误'
   return errors

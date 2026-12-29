@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{
-  /** 后端的存储类型：default（本地）、s3、r2、ftp、webdav */
+  /** A StorageType value. */
   type: string
   size?: 'sm' | 'md'
 }>(), { size: 'md' })

@@ -128,7 +128,7 @@ func (s *Server) deleteStorage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	// 默认只删除数据库记录并保留远端对象；显式 purge_objects=true 才清除物理文件。
+	// Stored objects are deleted only on an explicit purge_objects=true.
 	purgeObjects := false
 	switch raw, exists := c.GetQuery("purge_objects"); {
 	case !exists, raw == "false":

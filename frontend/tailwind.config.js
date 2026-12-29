@@ -8,7 +8,7 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // 新界面设计变量（见 src/assets/tokens.css），使用 CSS 变量，不支持 /50 这类透明度写法
+        // The variables live in src/assets/tokens.css. Being plain CSS variables, they do not support opacity modifiers such as /50.
         oi: {
           bg: 'var(--oi-bg)',
           sheet: 'var(--oi-sheet)',
@@ -39,7 +39,7 @@ module.exports = {
         },
       },
       backgroundImage: {
-        // UiSelect 的下拉箭头，颜色取 --oi-muted 的浅色值，深色主题下同样可读
+        // The UiSelect arrow. A data URL cannot read CSS variables, so the light value of --oi-muted is used in both themes.
         'oi-caret': `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2380868c'%3E%3Cpath d='M12 15l-5-5h10z'/%3E%3C/svg%3E")`,
       },
       borderRadius: {
@@ -66,7 +66,7 @@ module.exports = {
       },
       keyframes: {
         'oi-fade': { from: { opacity: '0' } },
-        // 弹窗用 left/top 50% 加 translate 居中，动画首尾都要保留居中位移
+        // The dialog is centered with left/top 50% plus translate, so both keyframes have to keep that offset.
         'oi-dialog-in': {
           from: { opacity: '0', transform: 'translate(-50%, calc(-50% + 10px)) scale(0.98)' },
           to: { opacity: '1', transform: 'translate(-50%, -50%)' },

@@ -6,10 +6,10 @@ import (
 	"unicode"
 )
 
-// ErrTemplateInvalid 表示存储路径或文件名模板不合法；具体原因见错误信息。
+// ErrTemplateInvalid is wrapped by errors whose message states the reason for the user.
 var ErrTemplateInvalid = errors.New("invalid name template")
 
-// templateVariables 与 ReplaceMagicVariables 支持的变量保持一致；moon 为 month 的旧写法。
+// templateVariables must match ReplaceMagicVariables. moon is the old spelling of month.
 var templateVariables = map[string]bool{
 	"year": true, "month": true, "moon": true, "day": true, "hour": true, "minute": true, "second": true,
 	"role": true, "random": true, "uuid": true, "filename": true,
@@ -24,7 +24,7 @@ type templateValidationError struct{ message string }
 func (e *templateValidationError) Error() string { return e.message }
 func (e *templateValidationError) Unwrap() error { return ErrTemplateInvalid }
 
-// checkTemplateVariables 要求花括号成对，且只使用已知变量（区分大小写）。
+// checkTemplateVariables requires paired braces and known variables, matching case.
 func checkTemplateVariables(value string) error {
 	rest := value
 	for {
@@ -56,7 +56,7 @@ func hasControlRune(value string) bool {
 	return false
 }
 
-// ValidatePathTemplate 校验存储路径模板。空值表示使用默认路径。
+// ValidatePathTemplate accepts an empty value, which selects the default path.
 func ValidatePathTemplate(value string) error {
 	if value == "" {
 		return nil
@@ -78,7 +78,8 @@ func ValidatePathTemplate(value string) error {
 	return checkTemplateVariables(value)
 }
 
-// ValidateNameTemplate 校验文件名模板。/ 等特殊字符会在生成时由 SafeName 替换，这里不拒绝。
+// ValidateNameTemplate accepts / and other special characters because SafeName
+// replaces them in the generated name.
 func ValidateNameTemplate(value string) error {
 	if value == "" {
 		return nil

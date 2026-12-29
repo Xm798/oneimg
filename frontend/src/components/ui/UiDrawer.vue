@@ -15,7 +15,6 @@ const close = () => { open.value = false }
 </script>
 
 <template>
-  <!-- 从右侧滑出的面板，行为与弹窗相同：焦点锁定、Esc 和点遮罩关闭 -->
   <DialogRoot v-model:open="open">
     <DialogTrigger v-if="$slots.trigger" as-child>
       <slot name="trigger" />

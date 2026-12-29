@@ -656,7 +656,6 @@ func TestFTPUtilReuseSurvivesPriorOperationContextCancel(t *testing.T) {
 		<-done
 	}()
 
-	// First operation opens the control connection with a short-lived context, then cancels it.
 	opCtx, cancel := context.WithCancel(context.Background())
 	if err := client.UploadCreate(opCtx, "/uploads/first.png", bytes.NewReader([]byte("one"))); err != nil {
 		cancel()
@@ -664,7 +663,6 @@ func TestFTPUtilReuseSurvivesPriorOperationContextCancel(t *testing.T) {
 	}
 	cancel()
 
-	// Subsequent operations with a fresh context must reuse the live control connection cleanly.
 	if err := client.UploadCreate(context.Background(), "/uploads/second.png", bytes.NewReader([]byte("two"))); err != nil {
 		t.Fatalf("second UploadCreate failed after prior context cancel: %v", err)
 	}

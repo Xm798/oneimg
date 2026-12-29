@@ -2,7 +2,6 @@ package models
 
 import "time"
 
-// 图片模型
 type Image struct {
 	Id                     int       `json:"id" gorm:"type:integer;primaryKey;autoIncrement;index:idx_images_bucket_id_id,priority:2;index:idx_images_user_created,priority:3;index:idx_images_created_at_id,priority:2"`
 	Url                    string    `json:"url" gorm:"not null;index:idx_images_url"`

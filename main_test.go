@@ -133,7 +133,7 @@ func TestHTTPServerReadHeaderTimeoutDisconnectsSlowClient(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// Send incomplete HTTP request headers and stall.
+	// The blank line that ends the headers is missing.
 	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: localhost\r\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +213,9 @@ func TestServeGracefullyDrainsInFlightRequestBeforeClosingDB(t *testing.T) {
 		respCh <- respResult{status: resp.StatusCode, body: string(body), err: readErr}
 	}()
 
-	// Wait until the handler is actively processing the request, then trigger shutdown.
 	<-entered
 	cancel()
 
-	// While the in-flight request is blocked, shutdown must wait and DB must stay open.
 	select {
 	case <-dbClosed:
 		t.Fatal("closeDB called before in-flight request completed")
@@ -226,7 +224,6 @@ func TestServeGracefullyDrainsInFlightRequestBeforeClosingDB(t *testing.T) {
 	case <-time.After(80 * time.Millisecond):
 	}
 
-	// Let the in-flight request finish.
 	close(release)
 
 	res := <-respCh

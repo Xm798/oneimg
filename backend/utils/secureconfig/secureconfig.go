@@ -44,7 +44,6 @@ func EncryptBytes(plainText []byte) (string, error) {
 	return encryptString(string(plainText))
 }
 
-// DecryptBytes decrypts opaque application data encrypted by EncryptBytes.
 func DecryptBytes(cipherText string) ([]byte, error) {
 	plainText, err := decryptString(cipherText)
 	if err != nil {

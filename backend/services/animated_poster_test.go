@@ -99,7 +99,6 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		t.Fatalf("unexpected poster key: %q", uploaded.PosterURL)
 	}
 
-	// Verify physical files exist on local disk
 	mainDisk, _ := storageobject.SafeLocalPath(uploaded.URL)
 	thumbDisk, _ := storageobject.SafeLocalPath(uploaded.ThumbnailURL)
 	posterDisk, _ := storageobject.SafeLocalPath(uploaded.PosterURL)
@@ -109,7 +108,6 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		}
 	}
 
-	// Verify CDN URL rewriting applies to both url and poster, while thumbnail remains proxy path
 	got, err := NewImageService(db).Get(results[0].ImageID)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +125,6 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		t.Fatalf("expected local thumbnail proxy path, got %q", got.Image.Thumbnail)
 	}
 
-	// Verify bucket usage includes main + thumb + poster
 	var bucket models.Buckets
 	db.First(&bucket, 1)
 	expectedBytes := uint64(uploaded.FileSize + uploaded.ThumbnailSize + uploaded.PosterSize)
@@ -135,7 +132,6 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		t.Fatalf("bucket usage=%d, want %d (poster=%d)", bucket.Usage, expectedBytes, uploaded.PosterSize)
 	}
 
-	// Create a second record sharing the same poster to verify shared-object protection on delete
 	sharedRow := models.Image{
 		Url:      "/uploads/2026/12/other.webp",
 		Poster:   uploaded.PosterURL,
@@ -162,7 +158,6 @@ func TestAnimatedWebPUploadCDNAccountingAndDeleteLifecycle(t *testing.T) {
 		t.Fatalf("shared poster file should be preserved while referenced by row %d: %v", sharedRow.Id, err)
 	}
 
-	// Deleting the last referencing row removes the poster physical file
 	if err := NewImageService(db).Delete(context.Background(), sharedRow.Id); err != nil {
 		t.Fatal(err)
 	}

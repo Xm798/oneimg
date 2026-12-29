@@ -12,20 +12,17 @@ import { formatBytes, formatDateTime, formatDuration } from '@/utils/format'
 import { isVideo, mediaLink, mediaName, safeDownloadName, safeMediaURL } from '@/utils/media'
 import type { MediaStorage } from './types'
 
-// 文件详情：从右侧滑出，列出各格式链接、标签和文件信息
-
 const props = defineProps<{
   image: Image | null
   storages: MediaStorage[]
   isAdmin: boolean
-  /** 当前用户能否对这个文件执行某项操作（image:delete、image:tag:add、image:tag:delete） */
+  /** permission is image:delete, image:tag:add or image:tag:delete. */
   can: (image: Image, permission: string) => boolean
   canCreateTag: boolean
 }>()
 const emit = defineEmits<{
   view: [image: Image]
   delete: [image: Image]
-  /** 标签变化后返回更新过的文件 */
   updated: [image: Image]
 }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -43,7 +40,7 @@ const roleLabel = computed(() => {
 const canAddTag = computed(() => !!props.image && props.can(props.image, 'image:tag:add'))
 const canRemoveTag = computed(() => !!props.image && props.can(props.image, 'image:tag:delete'))
 
-// 视频的时长和分辨率由浏览器读取元数据后显示
+// The browser reads the duration and resolution from the video metadata.
 const videoMeta = reactive<{ loaded: boolean; duration: number | null; width: number; height: number }>({ loaded: false, duration: null, width: 0, height: 0 })
 const onVideoMeta = (event: Event | null) => {
   const target = event?.target as HTMLVideoElement | undefined
@@ -59,7 +56,6 @@ watch(() => props.image?.id, () => {
   picking.value = false
 })
 
-/* ---------- 标签 ---------- */
 const picking = ref(false)
 const saving = ref(false)
 const tagIds = computed(() => props.image?.tags.map(tag => tag.id) ?? [])
@@ -83,7 +79,7 @@ const updateTags = async (next: number[]) => {
     refreshTags()
   } catch (error) {
     toast.error(errorMessage(error, '修改标签失败'))
-    // 部分请求可能已经成功，重新读取以显示实际状态
+    // Some of the requests may have succeeded.
     api.getImage(image.id).then(fresh => emit('updated', fresh)).catch(() => undefined)
   } finally {
     saving.value = false

@@ -492,7 +492,6 @@ func TestImageStoragesListsDisabledAndFullStoragesWithReadScope(t *testing.T) {
 		t.Fatalf("image storages = %+v", payload.Data)
 	}
 
-	// upload-options 仍只表示当前可上传的存储。
 	options := request("images:write", "/api/v1/upload-options")
 	if options.Code != http.StatusOK {
 		t.Fatalf("upload options status = %d, body = %s", options.Code, options.Body.String())
@@ -575,7 +574,6 @@ func TestTagListCountsUsageWithinVisibleImages(t *testing.T) {
 		return result
 	}
 
-	// 管理员统计全部文件；普通用户仍能看到全部标签，但只统计自己的文件
 	if got := counts(admin); len(got) != 3 || got["shared"] != 2 || got["admin-only"] != 2 || got["unused"] != 0 {
 		t.Fatalf("admin tag counts = %v", got)
 	}
@@ -629,7 +627,6 @@ func TestPatchSettingsRejectsInvalidPathTemplateWithFieldProblem(t *testing.T) {
 	}
 }
 
-// 系统设置页把所有改动放进一次 PATCH：任一字段无效时整体回滚，并用 errors[].field 指出是哪一项
 func TestPatchSettingsReportsInvalidFieldAndRollsBack(t *testing.T) {
 	cfg := &config.Config{SqlitePath: filepath.Join(t.TempDir(), "oneimg.db"), SessionSecret: "test-session-secret", ConfigSecret: "test-config-secret-with-enough-bytes"}
 	router, system := setupTestRouter(t, cfg)
@@ -672,7 +669,6 @@ func TestPatchSettingsReportsInvalidFieldAndRollsBack(t *testing.T) {
 		{`{"default_storage":9999}`, "default_storage", "invalid"},
 		{`{"default_storage":` + strconv.Itoa(disabled.Id) + `}`, "default_storage", "storage_disabled"},
 		{`{"cdn_domain":"ftp://cdn.example.com"}`, "cdn_domain", "invalid"},
-		// 有效字段和无效字段放在同一次请求里
 		{`{"seo_title":"Changed","registration_enabled":true,"main_image_quality":-1}`, "main_image_quality", "invalid"},
 		{`{"seo_icp":"x","file_name":"{date}"}`, "file_name", "invalid"},
 	}
@@ -843,7 +839,6 @@ func TestStorageDirectDomainIsPerBucket(t *testing.T) {
 		return payload
 	}
 
-	// 系统默认存储仍是本地存储：直链域名不再要求存储是默认存储。
 	direct := createR2("direct", "img.example.com/")
 	if got := direct.Data.Config["public_domain"]; got != "https://img.example.com" {
 		t.Fatalf("normalized domain = %v", got)
@@ -897,7 +892,6 @@ func TestStorageDirectDomainIsPerBucket(t *testing.T) {
 	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), `"field":"config.public_domain"`) {
 		t.Fatalf("invalid domain status = %d, body = %s", invalid.Code, invalid.Body.String())
 	}
-	// 只改域名不涉及端点，不需要重新提供密钥；清空后改回经 OneImg 访问。
 	if cleared := update(""); cleared.Code != http.StatusOK || strings.Contains(cleared.Body.String(), "public_domain") {
 		t.Fatalf("clear domain status = %d, body = %s", cleared.Code, cleared.Body.String())
 	}

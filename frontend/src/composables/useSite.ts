@@ -2,7 +2,7 @@ import { reactive, readonly } from 'vue'
 import { api, errorMessage } from '@/api/client.ts'
 import { toast } from '@/components/ui/toast'
 
-/** 默认站点名称；管理员在系统设置里改过名称时，品牌区下方仍注明 OneImg */
+/** The default site title. Once an admin changes the title, the brand area and the footer still name OneImg. */
 export const PRODUCT_NAME = 'OneImg'
 
 export interface SiteConfig {
@@ -34,7 +34,6 @@ const setMetaTag = (name: string, content: string) => {
   else tag.removeAttribute('content')
 }
 
-// 设置了网站图标时替换默认的 OneImg Logo，清空后换回来
 const defaultFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.getAttribute('href') ?? ''
 const applyFavicon = (value: string) => {
   const href = value || defaultFavicon
@@ -84,7 +83,7 @@ export const loadSiteConfig = () => {
   return loading
 }
 
-/** 系统设置保存站点信息后立即更新标题、描述和图标，不用刷新页面 */
+/** Applies saved settings to the page without a reload. */
 export const applySiteConfig = (patch: Partial<SiteConfig>) => {
   Object.assign(site, patch)
   if (!site.title.trim()) site.title = PRODUCT_NAME

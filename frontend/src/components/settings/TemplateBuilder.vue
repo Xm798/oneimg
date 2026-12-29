@@ -3,10 +3,9 @@ import { computed, nextTick, ref } from 'vue'
 import { UiButton, UiInput, UiMenu, UiMenuItem } from '@/components/ui'
 import { fixTemplate, joinTokens, TEMPLATE_MENU, TEMPLATE_VARS, tokenize, validateTemplate, type TemplateIssue, type TemplateKind, type TemplateToken } from './template'
 
-// 存储路径 / 文件名拼装器：从菜单选变量或加固定文字，也可以切到直接编辑，两边同步
 const props = defineProps<{
   kind: TemplateKind
-  /** 输入框和拼装区的 id 前缀 */
+  /** Id prefix of the fields. */
   id: string
 }>()
 const model = defineModel<string>({ required: true })
@@ -23,7 +22,7 @@ const tokens = computed(() => {
   if (isPath.value) while (list[0]?.t === 'sep') list.shift()
   return list
 })
-// 路径开头的 uploads 显示为锁定：本地存储始终放在 uploads 下，保留这一级让各存储目录一致
+// A leading uploads is locked: local storage always stores under uploads, and keeping it gives every storage the same layout.
 const locked = (index: number) => {
   const token = tokens.value[0]
   return isPath.value && index === 0 && token?.t === 'text' && token.v === 'uploads'
@@ -36,7 +35,7 @@ const emitTokens = (list: TemplateToken[]) => {
 }
 const removeAt = (index: number) => {
   const list = [...tokens.value]
-  // 同时去掉相邻的 /
+  // Removes an adjacent separator along with the token.
   if (isPath.value) {
     const neighbor = list[index - 1]?.t === 'sep' ? index - 1 : list[index + 1]?.t === 'sep' ? index + 1 : -1
     list.splice(index, 1)
@@ -51,7 +50,7 @@ const sanitize = (value: string) => {
   note.value = out !== trimmed ? `固定文字只能用字母、数字、${isPath.value ? '' : '.、'}- 和 _，已自动处理` : ''
   return out
 }
-// 编辑框在 v-for 里，按 id 查找
+// The editor sits inside v-for, so it is looked up by id instead of a ref.
 const focusEditor = () => nextTick(() => document.getElementById(`${props.id}-edit`)?.focus())
 const startEdit = (index: number) => {
   const token = tokens.value[index]
@@ -98,7 +97,7 @@ const fixableCount = computed(() => issues.value.filter(issue => issue.fix && is
 const applyFix = (issue: TemplateIssue) => { if (issue.fix) model.value = issue.fix(model.value) }
 const fixAll = () => { model.value = fixTemplate(model.value, props.kind) }
 const variableKnown = (key: string) => !!TEMPLATE_VARS[key]
-// 插值里不能直接写 `{${key}}`，会和 }} 冲突
+// Written inline in the template, the closing braces would end the interpolation.
 const braced = (key: string) => `{${key}}`
 const textValid = (value: string) => (isPath.value ? /^[A-Za-z0-9_.-]+$/ : /^[^\\/:"'<>|?*\s]+$/).test(value) && !(isPath.value && (value === '.' || value === '..'))
 const menu = computed(() => TEMPLATE_MENU[props.kind])

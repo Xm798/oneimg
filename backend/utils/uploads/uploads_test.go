@@ -198,7 +198,6 @@ func TestThumbnailWriteFailureLogsErrorAndKeepsMainUpload(t *testing.T) {
 		t.Fatalf("thumbnail failure log leaked credential: %q", logged)
 	}
 
-	// Verify ErrOutcomeUncertain still logs uncertain warning without duplicate generic error.
 	logBuf.Reset()
 	processed.Body = bytes.NewReader([]byte("main-body"))
 	uncertainStore := stubStore{

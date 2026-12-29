@@ -4,7 +4,7 @@ import { copyWithToast } from '@/composables/useCopy'
 
 const props = withDefaults(defineProps<{
   value: string
-  /** 输入框的无障碍名称，也用于复制成功的提示 */
+  /** Accessible name of the input, also used in the copy message. */
   label?: string
 }>(), { label: '链接' })
 

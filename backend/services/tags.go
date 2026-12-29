@@ -42,13 +42,13 @@ func (s *TagService) List() ([]models.Tags, error) {
 	return items, err
 }
 
-// TagUsage 是标签及其在当前用户可见文件中的使用次数。
 type TagUsage struct {
 	Tag   models.Tags
 	Count int64
 }
 
-// ListWithUsage 返回全部标签，并按可见范围统计使用次数：管理员统计全部文件，其他用户只统计自己的文件。
+// ListWithUsage returns every tag, but counts only files that user can see: all
+// files for an admin, their own for anyone else.
 func (s *TagService) ListWithUsage(user models.User) ([]TagUsage, error) {
 	tags, err := s.List()
 	if err != nil {

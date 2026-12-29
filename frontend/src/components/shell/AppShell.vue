@@ -10,7 +10,6 @@ import GlobalUploadInput from './GlobalUploadInput.vue'
 import SiteFooter from './SiteFooter.vue'
 import UserMenu from './UserMenu.vue'
 
-// 登录后的应用外壳：桌面端左侧栏 + 内容面板，手机端（900px 以下）改为底部标签栏
 const route = useRoute()
 const { user, mustChangePassword } = useSession()
 const { isDark, toggleTheme } = useTheme()
@@ -23,10 +22,9 @@ const account = navItem('Account')
 const isActive = (item: NavItem) => route.path === item.path || route.path.startsWith(`${item.path}/`)
 const inAdmin = computed(() => adminItems.value.some(isActive))
 const onAccount = computed(() => isActive(account))
-// 上传页等自己控制内边距的页面铺满内容面板
 const bleed = computed(() => !!route.meta.bleed)
 
-// 手机底部标签栏：图库、统计、上传（中间）、管理、我的
+// The template adds the admin and account tabs after these.
 const tabs = computed(() => {
   if (mustChangePassword.value) return []
   const byName = (name: string) => workspaceItems.value.find(item => item.name === name)
@@ -45,9 +43,8 @@ const navItemClass = (item: NavItem) => [
 </script>
 
 <template>
-  <!-- flow-root 防止内容面板的外边距折叠到外层，露出页面底色 -->
+  <!-- flow-root keeps the content panel's margin from collapsing through and exposing the page background. -->
   <div class="flow-root min-h-dvh bg-oi-bg text-oi-text">
-    <!-- 桌面端侧栏 -->
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-[236px] flex-col overflow-y-auto px-3 pb-3 pt-3.5 font-oi text-sm max-[1080px]:w-[212px] min-[900px]:flex">
       <AppBrand class="px-2 pb-[18px] pt-1.5" />
 
@@ -109,13 +106,11 @@ const navItemClass = (item: NavItem) => [
       </div>
     </aside>
 
-    <!-- 内容面板；旧页面迁移完成前仍使用页面滚动，不在面板内部滚动 -->
     <div class="min-[900px]:pl-[212px] min-[1081px]:pl-[236px]">
       <main
         :class="bleed && 'overflow-clip'"
         class="flex min-h-dvh min-w-0 flex-col bg-oi-sheet pb-[calc(64px+env(safe-area-inset-bottom))] min-[900px]:m-2 min-[900px]:ml-0 min-[900px]:min-h-[calc(100dvh-16px)] min-[900px]:rounded-oi-lg min-[900px]:border min-[900px]:border-oi-line min-[900px]:pb-0 min-[900px]:shadow-oi"
       >
-        <!-- 手机端：管理页面之间的切换 -->
         <nav
           v-if="inAdmin"
           class="flex flex-none gap-1.5 overflow-x-auto px-4 pt-3 font-oi [scrollbar-width:none] min-[900px]:hidden"
@@ -142,7 +137,6 @@ const navItemClass = (item: NavItem) => [
       </main>
     </div>
 
-    <!-- 手机端底部标签栏 -->
     <nav
       class="fixed inset-x-0 bottom-0 z-[80] flex h-[calc(62px+env(safe-area-inset-bottom))] border-t border-oi-line bg-[color-mix(in_srgb,var(--oi-sheet)_86%,transparent)] px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 font-oi backdrop-blur-[16px] backdrop-saturate-[1.4] min-[900px]:hidden"
       aria-label="主导航"

@@ -6,17 +6,16 @@ import { formatCount } from '@/utils/format'
 const props = defineProps<{
   points: TrendPoint[]
   period: TrendPeriod
-  /** 重新读取时保留上一次的图形，只降低不透明度 */
+  /** Dims the previous chart while new data loads. */
   loading?: boolean
-  /** 以表格显示同一组数据 */
+  /** Shows the same data as a table. */
   table?: boolean
 }>()
 
-/* ---------- 刻度 ---------- */
 const PLOT_HEIGHT = 168
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 
-// 步长取 1、2、5 × 10ⁿ（至少为 1），最多四格覆盖最大值
+// Steps are 1, 2 or 5 × 10ⁿ and at least 1, with up to four intervals covering the maximum.
 const scale = computed(() => {
   const max = Math.max(0, ...props.points.map(point => point.count))
   if (!max) return { top: 4, ticks: [0, 2, 4] }
@@ -37,7 +36,6 @@ const bars = computed(() => props.points.map(point => {
   return { image, video, height: image + video + (image && video ? 2 : 0) }
 }))
 
-/* ---------- 时间标签 ---------- */
 const CURRENT: Record<TrendPeriod, string> = { day: '今天', week: '本周', month: '本月', year: '今年' }
 
 const parse = (value: string) => {
@@ -67,7 +65,7 @@ const longLabel = (point: TrendPoint, index: number) => {
   return index === props.points.length - 1 ? `${text}（${CURRENT[props.period]}）` : text
 }
 
-// 横轴只标首、中、尾，数量少时全部标出
+// Labels the first, middle and last point, or every point when there are few.
 const axisLabels = computed(() => {
   const count = props.points.length
   if (!count) return []
@@ -82,7 +80,6 @@ const axisLabelStyle = (index: number) => {
   return { left: `${left}%`, transform: 'translateX(-50%)' }
 }
 
-/* ---------- 悬停与键盘 ---------- */
 const active = ref<number | null>(null)
 const plot = ref<HTMLElement | null>(null)
 watch(() => [props.points, props.period], () => { active.value = null })
@@ -107,7 +104,7 @@ const onKeydown = (event: KeyboardEvent) => {
 }
 
 const activePoint = computed(() => (active.value == null ? null : props.points[active.value] ?? null))
-// 提示框放在当前柱子旁边，不遮住它
+// Placed on the side with more room, clear of the active bar.
 const tooltipStyle = computed(() => {
   if (active.value == null) return {}
   const count = props.points.length
@@ -147,7 +144,6 @@ const tableRows = computed(() => props.points.map((point, index) => ({ point, la
   </div>
 
   <div v-else class="relative pl-9 transition-opacity duration-150" :class="loading && points.length ? 'opacity-50' : ''">
-    <!-- 刻度与网格线 -->
     <div class="relative" :style="{ height: `${PLOT_HEIGHT}px` }" aria-hidden="true">
       <div
         v-for="tick in scale.ticks"
@@ -159,7 +155,7 @@ const tableRows = computed(() => props.points.map((point, index) => ({ point, la
       </div>
     </div>
 
-    <!-- 柱子：整列都是命中区域 -->
+    <!-- The full column height reacts to the pointer, not just the bar. -->
     <div
       ref="plot"
       class="absolute inset-y-0 left-9 right-0 flex touch-pan-y items-end rounded-[6px] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-oi-ring"

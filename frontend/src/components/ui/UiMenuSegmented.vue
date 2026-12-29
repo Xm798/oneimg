@@ -8,7 +8,7 @@ const model = defineModel<string>()
 </script>
 
 <template>
-  <!-- 菜单里的单选分段控件，如头像菜单的主题三选一；选择后菜单保持打开。组本身请传 aria-label -->
+  <!-- Selecting an option leaves the menu open. Requires an aria-label on the group. -->
   <div class="px-1.5 pb-1.5 pt-0.5">
     <DropdownMenuRadioGroup v-model="model" class="flex gap-0.5 rounded-[10px] border border-oi-line bg-oi-panel p-[3px]">
       <DropdownMenuRadioItem

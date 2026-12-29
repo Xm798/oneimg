@@ -76,7 +76,6 @@ func TestMigratePublicImageDomainMovesToDefaultDirectStorage(t *testing.T) {
 		t.Fatalf("legacy domain = %q, want cleared", got)
 	}
 
-	// 清空旧字段后再次启动不会覆盖用户之后在存储里的修改。
 	if err := db.Model(&migrated).Select("Config").Updates(models.Buckets{Config: map[string]any{"r2_bucket": "media"}}).Error; err != nil {
 		t.Fatalf("clear bucket domain: %v", err)
 	}

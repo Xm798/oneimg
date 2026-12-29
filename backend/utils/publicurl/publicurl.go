@@ -36,10 +36,11 @@ func NormalizeDomain(value string) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
-// ConfigKey 是 S3/R2 存储配置里的直链域名字段。域名属于存储本身，与系统默认存储无关。
+// ConfigKey is the direct-link domain in an S3/R2 bucket config. It applies to that
+// bucket whether or not it is the default storage.
 const ConfigKey = "public_domain"
 
-// BucketDomain 返回存储配置的直链域名；不支持直链的类型或格式错误时返回空字符串。
+// BucketDomain returns "" for storage types without direct links and for a malformed domain.
 func BucketDomain(bucket models.Buckets) string {
 	if !SupportsStorage(bucket.Type) {
 		return ""
@@ -52,7 +53,8 @@ func BucketDomain(bucket models.Buckets) string {
 	return domain
 }
 
-// BuildForStorage 为 S3/R2 文件拼接所在存储的直链域名；域名为空或其他存储类型时返回经 OneImg 的路径。
+// BuildForStorage returns a direct link for S3/R2 files. Without a valid domain, and
+// for other storage types, it returns the path that OneImg proxies.
 func BuildForStorage(storage string, domain string, imagePath string) string {
 	path := EncodeMediaPath(imagePath)
 	if !SupportsStorage(storage) || path == "" || isAbsoluteURL(path) {

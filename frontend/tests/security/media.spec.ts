@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 
 const injected = (page: Page) => page.evaluate(() => (window as unknown as { previewInjected: number }).previewInjected)
 
-// 历史文件名、标签名里的 HTML 只能按文本显示，下载文件名不能带路径或引号
+// HTML in file and tag names from older versions.
 const expectInert = async (page: Page, scope: Locator) => {
   expect(await scope.locator('script, iframe, [onclick], [onerror], [onload]').count()).toBe(0)
   expect(await injected(page)).toBe(0)
@@ -29,7 +29,6 @@ test('historical metadata stays data in the gallery inspector and viewer', async
   await expect(inspector).toContainText('photo"><img src=x onerror="window.previewInjected=1">.png')
   await expect(inspector).toContainText('t"><img src=x onerror="window.previewInjected=1">')
   await expectInert(page, inspector)
-  // 链接里的引号被编码，HTML 格式里的文件名被转义
   expect(await inspector.getByRole('textbox', { name: 'URL 链接' }).inputValue()).toContain('legacy%22')
   expect(await inspector.getByRole('textbox', { name: 'HTML 链接' }).inputValue()).toContain('alt="photo&quot;&gt;&lt;img')
   await expectSafeDownload(page, inspector.getByRole('link', { name: '下载' }))

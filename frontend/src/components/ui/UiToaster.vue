@@ -8,14 +8,14 @@ const icons: Record<ToastType, string> = {
   info: 'ri-information-fill text-oi-btn-ink',
 }
 
-// 等退出动画结束再移除
+// Waits for the exit animation (oi-toast-out).
 const onOpenChange = (id: number, open: boolean) => {
   if (!open) setTimeout(() => removeToast(id), 200)
 }
 </script>
 
 <template>
-  <!-- 整个应用只挂载一次 -->
+  <!-- Mounted once, in App.vue. -->
   <ToastProvider label="通知" swipe-direction="up">
     <ToastRoot
       v-for="item in toastState.items"

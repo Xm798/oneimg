@@ -15,7 +15,7 @@ import (
 
 var ErrSettingsValidation = errors.New("invalid settings value")
 
-// SettingsFieldError 描述单个设置字段校验失败的原因，可用 errors.Is 匹配 ErrSettingsValidation。
+// SettingsFieldError matches ErrSettingsValidation in errors.Is.
 type SettingsFieldError struct {
 	Field   string
 	Message string
@@ -145,7 +145,8 @@ func (s *SettingsService) Update(input SettingsPatch) (models.Settings, error) {
 			}
 			updates["skip_compress_formats"] = value
 		}
-		// 只校验发生变化的模板：升级前保存的旧值即使不合规，也不阻止保存其他设置。
+		// Only a changed template is validated: an invalid one saved by an older
+		// version must not block changes to other settings.
 		if input.DefaultPath != nil {
 			value := strings.TrimSpace(*input.DefaultPath)
 			if value != result.DefaultPath {

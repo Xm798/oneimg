@@ -1,4 +1,4 @@
-/** 用户在系统弹窗里取消、超时或换了设备时不提示错误 */
+/** Cancelling or timing out in the system prompt is not reported as an error. */
 export const isPasskeyCancellation = (error: unknown) => {
   const value = error as { name?: string; code?: string; cause?: { name?: string } } | null
   const name = value?.cause?.name || value?.name
@@ -30,7 +30,7 @@ export const usernameError = (value: string) => {
   return length < 3 || length > 50 ? '用户名需要 3–50 个字符' : ''
 }
 
-/** 后端按字节计算密码长度（中文等字符占 3 个字节） */
+/** Mirrors the backend limit, which counts UTF-8 bytes (3 for a Chinese character). */
 export const passwordError = (value: string) => {
   if (!value) return '请填写密码'
   const bytes = new TextEncoder().encode(value).length

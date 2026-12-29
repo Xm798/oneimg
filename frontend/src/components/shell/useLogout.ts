@@ -12,7 +12,6 @@ export const useLogout = () => {
 
   const logout = async () => {
     if (pending.value) return
-    // 退出后上传队列会清空
     if (hasPendingUploads() && !await confirm({
       title: '退出登录？',
       description: '待上传列表里还有文件，退出后会清空，正在上传的文件可能没有保存。',

@@ -9,7 +9,6 @@ import { readChoice, writeStorage } from '@/utils/storage'
 
 const { isAdmin } = useSession()
 
-/* ---------- 概览、格式和大小分布 ---------- */
 const stats = ref<DashboardStats | null>(null)
 const statsError = ref('')
 const loadStats = async () => {
@@ -32,7 +31,7 @@ const tiles = computed(() => {
   ]
 })
 
-// 与后端 models.VideoSQL 一致：只有这两种 MIME 算视频
+// Mirrors models.VideoSQL.
 const VIDEO_TYPES = ['video/mp4', 'video/webm']
 const FORMAT_NAMES: Record<string, string> = {
   'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/gif': 'GIF', 'image/webp': 'WebP', 'image/svg+xml': 'SVG',
@@ -74,7 +73,6 @@ const sizes = computed(() => {
 const hasFiles = computed(() => !!stats.value && stats.value.total_images + stats.value.total_videos > 0)
 const percent = (value: number) => (value > 0 && value < 1 ? '< 1%' : `${Math.round(value)}%`)
 
-/* ---------- 上传趋势 ---------- */
 const PERIOD_KEY = 'stats-period'
 const PERIODS: { value: TrendPeriod; label: string; range: string }[] = [
   { value: 'day', label: '日', range: '最近 30 天' },
@@ -127,7 +125,6 @@ onMounted(() => {
 
     <UiLoadError v-if="statsError" :message="`读取统计数据失败：${statsError}`" @retry="loadStats" />
 
-    <!-- 概览 -->
     <section class="mb-4 grid grid-cols-4 gap-3 max-[1280px]:grid-cols-2 max-[900px]:gap-2" aria-label="概览">
       <div v-for="tile in tiles" :key="tile.key" class="rounded-oi-lg border border-oi-line bg-oi-raised px-[18px] py-4 max-[900px]:p-3.5">
         <p class="flex items-center gap-1.5 text-[12.5px] text-oi-muted"><i :class="[tile.icon, 'text-[15px]']" aria-hidden="true" />{{ tile.label }}</p>
@@ -138,7 +135,6 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 上传趋势 -->
     <section class="mb-4 rounded-oi-lg border border-oi-line bg-oi-raised" aria-labelledby="stats-trend-title">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-oi-line px-[18px] py-3.5">
         <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -174,7 +170,6 @@ onMounted(() => {
     </section>
 
     <div class="grid grid-cols-[1.6fr_1fr] gap-4 max-[900px]:grid-cols-1">
-      <!-- 格式分布 -->
       <section class="rounded-oi-lg border border-oi-line bg-oi-raised" aria-labelledby="stats-format-title">
         <div class="border-b border-oi-line px-[18px] py-3.5">
           <h2 id="stats-format-title" class="text-sm font-[620] text-oi-ink">格式分布</h2>
@@ -197,7 +192,6 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 大小分布 -->
       <section class="rounded-oi-lg border border-oi-line bg-oi-raised" aria-labelledby="stats-size-title">
         <div class="flex items-baseline justify-between gap-3 border-b border-oi-line px-[18px] py-3.5">
           <h2 id="stats-size-title" class="text-sm font-[620] text-oi-ink">大小分布</h2>

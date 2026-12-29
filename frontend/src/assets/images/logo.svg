@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- OneImg Logo：数字 1 加一个太阳圆点，意为「一张图」 -->
+  <!-- Copied inline in src/components/shell/AppLogo.vue. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#19b072"/>

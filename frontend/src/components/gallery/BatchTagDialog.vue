@@ -5,7 +5,7 @@ import TagPicker from '@/components/tags/TagPicker.vue'
 import { toast, UiButton, UiDialog, UiSegmented } from '@/components/ui'
 import { refreshTags } from '@/composables/useTags'
 
-// 批量添加或移除标签；没有权限的文件跳过（后端接口为 add_tag_ids / remove_tag_ids，没有「替换」）
+// Files the user may not tag are skipped. The API only adds and removes tags; it cannot replace them.
 
 const props = defineProps<{
   images: Image[]

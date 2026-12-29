@@ -8,7 +8,6 @@ import (
 )
 
 func GetSettingsContext(ctx context.Context) (models.Settings, error) {
-	// 获取数据库实例
 	db := database.GetDB()
 	if db == nil {
 		return models.Settings{}, nil

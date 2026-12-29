@@ -4,7 +4,7 @@ import { resolveApiURL } from '@/api/client.ts'
 
 const props = withDefaults(defineProps<{
   name?: string
-  /** 用户信息里的 avatar_url；为空或加载失败时显示首字母 */
+  /** Shows the initial when empty or when loading fails. */
   src?: string | null
   size?: 'sm' | 'lg'
 }>(), {

@@ -12,7 +12,7 @@ const props = defineProps<{
   dirty: (key: SettingsKey) => boolean
 }>()
 
-// 压缩质量用几档预设代替 0–100 的数值；不在预设里的旧值显示为「自定义」
+// Stored values outside the presets are shown as custom.
 const QUALITY_PRESETS = [
   { value: 95, label: '画质优先', hint: '细节保留最多，体积较大。' },
   { value: 85, label: '均衡', hint: '默认，画质和体积兼顾，适合大多数图片。' },
@@ -32,7 +32,7 @@ const qualityHint = computed(() => qualityMode.value === 'custom'
   ? '0–100 的整数，数值越高画质越好、体积越大。'
   : presetFor(props.draft.main_image_quality)?.hint)
 
-// 后端默认值里带 SVG，但新增 SVG 已不允许上传；照常保存，只是不显示
+// The backend default includes SVG although SVG uploads are no longer accepted. The value is saved unchanged but not shown.
 const HIDDEN_SKIP_FORMATS = ['image/svg+xml']
 </script>
 

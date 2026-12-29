@@ -5,7 +5,7 @@ import { toast, UiButton, UiDialog, UiField, UiInput } from '@/components/ui'
 import StorageTypeIcon from './StorageTypeIcon.vue'
 import { domainError, normalizeDomain, REMOTE_TYPES, supportsDirectDomain, TYPE_LABELS } from './storageInfo'
 
-/** 编辑时传入已有存储，添加时为 null */
+/** null adds a new storage. */
 const props = defineProps<{ storage: StorageBucket | null }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [storage: StorageBucket] }>()
@@ -13,7 +13,7 @@ const emit = defineEmits<{ saved: [storage: StorageBucket] }>()
 interface FieldDef {
   key: string
   label: string
-  /** 后端加密保存，响应里只返回 <key>_configured */
+  /** Stored encrypted; responses only carry <key>_configured. */
   secret?: boolean
   optional?: boolean
   wide?: boolean

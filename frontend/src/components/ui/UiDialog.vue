@@ -6,11 +6,11 @@ import UiButton from './UiButton.vue'
 const props = withDefaults(defineProps<{
   title: string
   description?: string
-  /** 标题左侧的 Remix Icon 类名 */
+  /** Remix Icon class. */
   icon?: string
   tone?: 'default' | 'danger'
   wide?: boolean
-  /** 右上角显示关闭按钮；Esc 和点遮罩始终可以关闭 */
+  /** Esc and a click on the overlay close the dialog either way. */
   closeButton?: boolean
   /** Places the dialog above the full-screen viewer (z-180) and below toasts (z-200) */
   elevated?: boolean
@@ -60,7 +60,7 @@ const close = () => { open.value = false }
           <slot name="footer" :close="close" />
         </div>
         <div v-else class="pb-5" />
-        <!-- 放在最后，打开弹窗时焦点先落到内容里的第一个输入项 -->
+        <!-- Comes last so that opening the dialog focuses the first field of the content. -->
         <DialogClose v-if="closeButton" as-child>
           <UiButton variant="ghost" size="sm" icon aria-label="关闭" class="absolute right-3.5 top-3.5"><i class="ri-close-line" /></UiButton>
         </DialogClose>

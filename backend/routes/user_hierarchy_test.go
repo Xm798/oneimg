@@ -130,7 +130,6 @@ func (e *hierarchyEnv) do(token, method, path, body string) hierarchyResponse {
 	return hierarchyResponse{status: recorder.Code, code: problem.Code, body: recorder.Body.String()}
 }
 
-// op runs a named user-management operation by actor against target.
 func (e *hierarchyEnv) op(actor, op, target string) hierarchyResponse {
 	e.t.Helper()
 	token := e.token(actor)

@@ -2,7 +2,7 @@
 import { computed, ref, useAttrs } from 'vue'
 import UiInput from './UiInput.vue'
 
-// class / style 放在外层，其余属性（id、autocomplete、placeholder…）给输入框
+// class and style go to the wrapper, all other attributes to the input.
 defineOptions({ inheritAttrs: false })
 const attrs = useAttrs()
 const inputAttrs = computed(() => {
@@ -11,7 +11,6 @@ const inputAttrs = computed(() => {
 })
 withDefaults(defineProps<{
   invalid?: boolean
-  /** 显示「显示 / 隐藏密码」按钮 */
   revealable?: boolean
 }>(), { invalid: false, revealable: true })
 

@@ -8,7 +8,6 @@ const interceptUpload = (page: Page, fulfil: (route: Route) => Promise<void>) =>
   page.route(url => url.pathname === '/api/v1/images', route => route.request().method() === 'POST' ? fulfil(route) : route.fallback())
 
 const uploadOne = async (page: Page) => {
-  // 上传选项决定允许的类型，加载完之前加入的文件会被前端拒绝
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/upload-options'), page.goto('/upload')])
   await page.locator('input[type="file"]').setInputFiles({ name: 'probe.png', mimeType: 'image/png', buffer: PNG })
   const row = page.locator('li.upload-row', { hasText: 'probe.png' })

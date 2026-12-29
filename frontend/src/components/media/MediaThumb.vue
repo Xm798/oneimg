@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { safeMediaURL } from '@/utils/media'
 
 const props = defineProps<{
-  /** 缩略图或原图地址；本地预览可以传 blob: 地址 */
+  /** Accepts blob: URLs for local previews. */
   src?: string
   alt: string
   video?: boolean
@@ -15,7 +15,6 @@ watch(url, () => { failed.value = false })
 </script>
 
 <template>
-  <!-- 缩略图：视频没有封面时显示图标，图片加载失败时显示失败状态 -->
   <span
     v-if="failed || !url || video"
     class="grid place-items-center overflow-hidden bg-oi-panel text-oi-faint"

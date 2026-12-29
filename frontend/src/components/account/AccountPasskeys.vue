@@ -12,16 +12,14 @@ const MAX_PASSKEYS = 10
 const props = defineProps<{
   passkeys: PasskeyRecord[]
   loading: boolean
-  /** 浏览器和服务器都支持 */
+  /** Supported by both the browser and the server. */
   available: boolean
-  /** 不可用的原因 */
   unavailableReason: string
 }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const full = computed(() => props.passkeys.length >= MAX_PASSKEYS)
 
-/* ---------- 添加 ---------- */
 const form = reactive({ name: '', password: '' })
 const addErrors = reactive<Record<string, string>>({})
 const adding = ref(false)
@@ -52,7 +50,6 @@ const add = async () => {
   }
 }
 
-/* ---------- 重命名 ---------- */
 const editingId = ref<number | null>(null)
 const editingName = ref('')
 const busyId = ref<number | null>(null)
@@ -82,7 +79,6 @@ const rename = async (item: PasskeyRecord) => {
   }
 }
 
-/* ---------- 删除：需要当前密码 ---------- */
 const deletingId = ref<number | null>(null)
 const deletePassword = ref('')
 const deleteError = ref('')

@@ -138,7 +138,6 @@ func (s *StatsService) Dashboard(user models.User) (DashboardStats, error) {
 	return result, nil
 }
 
-// Images returns an image service sharing the same database transaction scope.
 func (s *StatsService) Images() *ImageService { return NewImageService(s.db) }
 
 func (s *StatsService) ImageTrend(user models.User, period string) ([]TrendPoint, error) {

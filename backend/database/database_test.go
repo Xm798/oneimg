@@ -65,7 +65,7 @@ func TestInitDBAddsTagIndexWithoutRebuildingLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 旧版本的关联表只有 (image_id, tag_id) 主键
+	// The table of older releases has no index on tag_id.
 	if err := legacy.Exec("CREATE TABLE image_to_tags (image_id integer, tag_id integer, PRIMARY KEY (image_id, tag_id))").Error; err != nil {
 		t.Fatal(err)
 	}

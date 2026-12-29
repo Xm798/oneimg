@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// tagUsageDTO 在标签基础字段之外附带当前用户可见文件中的使用次数
 type tagUsageDTO struct {
 	ID    int    `json:"id"`
 	Name  string `json:"name"`

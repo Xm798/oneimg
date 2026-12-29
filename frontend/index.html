@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OneImg</title>
     <link rel="icon" href="/src/assets/images/logo.svg" type="image/svg+xml">
-    <!-- 主题初始化脚本 - 防止白色闪烁 -->
+    <!-- Runs before the first paint so dark mode does not flash white. Same key and values as src/composables/useTheme.ts. -->
     <script>
         (function() {
             const storageKey = 'theme-preference'
@@ -14,7 +14,6 @@
             const useDarkTheme = theme === 'dark'
                 || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 
-            // 立即应用主题（在页面渲染前添加 dark 类）
             if (useDarkTheme) {
                 document.documentElement.classList.add('dark')
             }

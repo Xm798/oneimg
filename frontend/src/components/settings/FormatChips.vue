@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-// 可切换的格式标签；options 之外已有的值也显示出来，可以移除，避免保存时被悄悄丢掉
+// Values outside the options are shown as removable chips, so that saving does not drop them unnoticed.
 const props = defineProps<{
   options: readonly string[]
-  /** 组的无障碍名称 */
+  /** Accessible name of the group. */
   label: string
-  /** 至少保留一项（只算显示出来的） */
+  /** Keeps at least one visible value; hidden ones do not count. */
   keepOne?: boolean
-  /** 保留但不显示的值，如已不能上传的格式 */
+  /** Values kept in the model but not shown. */
   hidden?: readonly string[]
 }>()
 const model = defineModel<string[]>({ required: true })

@@ -1,17 +1,15 @@
 <script setup lang="ts">
-// 一行设置：左侧名称和说明，右侧控件；stack 时控件放在下方。900px 以下改为上下排列（compact 的开关仍在右侧）
 withDefaults(defineProps<{
   title?: string
   description?: string
-  /** 关联控件的 id，点击名称时聚焦 */
+  /** Id of the labelled control. */
   for?: string
-  /** 控件放在说明下方，适合选择卡片、文本框 */
+  /** Places the control below the description at every width. */
   stack?: boolean
-  /** 暂不生效：名称和控件变淡，不能操作 */
+  /** Dims the row and makes the control inert. */
   disabled?: boolean
-  /** 有未保存的更改 */
   dirty?: boolean
-  /** 控件很窄（如开关），说明文字占满剩余宽度 */
+  /** For narrow controls such as switches, which stay on the right below 900px too. */
   compact?: boolean
 }>(), { stack: false, disabled: false, dirty: false, compact: false })
 </script>

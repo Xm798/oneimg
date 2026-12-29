@@ -7,7 +7,7 @@ import { fileVideoMime } from '@/utils/media'
 import { formatBytes } from '@/utils/format'
 import { readStorage, writeStorage } from '@/utils/storage'
 
-// 上传队列是全局状态：切换页面不会丢失，退出登录或换账号时清空
+// The queue is module state: it survives page changes and is cleared on logout or a change of account.
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'failed'
 
@@ -16,16 +16,16 @@ export interface UploadItem {
   name: string
   size: number
   kind: 'image' | 'video'
-  /** 本地文件；从 URL 导入的条目没有 */
+  /** Missing for URL imports, rejected files and finished uploads. */
   file?: File
-  /** 图片的本地预览地址（object URL） */
+  /** Object URL, revoked when the item leaves the list or its upload finishes. */
   previewUrl: string
   status: UploadStatus
   progress: number
-  /** 服务器还在处理（文件已发送完） */
+  /** The file has been sent and the server is still working on it. */
   processing: boolean
   error: string
-  /** 只有服务器返回的失败可以重试；格式、大小不符合要求的不能 */
+  /** Set after a failed upload; files rejected for their type or size and URL imports cannot be retried. */
   retryable: boolean
   duplicate: boolean
   image?: Image
@@ -48,7 +48,6 @@ const options = reactive({
   videoEnabled: false,
   maxImageSize: 10 * 1024 * 1024,
   maxVideoSize: 100 * 1024 * 1024,
-  /** 实际允许的图片与视频 MIME 类型 */
   allowedTypes: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as string[],
   maxFiles: DEFAULT_MAX_FILES,
   defaultStorage: 0,
@@ -59,11 +58,10 @@ const items = ref<UploadItem[]>([])
 const bucketId = ref(Number(readStorage(BUCKET_KEY)) || 0)
 const tagIds = ref<number[]>([])
 const autoStart = ref(readStorage(AUTO_START_KEY) === '1')
-/** 每完成一批加一，页面据此刷新最近上传 */
+/** Pages watch this counter to refresh the recent uploads. */
 const completedBatches = ref(0)
 
 watch(bucketId, value => { if (value) writeStorage(BUCKET_KEY, String(value)) })
-// 标签被删除后，从上传标签里去掉
 const { tags: allTags, loaded: tagsLoaded } = useTags()
 watch(allTags, list => {
   if (!tagsLoaded.value) return
@@ -80,7 +78,7 @@ const uploading = computed(() => items.value.filter(item => item.status === 'upl
 const busy = computed(() => uploading.value.length > 0)
 export const hasPendingUploads = () => items.value.some(item => item.status === 'queued' || item.status === 'uploading')
 
-/** 选中的存储不可用（停用、已满、失去授权）时回到默认存储 */
+/** Falls back to the default storage when the selected one is disabled, full or no longer granted. */
 const ensureBucket = () => {
   const ids = options.storages.map(storage => storage.id)
   if (ids.includes(bucketId.value)) return
@@ -89,7 +87,7 @@ const ensureBucket = () => {
 
 let optionsLoading: Promise<void> | null = null
 
-/** 读取 /upload-options：可用存储、允许的类型和大小上限；force 时重新请求 */
+/** Cached after the first success; force requests the options again. */
 export const loadUploadOptions = (force = false) => {
   if (force) optionsLoading = null
   if (!optionsLoading) {
@@ -143,8 +141,9 @@ const release = (item: UploadItem) => {
 }
 
 /**
- * 把文件加入待上传列表：同一批里重复的文件跳过，超过数量上限的忽略；
- * 格式或大小不符合要求的也列出来，标明原因。开启「添加后立即上传」时直接开始。
+ * Skips files that are already queued or uploading and those beyond the limit.
+ * Files with an unsupported type or size are listed as failed with the reason.
+ * Returns the number of listed files.
  */
 export const addFiles = async (input: FileList | File[]) => {
   const files = [...input]
@@ -201,7 +200,7 @@ const summarize = (batch: UploadItem[]) => {
   else if (succeeded) toast.success(`已上传 ${succeeded} 个文件`)
 }
 
-/** 上传所有待上传的文件；后端一次最多接收 max_files 个，正好是列表上限 */
+/** Sends one request: the queue holds at most max_files items, which is also the server limit per upload. */
 export const startUpload = async () => {
   const batch = queued.value.filter(item => item.file)
   if (!batch.length || busy.value) return
@@ -245,12 +244,11 @@ export const startUpload = async () => {
     const detail = errorMessage(error, '上传失败')
     batch.forEach(item => Object.assign(item, { status: 'failed', processing: false, error: detail, retryable: true }))
     toast.error(`上传失败：${detail}`)
-    // 整批被拒绝时可能是存储刚被停用、已满或失去授权，刷新可选存储
+    // The storage may have just been disabled, filled up or revoked.
     if (error instanceof ApiError) refreshUploadOptions()
   }
 }
 
-/** 从 URL 导入图片：直接请求服务器，结果显示在同一个列表里 */
 export const importFromUrl = async (url: string) => {
   const currentGeneration = generation
   const name = (() => {
@@ -278,7 +276,6 @@ export const importFromUrl = async (url: string) => {
   }
 }
 
-/** 服务器返回失败的文件放回待上传列表 */
 export const retryItem = (item: UploadItem) => {
   if (!item.retryable || !item.file || busy.value) return
   if (queued.value.length >= options.maxFiles) {
@@ -294,7 +291,7 @@ export const removeItem = (item: UploadItem) => {
   items.value = items.value.filter(candidate => candidate.id !== item.id)
 }
 
-/** 清空列表；只移除列表，不删除已上传的文件，正在上传的保留 */
+/** Keeps items that are still uploading. Uploaded files stay on the server. */
 export const clearItems = () => {
   items.value.filter(item => item.status !== 'uploading').forEach(release)
   items.value = items.value.filter(item => item.status === 'uploading')
@@ -310,7 +307,6 @@ const reset = () => {
   tagIds.value = []
 }
 
-// 换账号或退出登录后不保留上一个账号的队列和标签选择
 const { user } = useSession()
 watch(() => user.value.id, (value, old) => { if (value !== old) reset() })
 

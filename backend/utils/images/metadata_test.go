@@ -85,7 +85,6 @@ func buildRichEXIFPayload(order binary.ByteOrder, orientation uint16, makeStr, m
 	tiff.Write(makeBytes)
 	tiff.Write(modelBytes)
 	if includeGPS {
-		// Minimal GPS IFD with secret coordinate marker string
 		gpsPayload := []byte("GPS-SECRET-35.6762N-139.6503E\x00")
 		_ = binary.Write(&tiff, order, uint16(1))
 		_ = binary.Write(&tiff, order, uint16(0x001b)) // GPSProcessingMethod
@@ -340,7 +339,6 @@ func TestStripMetadataJPEGStripsSensitiveMetadataAndPreservesICCAndPixels(t *tes
 	iptcSeg := buildJPEGSegment(0xed, []byte("Photoshop 3.0\x00SECRET-IPTC-COPYRIGHT"))
 	adobeSeg := buildJPEGSegment(0xee, []byte("Adobe\x00\x64\x00\x00\x00\x00\x00"))
 	comSeg := buildJPEGSegment(0xfe, []byte("SECRET-JPEG-COMMENT"))
-	// Prepend fill bytes (0xFF 0xFF) before COM segment to verify fill-byte handling.
 	comWithFill := append([]byte{0xff, 0xff}, comSeg...)
 
 	dirty := injectJPEGSegments(baseJPEG, jfifSeg, exifSeg, xmpSeg, iccSeg, mpfSeg, app3Seg, duckySeg, iptcSeg, adobeSeg, comWithFill)
@@ -661,7 +659,6 @@ func TestStripMetadataGIFStaticAndAnimated(t *testing.T) {
 				`<x:xmpmeta xmlns:x="adobe:ns:meta/">SECRET-GIF-XMP-LOCATION</x:xmpmeta>`,
 				tt.adobeMagicTrailer,
 			)
-			// Verify dirty GIF is valid to stdlib decoder before stripping.
 			if _, err := gif.DecodeAll(bytes.NewReader(dirty)); err != nil {
 				t.Fatalf("gif.DecodeAll(dirty) error = %v", err)
 			}
@@ -739,7 +736,6 @@ func TestStripMetadataRejectsMalformedInputsFailClosed(t *testing.T) {
 		})
 	}
 
-	// Malformed TIFF offsets inside APP1 must not panic and must still strip APP1 cleanly.
 	malformedTIFFs := [][]byte{
 		append([]byte("Exif\x00\x00II*\x00"), 0xff, 0xff, 0xff, 0xff),                       // huge IFD0 offset
 		append([]byte("Exif\x00\x00II*\x00\x08\x00\x00\x00"), 0xff, 0xff, 0x12, 0x01),       // huge entry count on truncated buffer

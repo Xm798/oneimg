@@ -4,7 +4,6 @@ import { PRODUCT_NAME, useSite } from '@/composables/useSite'
 import securityImg from '@/assets/images/gongan.png'
 import packageInfo from '../../../package.json'
 
-// 页脚：版权、OneImg 版本（链接到对应 Release）、ICP 和公安备案号
 const site = useSite()
 const year = new Date().getFullYear()
 const version = packageInfo.version

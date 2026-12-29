@@ -26,7 +26,6 @@ type s3Store struct {
 	client     *awss3.Client
 }
 
-// NewS3StoreWithClient wraps an existing *awss3.Client as a Store.
 func NewS3StoreWithClient(bucketType, bucketName string, client *awss3.Client) Store {
 	return &s3Store{
 		bucketType: bucketType,

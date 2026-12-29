@@ -11,7 +11,6 @@ const props = defineProps<{
   dirty: (key: SettingsKey) => boolean
 }>()
 
-// 图标地址打不开时显示占位
 const iconBroken = ref(false)
 watch(() => props.draft.seo_icon, () => { iconBroken.value = false })
 </script>

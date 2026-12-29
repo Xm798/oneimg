@@ -27,7 +27,7 @@ import * as sdk from './generated/sdk.gen'
 
 export type { CreatedPersonalAccessToken, CreateTokenRequest, DashboardStats, FieldProblem, Image, ManagedUser, PersonalAccessToken, Problem, StorageBucket, StorageConfig, StorageConnectionTestRequest, StorageRequest, Tag, TagUsage, TrendPoint, UploadBatch, User } from './generated/types.gen'
 
-/** GET /me/passkeys 的列表项（OpenAPI 里还是通用 DataEnvelope） */
+/** Declared by hand: the OpenAPI response of GET /me/passkeys is a generic DataEnvelope. */
 export interface PasskeyRecord {
   id: number
   name: string
@@ -38,7 +38,7 @@ export interface PasskeyRecord {
 export type ListImagesQuery = NonNullable<ListImagesData['query']>
 export type ListUsersQuery = NonNullable<ListUsersData['query']>
 
-/** 上传趋势的统计粒度：day 为最近 30 天，week 为 12 周，month 为 12 个月，year 为 5 年 */
+/** Covers 30 days, 12 weeks, 12 months or 5 years, respectively. */
 export type TrendPeriod = 'day' | 'week' | 'month' | 'year'
 
 export type Envelope<T> = { data: T; meta?: { pagination?: { page: number; page_size: number; total: number; total_pages: number } } }
@@ -61,7 +61,7 @@ export class ApiError extends Error {
   }
 }
 
-/** 未拿到可用响应。result_unknown：请求已发出但成功响应无法解析，记录可能已创建 */
+/** No usable response. result_unknown: the server reported success with an unreadable body, so the record may exist. */
 export class TransportError extends Error {
   kind: 'network' | 'aborted' | 'result_unknown'
   constructor(kind: TransportError['kind']) {
@@ -105,7 +105,7 @@ export const errorMessage = (error: unknown, fallback: string) => {
   return detail
 }
 
-/** 字段级错误：{ 字段名: 提示 } */
+/** Messages keyed by field name. */
 export const fieldErrors = (error: unknown): Record<string, string> => {
   if (!(error instanceof ApiError)) return {}
   return Object.fromEntries((error.problem?.errors ?? []).map(item => [item.field, item.message]))
@@ -117,7 +117,7 @@ const baseURL = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/$/, '')
 const responseError = (status: number, payload: unknown, retryAfterHeader: string | null) =>
   new ApiError({ status, ...(payload && typeof payload === 'object' ? payload : {}) } as Problem, parseRetryAfter(retryAfterHeader))
 
-/** 接口返回的站内地址（如 avatar_url）加上 API 基础地址 */
+/** Prefixes API paths returned by the server, such as avatar_url, with the API base URL. */
 export const resolveApiURL = (path: string) => (path.startsWith('/api/') ? `${baseURL}${path}` : path)
 
 function csrfToken(): string | undefined {
@@ -195,7 +195,6 @@ export const api = {
   createTag: (name: string) => unwrapData<Tag>(sdk.createTag({ body: { name } })),
   updateTag: (id: number, name: string) => unwrapData<Tag>(sdk.updateTag({ path: { id }, body: { name } })),
   deleteTag: (id: number) => unwrapData<void>(sdk.deleteTag({ path: { id } })),
-  /** 带分页信息的图片列表 */
   listImagesPage: (query: ListImagesQuery) => unwrapEnvelope<Image[]>(sdk.listImages({ query })),
   getImage: (id: number) => unwrapData<Image>(sdk.getImage({ path: { id } })),
   deleteImage: (id: number) => unwrapData<void>(sdk.deleteImage({ path: { id } })),
@@ -210,22 +209,21 @@ export const api = {
   imageStats: (period: TrendPeriod) => unwrapData<TrendPoint[]>(sdk.getImageStats({ query: { period } })),
   listBuckets: () => unwrapData<StorageBucket[]>(sdk.listStorageBuckets()),
   createBucket: (body: StorageRequest) => unwrapData<StorageBucket>(sdk.createStorageBucket({ body })),
-  /** config 只需包含要修改的字段，密钥类字段留空表示不变 */
+  /** config takes only the fields to change; an empty secret keeps the stored one. */
   updateBucket: (id: number, body: StorageRequest) => unwrapData<StorageBucket>(sdk.updateStorageBucket({ path: { id }, body })),
-  /** purgeObjects 为 true 时同时清理未被其他记录引用的远端文件 */
+  /** purgeObjects also deletes the remote files that no other record references. */
   deleteBucket: (id: number, purgeObjects = false) => unwrapData<void>(sdk.deleteStorageBucket({ path: { id }, query: purgeObjects ? { purge_objects: true } : undefined })),
   setBucketDisabled: (id: number, disabled: boolean) => unwrapData<StorageBucket>(disabled ? sdk.disableStorageBucket({ path: { id } }) : sdk.enableStorageBucket({ path: { id } })),
   testBucketConnection: (body: StorageConnectionTestRequest) => unwrapData<{ detail: string }>(sdk.testStorageConnection({ body })),
-  /** 带分页信息的用户列表 */
   listUsersPage: (query: ListUsersQuery) => unwrapEnvelope<ManagedUser[]>(sdk.listUsers({ query })),
   createUser: (body: { username: string; password: string; role: number }) => unwrapData<User>(sdk.createUser({ body: body as CreateUserRequest })),
-  /** 改用户名或角色；改为普通用户时后端会清空功能权限 */
+  /** Changing the role to a plain user clears the permission codes on the server. */
   updateUser: (id: number, body: { username?: string; role?: number }) => unwrapData<User>(sdk.updateUser({ path: { id }, body: body as UpdateUserData['body'] })),
   setUserPermissions: (id: number, body: { codes: string[]; bucket_ids: number[] }) => unwrapData<User>(sdk.updateUserPermissions({ path: { id }, body })),
   resetUserPassword: (id: number) => unwrapData<{ new_password: string }>(sdk.resetUserPassword({ path: { id } })),
   revokeUserPasskeys: (id: number) => unwrapData<void>(sdk.revokeUserPasskeys({ path: { id } })),
   deleteUser: (id: number) => unwrapData<void>(sdk.deleteUser({ path: { id } })),
-  /** 上传后服务器裁成正方形并转为 WebP，返回更新后的用户 */
+  /** The server crops the image to a square and converts it to WebP. */
   updateMyAvatar: (file: File) => unwrapData<User>(sdk.updateMyAvatar({ body: { avatar: file } })),
   deleteMyAvatar: () => unwrapData<User>(sdk.deleteMyAvatar()),
   listPasskeys: () => unwrapData<PasskeyRecord[]>(sdk.listPasskeys()),

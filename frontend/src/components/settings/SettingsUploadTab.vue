@@ -12,9 +12,9 @@ import { DEFAULT_PATH, fillTemplate, isRandomName, objectDir, outputName, PATH_P
 export interface SampleStorage {
   name: string
   type: string
-  /** 直连域名；空表示经 OneImg */
+  /** Direct domain; empty when files go through OneImg. */
   domain: string
-  /** 本地 CDN 链接去掉 /uploads 前缀 */
+  /** Local CDN links leave out the /uploads prefix. */
   stripUploads: boolean
 }
 
@@ -22,12 +22,11 @@ const props = defineProps<{
   draft: SettingsDraft
   errors: Partial<Record<string, string>>
   dirty: (key: SettingsKey) => boolean
-  /** 默认存储，用来计算示例链接 */
+  /** The default storage, used for the sample link. */
   sampleStorage: SampleStorage | null
 }>()
 
-/* ---------- 存储路径：常用方案，其余归为「自定义」 ---------- */
-// 旧安装的默认值是 /uploads/{year}/{moon}，{moon} 等同于 {month}，也算「按年 / 月」
+// Older installations default to /uploads/{year}/{moon}; {moon} equals {month}, so it matches the year / month preset.
 const normalizePath = (value: string) => `/${value.trim().replace(/^\/+|\/+$/g, '').split('{moon}').join('{month}')}`
 const customPath = ref(false)
 const presetKey = computed(() => PATH_PRESETS.find(preset => normalizePath(preset.value) === normalizePath(props.draft.default_path || DEFAULT_PATH))?.key)
@@ -36,10 +35,9 @@ const pickPath = (value: string | null) => {
   customPath.value = value === null
   if (value !== null) props.draft.default_path = value
 }
-// 放弃更改后回到方案选择
+// Discarding the changes leaves the custom mode.
 watch(() => props.dirty('default_path'), dirty => { if (!dirty && presetKey.value) customPath.value = false })
 
-/* ---------- 文件名：随机名 / 原文件名 / 自定义，对应 file_name 和 save_original_name ---------- */
 const lastCustom = ref(isRandomName(props.draft.file_name) ? '{filename}-{year}{month}{day}' : props.draft.file_name)
 const nameMode = computed(() => props.draft.save_original_name ? 'original' : isRandomName(props.draft.file_name) ? 'random' : 'custom')
 const pickName = (mode: string) => {
@@ -54,7 +52,6 @@ const nameModes = computed(() => [
   { key: 'custom', label: '自定义', tag: '', sample: outputName({ keepName: false, nameTemplate: nameMode.value === 'custom' ? props.draft.file_name : lastCustom.value }, 'hero-banner.png', '.webp') },
 ])
 
-/* ---------- 示例 ---------- */
 const samplePath = computed(() => {
   const dir = objectDir(fillTemplate(props.draft.default_path.trim() || DEFAULT_PATH), props.sampleStorage?.type)
   return `/${dir ? `${dir}/` : ''}${outputName({ keepName: props.draft.save_original_name, nameTemplate: props.draft.file_name }, 'hero-banner.png', '.webp')}`
@@ -63,7 +60,7 @@ const sampleLink = computed(() => {
   const storage = props.sampleStorage
   const path = samplePath.value
   if (!storage?.domain) return window.location.origin + path
-  // 本地 CDN 只对 uploads/ 下的文件去掉前缀
+  // The local CDN only maps files under uploads/.
   if (storage.stripUploads) return path.startsWith('/uploads/') ? storage.domain + path.slice('/uploads'.length) : window.location.origin + path
   return storage.domain + path
 })

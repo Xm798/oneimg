@@ -2,9 +2,9 @@
 import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{
-  /** 多行输入 */
+  /** Renders a textarea. */
   multiline?: boolean
-  /** 等宽字体，适合路径、域名、密钥 */
+  /** Monospace, for paths, domains and keys. */
   mono?: boolean
   invalid?: boolean
 }>(), { multiline: false, mono: false, invalid: false })

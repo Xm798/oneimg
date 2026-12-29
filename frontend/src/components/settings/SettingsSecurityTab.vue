@@ -8,7 +8,7 @@ defineProps<{
   draft: SettingsDraft
   errors: Partial<Record<string, string>>
   dirty: (key: SettingsKey) => boolean
-  /** 白名单的生效范围；读不到存储列表时为 null */
+  /** Storages by access mode, as the referer whitelist only covers proxied ones; null when unknown. */
   scope: { proxied: string[]; direct: string[] } | null
 }>()
 </script>

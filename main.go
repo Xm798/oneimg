@@ -1,9 +1,5 @@
 package main
 
-/**
- * 初春图床v3
- * 重构后端，标准化接口，支持更多存储方式
- */
 import (
 	"context"
 	"embed"
@@ -25,8 +21,6 @@ import (
 	"oneimg/backend/utils/shutdown"
 )
 
-// 导入静态资源
-//
 //go:embed frontend/dist/** api/openapi.yaml
 var fs embed.FS
 

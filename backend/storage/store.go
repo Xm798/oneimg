@@ -24,7 +24,6 @@ var ErrUnsupportedStorageType = errors.New("unsupported storage type")
 // only after they have passed the whole object on.
 const UploadTimeout = 10 * time.Minute
 
-// MediaRequest describes a read-only public media fetch against a Store.
 type MediaRequest struct {
 	Key             string
 	Method          string
@@ -55,8 +54,6 @@ type MediaResult struct {
 	Err error
 }
 
-// Store is the unified backend storage interface used across upload, delete,
-// connection testing, and media proxy serving.
 type Store interface {
 	Type() string
 	Create(ctx context.Context, key string, body io.ReadSeeker, contentType string) error
@@ -71,14 +68,12 @@ type Store interface {
 	Close() error
 }
 
-// Factory constructs a Store for a bucket configuration.
 type Factory interface {
 	Open(bucket models.Buckets) (Store, error)
 }
 
 type defaultFactory struct{}
 
-// DefaultFactory opens concrete stores for all supported storage types.
 var DefaultFactory Factory = defaultFactory{}
 
 func (defaultFactory) Open(bucket models.Buckets) (Store, error) {

@@ -12,7 +12,7 @@ const props = defineProps<{
   user: ManagedUser | null
   storages: UserStorage[]
   defaultStorage: number
-  /** 存储列表不完整（当前管理员没有存储权限，只能读到可上传的存储） */
+  /** Without a storage permission, the admin only gets the storages it can upload to. */
   storagesPartial: boolean
   canEditRole: boolean
   canEditPermissions: boolean
@@ -55,7 +55,7 @@ const toggleGroup = (codes: readonly { code: string }[]) => {
   draft.codes = groupAll(codes) ? draft.codes.filter(code => !list.includes(code)) : [...new Set([...draft.codes, ...list])]
 }
 
-// 已授权、但当前列表里没有的存储（列表不完整时）也列出来，避免保存时被悄悄去掉
+// Granted storages missing from a partial list are shown too, so that saving does not drop them unnoticed.
 const storageRows = computed(() => {
   const known = new Set(props.storages.map(storage => storage.id))
   const extra = draft.buckets.filter(id => !known.has(id)).map(id => ({ id, name: `存储 #${id}`, type: '', disabled: false }))
@@ -91,7 +91,7 @@ const save = async () => {
   saving.value = true
   let profileSaved = false
   try {
-    // 先改用户名和角色，再保存权限；两步分开提交，第二步失败时说明第一步已经生效
+    // Two requests: when the second one fails, the message says that the first one has been saved.
     if (Object.keys(profile).length) {
       await api.updateUser(user.id, profile)
       profileSaved = true

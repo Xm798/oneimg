@@ -147,8 +147,9 @@ func (s *ImageService) List(input ImageListQuery) ([]ImageRecord, int64, error) 
 	return records, total, nil
 }
 
-// Storages 返回当前用户可见媒体实际引用的存储名称，供图库展示与筛选；
-// 与上传选项不同，已停用、容量已满或无上传权限的存储同样返回。
+// Storages lists the buckets that the images visible to user are stored in. Unlike
+// the upload options, it includes disabled and full buckets and those that user
+// may not upload to.
 func (s *ImageService) Storages(user models.User) ([]models.Buckets, error) {
 	referenced := s.db.Model(&models.Image{}).Distinct("bucket_id")
 	if user.Role != models.RoleAdmin {

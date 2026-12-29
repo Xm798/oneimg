@@ -16,7 +16,6 @@ import (
 
 type localStore struct{}
 
-// NewLocalStore returns a Store backed by the local filesystem.
 func NewLocalStore() Store {
 	return localStore{}
 }

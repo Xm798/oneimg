@@ -181,7 +181,7 @@ func TestDeleteStorageRejectsInvalidPurgeObjects(t *testing.T) {
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/storage-buckets/2?purge_objects="+raw, nil)
 		c.Params = gin.Params{{Key: "id", Value: "2"}}
-		// 参数校验先于服务调用，空 Server 不会触达存储。
+		// The zero Server has no services, so validation must reject the request first.
 		(&Server{}).deleteStorage(c)
 		if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "invalid_query_parameter") {
 			t.Fatalf("purge_objects=%q => %d %s", raw, recorder.Code, recorder.Body.String())

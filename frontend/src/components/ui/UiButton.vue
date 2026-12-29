@@ -7,7 +7,7 @@ type Variant = 'default' | 'primary' | 'accent' | 'ghost' | 'danger' | 'danger-s
 const props = withDefaults(defineProps<{
   variant?: Variant
   size?: 'md' | 'sm'
-  /** 只有图标的方形按钮，需要同时提供 aria-label */
+  /** Square, for a lone icon; requires an aria-label. */
   icon?: boolean
   as?: string
   asChild?: boolean

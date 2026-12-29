@@ -50,14 +50,13 @@ func dialAddress(host string, port int) string {
 	return net.JoinHostPort(trimmed, strconv.Itoa(port))
 }
 
-// FTPConfig FTP 配置结构体
 type FTPConfig struct {
 	Context  context.Context // Optional request lifetime for control and data connections.
-	Host     string          // FTP服务器地址（如 192.168.1.100）
-	Port     int             // FTP端口（默认21）
-	User     string          // 用户名
-	Password string          // 密码
-	Timeout  int             // 连接超时时间（秒，默认5）
+	Host     string
+	Port     int // 0 means 21.
+	User     string
+	Password string
+	Timeout  int // Dial timeout in seconds; 0 means 5.
 }
 
 // FTP has no atomic create-if-absent. Fail closed when listing cannot establish absence.
@@ -99,7 +98,6 @@ func (f *FTPUtil) UploadCreate(ctx context.Context, rawPath string, body io.Read
 	return nil
 }
 
-// FTPUtil FTP工具类
 type FTPUtil struct {
 	config      FTPConfig
 	ctxMu       sync.Mutex
@@ -111,7 +109,6 @@ type FTPUtil struct {
 	knownDirs map[string]bool
 }
 
-// NewFTPUtil 初始化FTP工具类
 func NewFTPUtil(config FTPConfig) *FTPUtil {
 	if config.Port == 0 {
 		config.Port = 21
@@ -161,7 +158,7 @@ func (f *FTPUtil) WatchControl(ctx context.Context) func() {
 	}
 }
 
-// GetClient 获取FTP客户端连接（复用已有连接，断开则重连）
+// GetClient reuses the control connection while it answers NOOP and redials otherwise.
 func (f *FTPUtil) GetClient() (*ftp.ServerConn, error) {
 	dialCtx := f.currentContext()
 	if err := dialCtx.Err(); err != nil {
@@ -471,7 +468,6 @@ func (l dirListing) contains(name string) (bool, error) {
 	return false, nil
 }
 
-// Close 关闭FTP连接
 func (f *FTPUtil) Close() error {
 	if f.conn != nil {
 		err := f.conn.Quit()
@@ -482,7 +478,6 @@ func (f *FTPUtil) Close() error {
 	return nil
 }
 
-// makeDirRecursive 递归创建FTP目录
 func (f *FTPUtil) makeDirRecursive(client *ftp.ServerConn, dir string) error {
 	if dir == "/" || dir == "." || dir == "" || f.knownDirs[dir] {
 		return nil

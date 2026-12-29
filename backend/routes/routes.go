@@ -23,7 +23,6 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// 设置路由
 func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	cfg := system.Config
 
@@ -40,7 +39,6 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	v1Server := apiV1.NewServer(system.Services)
 	media.RequestID = apiV1.RequestID
 
-	// 基础中间件
 	r.Use(media.AbortTruncated())
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
@@ -49,7 +47,6 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	r.Use(securityHeaders())
 	r.Use(v1Server.OriginProtection())
 
-	// 跨域配置
 	r.Use(cors.New(cors.Config{
 		AllowOriginFunc: func(origin string) bool {
 			return allowedBrowserOrigin(origin, cfg.AppURL)
@@ -150,9 +147,7 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 	r.GET("/api/docs", serveAPIDocs)
 	r.NoMethod(v1Server.MethodNotAllowed)
 
-	// 前端SPA路由与图片代理逻辑集成
 	r.NoRoute(func(c *gin.Context) {
-		// 1. API路径返回404
 		if isAPIPath(c.Request.URL.Path) {
 			v1Server.NotFound(c)
 			return
@@ -161,12 +156,10 @@ func SetupRoutes(frontendFS fs.FS, system *app.System) *gin.Engine {
 			return
 		}
 
-		// 2. 尝试通过图片代理识别图片路径
 		if media.ImageProxy(c) {
 			return
 		}
 
-		// 3. 回退到前端 SPA 页面
 		indexContent, err := fs.ReadFile(distFS, "index.html")
 		if err != nil {
 			log.Printf("spa_error code=spa_index_read request_id=%s", apiV1.RequestID(c))

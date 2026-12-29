@@ -135,11 +135,11 @@ func initializeDatabaseContext(ctx context.Context, cfg *config.Config, db *data
 	return r, nil
 }
 
-// LocalStorageName 是新安装时内置本地存储的名称。旧版本叫「本地默认存储」，
-// 容易和「默认存储」（上传时默认选中的存储）混淆。已有安装保留原名，不做迁移。
+// LocalStorageName applies to new installations only; existing ones keep the name
+// they have. The former name contained the word for "default", which means the
+// bucket preselected for uploads.
 const LocalStorageName = "本地存储"
 
-// InitDefaultStorage 初始化默认存储配置
 func InitDefaultStorage(db *database.Database) error {
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		return initDefaultStorage(&database.Database{DB: tx})
@@ -151,12 +151,9 @@ func InitDefaultStorage(db *database.Database) error {
 }
 
 func initDefaultStorage(db *database.Database) error {
-	// 默认使用本地存储
 	storageType := "default"
-	// 默认路径
 	storagePath := "/uploads"
 
-	// 查询是否已存在存储配置
 	var count int64
 	if err := db.DB.Model(&models.Buckets{}).Where("type = ?", storageType).Count(&count).Error; err != nil {
 		return fmt.Errorf("default storage lookup failed (%s)", database.ErrorCode(err))
@@ -171,12 +168,11 @@ func initDefaultStorage(db *database.Database) error {
 		"storagePath": storagePath,
 	}
 
-	// 创建默认存储配置
 	storage := models.Buckets{
 		Id:       1,
 		Name:     LocalStorageName,
 		Type:     storageType,
-		Capacity: 0, // 无限容量
+		Capacity: 0,
 		Config:   Config,
 		Usage:    0,
 	}
@@ -186,7 +182,6 @@ func initDefaultStorage(db *database.Database) error {
 		return fmt.Errorf("default storage creation failed (%s)", database.ErrorCode(result.Error))
 	}
 
-	// 版本存储迁移
 	if err := Migrate(db); err != nil {
 		return err
 	}

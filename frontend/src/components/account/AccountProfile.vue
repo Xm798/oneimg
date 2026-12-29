@@ -11,11 +11,11 @@ import { hasPendingUploads } from '@/composables/useUploadQueue'
 
 const props = defineProps<{
   username: string
-  /** 只有管理员能改自己的用户名 */
+  /** Only admins can change their own username. */
   canRename: boolean
-  /** 首次登录强制改密：只能改密码 */
+  /** A forced password change, which leaves the username as it is. */
   mustChange: boolean
-  /** 旧默认密码恢复：还需要服务器上的一次性校验码 */
+  /** Recovery from the old default password also needs the one-time code stored on the server. */
   bootstrap: boolean
 }>()
 
@@ -47,7 +47,6 @@ const validate = () => {
   return { ok: !Object.keys(errors).length && !formError.value, renaming, changingPassword }
 }
 
-// 服务器的错误码对应到具体字段
 const applyServerError = (error: unknown) => {
   const code = error instanceof ApiError ? error.problem?.code : ''
   const message = errorMessage(error, '保存失败，请稍后重试')
@@ -64,7 +63,6 @@ const save = async () => {
   formError.value = ''
   const { ok, renaming, changingPassword } = validate()
   if (!ok) return
-  // 保存后会退出登录，上传队列会被清空
   if (hasPendingUploads() && !await confirm({
     title: '保存并重新登录？',
     description: '保存后需要重新登录，待上传列表里的文件会被清空，正在上传的文件可能没有保存。',

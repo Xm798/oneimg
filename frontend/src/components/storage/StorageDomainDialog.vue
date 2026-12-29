@@ -6,7 +6,7 @@ import { domainError, normalizeDomain, sampleUrl } from './storageInfo'
 
 const props = defineProps<{
   storage: StorageBucket | null
-  /** 本地存储当前的 CDN 域名 */
+  /** The local storage's current CDN domain. */
   cdnDomain: string
 }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -50,7 +50,7 @@ const save = async () => {
     if (local.value) {
       await api.updateSettings({ cdn_domain: domain })
     } else {
-      // 只改直链域名不涉及端点和密钥，后端会保留其余配置
+      // The server keeps the config fields left out here.
       await api.updateBucket(storage.id, {
         name: storage.name, type: storage.type, capacity_bytes: storage.capacity_bytes,
         config: { public_domain: domain },

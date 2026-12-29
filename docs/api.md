@@ -7,7 +7,7 @@ API 基础路径为 `/api/v1`。外部客户端使用个人访问令牌（PAT）
 1. 在浏览器登录，先完成初始改密或账号恢复。
 2. 打开“账户设置 → API 令牌”，创建命名明确的令牌。
 3. 按用途选择最小 scope 和有效期：30、90、365 天或永不过期。
-4. 创建成功后立即安全保存明文，界面与创建接口仅显示一次，之后不能再次读取。
+4. 创建后立即安全保存明文，界面与创建接口仅显示一次。
 
 下面的列表和上传示例使用同一枚 PAT，因此需要同时勾选 **`images:read` 和 `images:write`**。仅查看列表时只需 `images:read`；上传、读取上传选项或 URL 导入必须有 `images:write`，只读令牌不能用于上传。
 
@@ -57,7 +57,7 @@ curl -sS "${ONEIMG_URL}/api/v1/upload-options" \
 
 `GET /api/v1/image-storages`（需要 `images:read`）返回当前用户可见媒体实际所在的存储 `id`、`name`、`type` 和 `disabled`，管理员包含全部媒体。已停用、容量已满或无上传权限的存储同样返回，适合显示存储名称和填充 `bucket_id` 筛选；选择上传目标仍应使用 `upload-options`。
 
-S3/R2 存储的直链域名是存储配置的 `config.public_domain`。`PATCH /api/v1/storage-buckets/{id}` 的 `config` 只需包含要修改的字段，只改域名不需要重新提供凭证，传空字符串表示改回经 OneImg 访问；格式错误或用于其他存储类型时返回 `422`，`errors[].field` 为 `config.public_domain`。系统设置已不再接受 `public_image_domain`，见[升级指南](upgrading.md#升级至-v430-的直链域名)。
+S3/R2 存储的直链域名是存储配置的 `config.public_domain`。`PATCH /api/v1/storage-buckets/{id}` 的 `config` 只需包含要修改的字段，但 `name`、`type`、`capacity_bytes` 须一并提交当前值，省略 `capacity_bytes` 会把容量改为无限。只改域名不需要重新提供凭证，传空字符串表示改回经 OneImg 访问；格式错误或用于其他存储类型时返回 `422`，`errors[].field` 为 `config.public_domain`。系统设置已不再接受 `public_image_domain`，见[升级指南](upgrading.md#升级至-v430-的直链域名)。
 
 `PATCH /api/v1/settings` 只需包含要修改的字段，所有字段在一个事务中保存：任一字段无效时全部不保存，返回 `422`，`errors[].field` 是出错的字段名（与请求体一致，如 `main_image_quality`），`errors[].code` 一般为 `invalid`，默认存储已停用时为 `storage_disabled`。成功时返回本次修改涉及的分组的全部字段，`groups` 列出这些分组；要读取其他分组，使用 `GET /api/v1/settings`。
 
@@ -74,7 +74,7 @@ S3/R2 存储的直链域名是存储配置的 `config.public_domain`。`PATCH /a
 
 图库排序 `sort` 允许 `created_at`、`file_size`、`filename`、`id`，`order` 为 `ASC` / `DESC`；无效参数返回查询参数错误。每种排序追加同方向 ID 次排序，静态数据中相同时间、大小、文件名的翻页顺序稳定。文件名按二进制顺序；时间按实际时刻，空时间在升序最前、降序最后。分页过程中有新增或删除时，页码分页仍可能发生位置变化。用户列表按 `username` 排序同样使用二进制顺序，不随 PostgreSQL 数据库的区域设置变化。
 
-统计接口 `GET /api/v1/stats/dashboard` 和 `GET /api/v1/stats/images` 查询数据库失败返回 HTTP `500`、问题代码 `stats_read_failed`，不会以全零成功响应掩盖失败。时间桶按应用时区划分。
+统计接口 `GET /api/v1/stats/dashboard` 和 `GET /api/v1/stats/images` 查询数据库失败时返回 HTTP `500`、问题代码 `stats_read_failed`。时间桶按应用时区划分。
 
 存储请求 `capacity_bytes` 允许 `0` 到 `9223372036854775807`，`0` 表示无限容量；超过上限返回 `422` 容量校验错误。文件字节数和计量同受非负 `int64` 上限约束，无限容量仍不能突破数值上限。
 
@@ -89,9 +89,9 @@ curl -sS -X POST "${ONEIMG_URL}/api/v1/images" \
   -F 'images=@second-photo.webp'
 ```
 
-每批最多 10 个文件，重复使用 multipart `images` 字段；可用 `-F 'bucket_id=1'` 指定有权使用的桶。需要标签时，先创建或查询现有标签，再重复传入 `-F 'tag_ids=2' -F 'tag_ids=3'`，不要使用不存在的示例 ID。
+每批最多 10 个文件，重复使用 multipart `images` 字段；可用 `-F 'bucket_id=1'` 指定有权使用的桶。需要标签时，先创建或查询现有标签，再重复传入 `-F 'tag_ids=2' -F 'tag_ids=3'`；包含不存在的标签 ID 时，整批请求返回 `422`。
 
-启用视频后，同一接口和 `images` 字段也接受 MP4 / WebM，例如 `-F 'images=@clip.mp4'`。不是另设 `/videos` 接口，视频大小与兼容性规则见[使用指南](usage.md#视频上传与播放)。
+启用视频后，同一接口和 `images` 字段也接受 MP4 / WebM，例如 `-F 'images=@clip.mp4'`。没有单独的 `/videos` 接口。视频大小与兼容性规则见[使用指南](usage.md#视频上传与播放)。
 
 **批量上传返回 HTTP 200 也可能包含文件失败。** 必须检查 `data.files` 中每项的 `success`、`error`，以及 `data.summary` 的 `total`、`succeeded`、`failed`；`duplicate` 表示复用已有记录，成功项通过 `image` 返回媒体信息。
 

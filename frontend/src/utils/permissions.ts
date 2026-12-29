@@ -74,7 +74,7 @@ export const canManage = (target: PermissionSubject | null | undefined, user: Pe
 
 export const hasAnyPermission = (codes: readonly string[], user: PermissionSubject | null | undefined): boolean => codes.some(code => hasPermission(code, user))
 
-/** 与后端 CanAccessImage 一致：超级管理员的文件只有本人能管理，他人的文件需要对应权限码 */
+/** Mirrors services.CanAccessImage: the super admin's files are off limits to everyone else; managing other people's files requires the permission code. */
 export const canManageImage = (image: OwnedMedia | null | undefined, permission: string, user: PermissionSubject | null | undefined): boolean => {
   if (!image) return false
   if (isSuperAdmin(user)) return true

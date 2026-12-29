@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { MiB } from './settingsModel'
 
-// 以 MB 显示和输入、以字节保存；没改动时保持原来的字节数
+// Edits a byte count in MB. Until edited, the exact byte count is kept despite the rounded display.
 const props = defineProps<{ id: string; invalid?: boolean; min?: number; max?: number; describedby?: string }>()
 const bytes = defineModel<number>({ required: true })
 

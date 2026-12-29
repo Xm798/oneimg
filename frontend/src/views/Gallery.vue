@@ -39,7 +39,6 @@ const tagPermissions = computed(() => ({
 }))
 const canManageTags = computed(() => tagPermissions.value.create || tagPermissions.value.update || tagPermissions.value.delete)
 
-/* ---------- 筛选条件（同步到地址栏，书签和「在图库中查看」可用） ---------- */
 const pick = <T extends string>(value: string, allowed: readonly T[], fallback: T) => (allowed as readonly string[]).includes(value) ? value as T : fallback
 
 const filterFromQuery = (query: LocationQuery): GalleryFilter => ({
@@ -68,7 +67,6 @@ const toQuery = () => {
   return query
 }
 
-/* ---------- 列表 ---------- */
 const images = ref<Image[]>([])
 const total = ref(0)
 const totalPages = ref(1)
@@ -94,7 +92,7 @@ const loadImages = async () => {
     images.value = Array.isArray(result.data) ? result.data : []
     total.value = result.meta?.pagination?.total ?? images.value.length
     totalPages.value = Math.max(1, result.meta?.pagination?.total_pages ?? 1)
-    // 删除后当前页可能已经超出范围
+    // Deletions can leave the page out of range.
     if (page.value > totalPages.value) { page.value = totalPages.value; return }
     const ids = new Set(images.value.map(image => image.id))
     selected.value = selected.value.filter(id => ids.has(id))
@@ -132,7 +130,6 @@ watch(page, () => {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 })
 
-/* ---------- 存储 ---------- */
 const storages = ref<MediaStorage[]>([])
 const loadStorages = async () => {
   try {
@@ -144,12 +141,10 @@ const loadStorages = async () => {
   }
 }
 
-/* ---------- 显示 ---------- */
 const view = ref<string>(readChoice(VIEW_KEY, ['grid', 'list'], 'grid'))
 watch(view, value => writeStorage(VIEW_KEY, value))
 const viewOptions = [{ value: 'grid', icon: 'ri-layout-grid-line', title: '网格' }, { value: 'list', icon: 'ri-list-check', title: '列表' }]
 
-// 按最新上传排序时按天分组
 const groups = computed(() => {
   if (filter.sort !== 'new') return [{ key: '', items: images.value }]
   const result: { key: string; items: Image[] }[] = []
@@ -171,7 +166,6 @@ const clearFilters = () => {
 }
 const removeTagFilter = (id: number) => { filter.tags = filter.tags.filter(item => item !== id) }
 
-/* ---------- 复制 ---------- */
 const formatLabel = computed(() => linkFormatLabel(linkFormat.value))
 const copiedId = ref<number | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -182,7 +176,6 @@ const copyLink = async (image: Image) => {
   copiedTimer = setTimeout(() => { copiedId.value = null }, 1400)
 }
 
-/* ---------- 选择与批量操作 ---------- */
 const selected = ref<number[]>([])
 const selecting = computed(() => selected.value.length > 0)
 const selectedImages = computed(() => images.value.filter(image => selected.value.includes(image.id)))
@@ -194,7 +187,6 @@ const toggleAll = () => { selected.value = allSelected.value ? [] : images.value
 const batchCopyOpen = ref(false)
 const batchTagOpen = ref(false)
 
-/* ---------- 详情与查看器 ---------- */
 const inspectId = ref<number | null>(null)
 const inspectOpen = ref(false)
 const inspected = computed(() => images.value.find(image => image.id === inspectId.value) ?? null)
@@ -219,7 +211,6 @@ const onUpdated = (image: Image) => {
   images.value = images.value.map(item => item.id === image.id ? image : item)
 }
 
-/* ---------- 删除 ---------- */
 const deleteImages = async (targets: Image[]) => {
   const allowed = targets.filter(image => can(image, 'image:delete'))
   if (!allowed.length) {
@@ -237,7 +228,7 @@ const deleteImages = async (targets: Image[]) => {
   let failed = 0
   let lastError: unknown
   const queue = [...allowed]
-  // 没有批量删除接口，同时最多发 3 个请求
+  // There is no batch delete API; at most 3 requests run at a time.
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
     for (let image = queue.shift(); image; image = queue.shift()) {
       try { await api.deleteImage(image.id) } catch (error) { failed += 1; lastError = error }
@@ -252,14 +243,12 @@ const deleteImages = async (targets: Image[]) => {
   void loadStorages()
 }
 
-/* ---------- 标签管理 ---------- */
 const tagManagerOpen = ref(false)
 const showTag = (id: number) => Object.assign(filter, { tags: [id], untagged: false })
 
-/* ---------- 手机端筛选抽屉 ---------- */
 const filtersOpen = ref(false)
 
-// Esc：先取消选择；弹窗打开时由弹窗处理
+// An open dialog handles Esc itself.
 const onKeydown = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || !selecting.value || event.defaultPrevented) return
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
@@ -270,7 +259,7 @@ onMounted(() => {
   void loadImages()
   void loadStorages()
   loadTags(true).catch(() => toast.error('读取标签失败'))
-  // 旧地址 /tags 跳转到 /gallery?view=tags：打开标签管理
+  // The former /tags page redirects to /gallery?view=tags.
   if (route.query.view === 'tags') {
     if (canManageTags.value) tagManagerOpen.value = true
     void router.replace({ query: toQuery() })
@@ -286,7 +275,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="grid flex-1 grid-cols-[228px_minmax(0,1fr)] font-oi text-sm text-oi-text max-[900px]:grid-cols-1">
-    <!-- 桌面端筛选栏 -->
     <aside class="border-r border-oi-line bg-oi-panel max-[900px]:hidden" aria-label="筛选">
       <div class="sticky top-0 max-h-dvh overflow-auto px-3 py-5">
         <GalleryFilters v-model="filter" :storages="storages" :is-admin="isAdmin" :can-manage-tags="canManageTags" @manage-tags="tagManagerOpen = true" />
@@ -476,7 +464,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 批量操作栏 -->
     <Transition
       enter-from-class="opacity-0 translate-y-3"
       leave-to-class="opacity-0 translate-y-3"
@@ -572,7 +559,7 @@ onBeforeUnmount(() => {
 .selbar-btn:hover { background: color-mix(in srgb, var(--oi-btn-ink) 14%, transparent); opacity: 1; }
 .selbar-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--oi-ring); }
 
-/* 触屏没有悬停：勾选框和快捷按钮始终显示 */
+/* Without hover, the checkbox and the quick actions are always visible. */
 @media (hover: none) {
   .tile-check, .tile-quick { opacity: 1; transform: none; }
 }

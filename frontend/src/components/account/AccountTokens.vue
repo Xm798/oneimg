@@ -34,7 +34,7 @@ const API_DOCS = 'https://github.com/Xm798/oneimg/blob/master/docs/api.md'
 const props = defineProps<{
   tokens: PersonalAccessToken[]
   loading: boolean
-  /** 管理员可以一键选中全部权限范围 */
+  /** Admins can select all scopes at once. */
   isAdmin: boolean
 }>()
 const emit = defineEmits<{ changed: [] }>()

@@ -9,11 +9,11 @@ import { sampleUrl, storageAccess, storageLocation, supportsDirectDomain, TYPE_L
 const props = defineProps<{
   storage: StorageBucket
   isDefault: boolean
-  /** 本地存储的 CDN 域名（系统设置 cdn_domain）；没有 setting:upload 权限时读不到，为 null */
+  /** The cdn_domain setting; null when the user lacks setting:upload and cannot read it. */
   cdnDomain: string | null
   canUpdate: boolean
   canDelete: boolean
-  /** setting:upload：修改本地 CDN 域名 */
+  /** Requires setting:upload. */
   canEditCdn: boolean
   busy?: boolean
 }>()
@@ -28,7 +28,7 @@ const emit = defineEmits<{
 
 const local = computed(() => props.storage.type === 'default')
 const access = computed(() => storageAccess(props.storage, props.cdnDomain ?? ''))
-// 读不到本地 CDN 域名时不显示访问方式，避免误报「经 OneImg」
+// With an unreadable CDN domain, the card hides the access mode instead of claiming the files go through OneImg.
 const accessUnknown = computed(() => local.value && props.cdnDomain === null)
 const link = computed(() => sampleUrl(access.value))
 const capacity = computed(() => Number(props.storage.capacity_bytes) || 0)
@@ -51,7 +51,7 @@ const usageCells = computed(() => {
   ]
 })
 
-// 本地存储显示磁盘使用率（含其他程序占用），远端存储显示配额使用率
+// Disk usage, including other programs, for local storage; quota usage for remote ones.
 const percent = computed<number | null>(() => {
   if (local.value) {
     const fs = props.storage.filesystem

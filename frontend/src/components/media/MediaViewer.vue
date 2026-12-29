@@ -8,11 +8,9 @@ import { formatBytes } from '@/utils/format'
 import { isVideo, mediaLink, mediaName, previewURL, safeDownloadName, safeMediaURL } from '@/utils/media'
 import MediaThumb from './MediaThumb.vue'
 
-// 全屏查看器：图片可缩放（滚轮、双指、双击、+ / - / 0）和拖动，左右切换；视频用浏览器原生控件播放
-
 const props = defineProps<{
   items: Image[]
-  /** 返回 true 时显示删除按钮；删除由父组件确认并执行 */
+  /** Shows the delete button. The parent confirms and deletes. */
   canDelete?: (image: Image) => boolean
 }>()
 const emit = defineEmits<{ delete: [image: Image] }>()
@@ -41,7 +39,7 @@ watch(() => file.value?.id, () => {
   failed.value = false
   nextTick(() => strip.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' }))
 })
-// 列表变短（如删除后）时保持下标有效，列表为空时关闭
+// The list can shrink while open, e.g. after a deletion.
 watch(total, value => {
   if (!value) open.value = false
   else if (index.value >= value) index.value = value - 1
@@ -54,7 +52,7 @@ const onLoad = (event: Event) => {
   loading.value = false
 }
 
-// 「100%」对应的缩放倍数：图片按原始像素显示
+// The zoom factor at which one image pixel takes one CSS pixel, shown as 100%.
 const actualScale = () => img.value?.clientWidth ? natural.width / img.value.clientWidth : 1
 const maxScale = () => Math.max(6, actualScale() * 3)
 const percent = computed(() => img.value?.clientWidth && natural.width ? Math.round(zoom.scale * img.value.clientWidth / natural.width * 100) : 100)
@@ -88,7 +86,7 @@ const go = (delta: number) => {
   index.value = (index.value + delta + total.value) % total.value
 }
 
-// 拖动、双指缩放；未放大时左右滑动切换
+// Drags and pinches; an unzoomed image is swiped to the previous or next one.
 const pointers = new Map<number, { x: number; y: number }>()
 let start: { x: number; y: number; zx: number; zy: number } | null = null
 let pinch: { distance: number; scale: number; cx: number; cy: number } | null = null
@@ -138,10 +136,10 @@ const onPointerUp = (event: PointerEvent) => {
     start = null
   }
 }
-// 未放大时点图片外的空白处关闭（等一下，避免和双击冲突）
+// Closes on a click outside an unzoomed image, delayed so that a double click can cancel it.
 const onStageClick = (event: MouseEvent) => {
   if (!stage.value || moved || event.target !== stage.value || zoom.scale > 1.001) return
-  // 图片不接收指针事件，点在图片上的也会落到舞台上
+  // The image ignores pointer events, so clicks on it also target the stage.
   const rect = img.value?.getBoundingClientRect()
   if (rect && !failed.value && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom) return
   clearTimeout(clickTimer)
@@ -171,7 +169,6 @@ const copyLink = async () => {
   await copyWithToast(mediaLink(file.value, linkFormat.value, url.value), `已复制 ${formatLabel.value} 链接`)
 }
 
-// 预加载前后两张图片
 const neighbors = computed(() => total.value < 2 ? [] : [1, -1]
   .map(delta => props.items[(index.value + delta + total.value) % total.value])
   .filter(image => image && !isVideo(image))

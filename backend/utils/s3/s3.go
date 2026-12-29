@@ -168,7 +168,6 @@ func (c *ClientCache) Len() int {
 
 var defaultClientCache = NewClientCache(defaultClientCacheMaxEntries)
 
-// InvalidateClient drops the shared clients of a bucket.
 func InvalidateClient(bucketID int) {
 	defaultClientCache.Invalidate(bucketID)
 }
@@ -218,7 +217,6 @@ func extractClientSpec(bucket models.Buckets) (clientSpec, error) {
 	return spec, nil
 }
 
-// NewS3Client creates or retrieves a cached S3/R2 client built from explicit bucket configuration.
 func NewS3Client(bucket models.Buckets) (*awss3.Client, error) {
 	return defaultClientCache.GetForBucket(bucket)
 }

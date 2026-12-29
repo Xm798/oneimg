@@ -16,9 +16,9 @@ import { applySiteConfig, useSite } from '@/composables/useSite'
 import { refreshUploadOptions } from '@/composables/useUploadQueue'
 
 /*
- * 系统设置：各分区的改动先存在草稿里，由底部保存栏统一提交。
- * 只提交改过的字段，放在一次 PATCH 里；后端在一个事务中保存，任一字段无效时全部不保存，
- * 返回的 errors[].field 用来切换到对应分区并标出字段。
+ * Changes in all tabs collect in one draft, and a single PATCH sends the changed fields.
+ * The server saves them in one transaction: an invalid field rejects them all, and
+ * errors[].field tells which tab to open and which field to mark.
  */
 
 type TabKey = 'upload' | 'image' | 'security' | 'site'
@@ -33,7 +33,7 @@ const tabOfGroup = (group: SettingsGroup) => TABS.find(tab => tab.group === grou
 const route = useRoute()
 const router = useRouter()
 const site = useSite()
-// 表单值只有数字、字符串、布尔和字符串数组；草稿里的数组是响应式代理，不能用 structuredClone
+// structuredClone rejects the reactive proxies of the draft's arrays. The form values are all JSON types.
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 
 const groups = ref<SettingsGroup[]>([])
@@ -43,7 +43,7 @@ const draft = reactive({}) as SettingsDraft
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
-/** 服务器返回的字段错误，修改该字段后清除 */
+/** Cleared for a field once it is edited. */
 const serverErrors = reactive<Record<string, string>>({})
 
 const keys = computed(() => SETTINGS_KEYS.filter(key => key in saved))
@@ -55,7 +55,6 @@ const clientErrors = computed(() => validateDraft(draft, isDirty))
 const errors = computed<Record<string, string>>(() => ({ ...clientErrors.value, ...serverErrors }))
 const blockers = computed(() => [...new Set(Object.keys(clientErrors.value).map(key => FIELD_LABEL[key] ?? key))])
 
-// 修改字段后去掉它的服务器错误
 const lastSubmitted: Record<string, unknown> = {}
 watch(() => keys.value.map(key => draft[key]), () => {
   for (const key of Object.keys(serverErrors)) {
@@ -63,12 +62,11 @@ watch(() => keys.value.map(key => draft[key]), () => {
   }
 }, { deep: true })
 
-/* ---------- 分区（同步到地址栏 ?tab=） ---------- */
 const active = ref<TabKey>('upload')
 const syncTab = () => {
-  // 离开本页时路由已经变了，不要把 tab 参数带到下一个页面
+  // Navigating away also changes route.query; the next page must not receive the tab parameter.
   if (route.name !== 'Settings') return
-  // 旧版的「存储设置」分区已并入存储页
+  // Older links to the former storage tab open the upload tab.
   const requested = route.query.tab === 'storage' ? 'upload' : String(route.query.tab ?? '')
   const next = tabs.value.find(tab => tab.key === requested)?.key ?? tabs.value[0]?.key
   if (!next) return
@@ -81,7 +79,6 @@ const selectTab = (key: TabKey) => {
 }
 watch(() => route.query.tab, syncTab)
 
-/* ---------- 读取 ---------- */
 const sampleStorage = ref<SampleStorage | null>(null)
 const scope = ref<{ proxied: string[]; direct: string[] } | null>(null)
 
@@ -104,7 +101,7 @@ const load = async () => {
   }
 }
 
-// 示例链接和白名单生效范围需要存储列表；没有存储权限时退回到上传选项，只显示经 OneImg 的示例
+// Without a storage permission, the upload options provide the default storage, and the sample link goes through OneImg.
 const loadStorages = async (cdnDomain: string, knowsCdn: boolean) => {
   const [options, list] = await Promise.all([
     // Without the options the sample link leaves out the storage name.
@@ -128,7 +125,6 @@ const loadStorages = async (cdnDomain: string, knowsCdn: boolean) => {
 
 onMounted(load)
 
-/* ---------- 保存与放弃 ---------- */
 const discard = () => {
   Object.assign(draft, clone(saved))
   for (const key of Object.keys(serverErrors)) delete serverErrors[key]
@@ -185,7 +181,6 @@ const save = async () => {
   }
 }
 
-/* ---------- 离开前提醒 ---------- */
 const beforeUnload = (event: BeforeUnloadEvent) => {
   if (!dirtyKeys.value.length) return
   event.preventDefault()

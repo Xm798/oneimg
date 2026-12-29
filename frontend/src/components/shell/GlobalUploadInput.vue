@@ -6,7 +6,7 @@ import { useSession } from '@/composables/useSession'
 import { addFiles } from '@/composables/useUploadQueue'
 import { NAV_ITEMS } from '@/router/nav'
 
-// 外壳上的全局输入：任意页面拖入或粘贴文件都加入上传队列，U / G 快捷键切换到上传和图库
+// Takes files dropped or pasted on any page and handles the shortcuts declared in NAV_ITEMS.
 const route = useRoute()
 const router = useRouter()
 const { mustChangePassword } = useSession()
@@ -17,7 +17,7 @@ let depth = 0
 const hasFiles = (event: DragEvent) => [...(event.dataTransfer?.types || [])].includes('Files')
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]'))
-// 弹窗、菜单或气泡打开时不响应，避免误操作
+// Input is ignored while a dialog, menu or popover is open.
 const overlayOpen = () => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')]
   .some(element => element.getClientRects().length > 0)
 
@@ -49,7 +49,7 @@ const onDragLeave = (event: DragEvent) => {
   depth = Math.max(0, depth - 1)
   if (!depth) overlay.value = false
 }
-// 始终拦截文件拖放，避免浏览器直接打开文件、离开应用
+// Always prevented: by default the browser opens a dropped file and leaves the app.
 const onDragOver = (event: DragEvent) => {
   if (!hasFiles(event)) return
   event.preventDefault()

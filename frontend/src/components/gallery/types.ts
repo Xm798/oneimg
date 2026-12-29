@@ -4,10 +4,9 @@ export type MediaKind = 'all' | 'image' | 'video'
 export type UploaderRole = 'all' | 'admin' | 'user'
 export type GallerySort = 'new' | 'old' | 'big' | 'name'
 
-/** 图库筛选条件，与 /images 的查询参数一一对应 */
 export interface GalleryFilter {
   type: MediaKind
-  /** 含任一标签 */
+  /** Matches files with any of these tags. */
   tags: number[]
   untagged: boolean
   storage: number | null
@@ -16,7 +15,7 @@ export interface GalleryFilter {
   sort: GallerySort
 }
 
-/** /image-storages：当前用户可见媒体实际所在的存储，含已停用的 */
+/** From /image-storages: storages that hold files visible to the user, including disabled ones. */
 export interface MediaStorage {
   id: number
   name: string

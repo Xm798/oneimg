@@ -11,8 +11,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// MigratePublicImageDomain 把旧的全局直链域名移到它实际生效的那个存储：升级前的系统默认存储，且必须是 S3/R2。
-// 旧字段随后清空，避免以后切换默认存储时再被复制；列本身保留，回滚时可以手动填回。
+// MigratePublicImageDomain moves the former global direct-link domain to the only
+// bucket it applied to: the default storage, if that is S3 or R2. The setting is
+// then cleared, so that a later change of the default storage does not copy it
+// again. The column stays, so that a rollback can restore the value by hand.
 func MigratePublicImageDomain(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var setting models.Settings

@@ -85,7 +85,6 @@ func TestDecryptTrimsWhitespaceAndRejectsCorruptedCiphertext(t *testing.T) {
 		t.Fatalf("DecryptBucketConfigValues(padded) = (%#v, %v)", decryptedMap, err)
 	}
 
-	// Wrong key must fail and never return enc:v1:... ciphertext.
 	config.App = &config.Config{ConfigSecret: "secret-two"}
 	if _, err := DecryptBytes(encrypted); err == nil {
 		t.Fatal("DecryptBytes succeeded with wrong key")
@@ -97,7 +96,6 @@ func TestDecryptTrimsWhitespaceAndRejectsCorruptedCiphertext(t *testing.T) {
 		t.Fatalf("GetString returned %q with wrong key, want empty string", got)
 	}
 
-	// Corrupted ciphertext must fail everywhere, including EncryptBucketConfigValues pass-through.
 	corrupted := map[string]any{"s3_secret_key": "enc:v1:not-valid-base64!!!"}
 	if _, err := GetStringValue(corrupted, "s3_secret_key"); err == nil {
 		t.Fatal("GetStringValue accepted corrupted ciphertext")

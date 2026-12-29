@@ -7,8 +7,6 @@ import { UiCheckMark } from '@/components/ui'
 import { byTagUsage, tagById, useTags } from '@/composables/useTags'
 import type { GalleryFilter, MediaKind, MediaStorage, UploaderRole } from './types'
 
-// 图库左侧的筛选栏；手机端放在抽屉里，内容相同
-
 const props = defineProps<{
   storages: MediaStorage[]
   isAdmin: boolean
@@ -22,7 +20,7 @@ const TOP_TAGS = 8
 const tagQuery = ref('')
 const showAll = ref(false)
 
-// 默认只显示最常用的 8 个；已选中的标签始终显示
+// Selected tags stay listed even when they are not among the most used.
 const railTags = computed(() => {
   const keyword = tagQuery.value.trim().toLowerCase()
   const sorted = [...tags.value].sort(byTagUsage)

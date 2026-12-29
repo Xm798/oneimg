@@ -12,12 +12,12 @@ const canConfirm = computed(() => !options.value?.requireText || typed.value.tri
 
 watch(() => confirmState.open, open => { if (open) typed.value = '' })
 
-// Esc、点遮罩等关闭方式都按取消处理
+// Any other way of closing, such as Esc or a click on the overlay, counts as cancelling.
 const onOpenChange = (open: boolean) => { if (!open && confirmState.resolve) settleConfirm(false) }
 </script>
 
 <template>
-  <!-- 整个应用只挂载一次 -->
+  <!-- Mounted once, in App.vue. -->
   <UiDialog
     v-if="options"
     :open="confirmState.open"

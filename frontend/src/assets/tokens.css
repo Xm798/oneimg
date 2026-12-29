@@ -1,8 +1,4 @@
-/*
- * 新界面的设计变量（来自 UI 重构 demo）。
- * 统一使用 --oi- 前缀，Tailwind 中对应 oi 分组（如 bg-oi-sheet、text-oi-ink、rounded-oi-lg）。
- * 旧页面迁移完成前与 main.css 中的旧变量并存；深色模式沿用现有的 html.dark 切换方式。
- */
+/* tailwind.config.js maps these to the oi group, e.g. bg-oi-sheet, text-oi-ink and rounded-oi-lg. */
 :root {
   --oi-bg: #f2f3f0;
   --oi-sheet: #ffffff;
@@ -21,7 +17,7 @@
   --oi-ring: rgba(16, 160, 100, 0.3);
   --oi-sakura: #ec7598;
   --oi-sakura-soft: #fdebf0;
-  /* 统计图的图片 / 视频两色：已按色觉差异和对比度校验，深色单独取值 */
+  /* The image and video series colors were checked for color vision deficiency and contrast in each theme. */
   --oi-chart-image: #10a064;
   --oi-chart-video: #ec7598;
   --oi-warn: #c9770a;

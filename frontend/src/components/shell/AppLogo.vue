@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useId } from 'vue'
 
-// OneImg Logo：数字 1 加一个太阳圆点，意为「一张图」；源文件 assets/images/logo.svg
+// Inline copy of assets/images/logo.svg.
 withDefaults(defineProps<{ size?: number }>(), { size: 32 })
 const gradientId = `oi-logo-${useId()}`
 </script>

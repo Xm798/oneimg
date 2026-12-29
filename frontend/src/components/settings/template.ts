@@ -1,9 +1,10 @@
 /*
- * 存储路径与文件名模板。规则与后端一致：
- * - 变量与替换：utils/images/images.go 的 ReplaceMagicVariables（区分大小写，{moon} 是 {month} 的旧写法）
- * - 保存时校验：utils/images/templates.go 的 ValidatePathTemplate / ValidateNameTemplate
- * - 文件名：buildOutputFileName（除随机名外都加 -随机ID）和 SafeName（最长 80 字节）
- * - 目录：utils/uploads/uploads.go 的 objectDir（忽略 . 和 ..，本地存储始终放在 uploads 下）
+ * Storage path and file name templates. The rules mirror the backend:
+ * - Variables: ReplaceMagicVariables in utils/images/images.go (case-sensitive; {moon} is the older spelling of {month})
+ * - Validation on save: ValidatePathTemplate and ValidateNameTemplate in utils/images/templates.go
+ * - File names: BuildOutputFileName in utils/images/images.go (all but random names get a random ID suffix)
+ *   and SafeName in utils/images/names.go (at most 80 bytes)
+ * - Directories: objectDir in utils/uploads/uploads.go (drops . and ..; local storage always stores under uploads)
  */
 
 export type TemplateKind = 'path' | 'name'
@@ -22,7 +23,6 @@ export const TEMPLATE_VARS: Record<string, { label: string; sample: string }> = 
   moon: { label: '月（旧写法）', sample: '10' },
 }
 
-/** 拼装器菜单里提供的变量 */
 export const TEMPLATE_MENU: Record<TemplateKind, string[]> = {
   path: ['year', 'month', 'day', 'hour', 'role'],
   name: ['filename', 'year', 'month', 'day', 'hour', 'minute', 'second'],
@@ -37,7 +37,7 @@ export const PATH_PRESETS = [
   { key: 'flat', label: '不分目录', value: '/uploads', tag: '', desc: '全部放在一个目录，文件多了不便管理' },
 ]
 
-/** 示例里的随机 ID，后端 NewObjectID 生成 32 位十六进制 */
+/** Same shape as NewObjectID on the server: 32 hex digits. */
 export const SAMPLE_ID = '3f9c2a7e5b1d4c8fa0e6b2d9c7a1f4e3'
 
 export type TemplateToken = { t: 'sep' } | { t: 'var'; k: string } | { t: 'text'; v: string }
@@ -58,14 +58,14 @@ export const tokenize = (value: string): TemplateToken[] => {
 
 export const joinTokens = (tokens: TemplateToken[]) => tokens.map(token => token.t === 'sep' ? '/' : token.t === 'var' ? `{${token.k}}` : token.v).join('')
 
-/** 用示例值替换变量，认不出的变量原样保留 */
+/** Unknown variables stay as written. */
 export const fillTemplate = (template: string, stem = TEMPLATE_VARS.filename.sample) => template.replace(/\{([^{}/]*)\}/g, (match, key: string) => {
   if (!TEMPLATE_VARS[key]) return match
   if (key === 'filename') return stem
   return TEMPLATE_VARS[key].sample
 })
 
-// 与后端 hasControlRune 一致：控制字符和格式字符（如零宽空格）
+// Approximates hasControlRune on the server: control characters and common format characters such as zero-width spaces.
 // eslint-disable-next-line no-control-regex -- control characters are what this pattern looks for
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/
 const CONTROL_GLOBAL = new RegExp(CONTROL.source, 'g')
@@ -86,7 +86,6 @@ export const safeName = (value: string) => {
 
 export const isRandomName = (template: string) => ['', '{random}', '{uuid}'].includes(template.trim())
 
-/** 生成的文件名（示例） */
 export const outputName = (options: { keepName: boolean; nameTemplate: string }, original: string, ext: string) => {
   const stem = original.replace(/\.[^.]+$/, '')
   if (options.keepName) return `${safeName(stem)}-${SAMPLE_ID}${ext}`
@@ -95,7 +94,7 @@ export const outputName = (options: { keepName: boolean; nameTemplate: string },
   return `${safeName(fillTemplate(template, safeName(stem)))}-${SAMPLE_ID}${ext}`
 }
 
-/** 文件所在目录（示例）；storageType 为后端的类型，本地存储是 default */
+/** storageType is the backend type; local storage is "default". */
 export const objectDir = (dir: string, storageType?: string) => {
   const cleaned = dir.replace(/\\/g, '/').split('/').filter(part => part !== '.' && part !== '..').join('/').replace(/^\/+|\/+$/g, '')
   if (storageType === 'default' && cleaned !== 'uploads' && !cleaned.startsWith('uploads/')) return `uploads/${cleaned}`.replace(/\/$/, '')
@@ -123,7 +122,7 @@ const guessVariable = (key: string) => {
 }
 
 export interface TemplateIssue {
-  /** error 阻止保存，warn 只提醒，info 是说明 */
+  /** Only error blocks saving. */
   level: 'error' | 'warn' | 'info'
   message: string
   fix?: (value: string) => string
@@ -139,7 +138,7 @@ export const validateTemplate = (raw: string, kind: TemplateKind): TemplateIssue
   }
   const where = kind === 'path' ? '路径' : '文件名'
   const tidy = (part: string) => part.replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
-  // 路径按目录逐段修整，修完为空的目录直接去掉
+  // Paths are fixed per directory; directories left empty are dropped.
   const perSegment = (fn: (part: string) => string) => (input: string) => kind === 'path'
     ? input.split('/').map((part, index) => index === 0 && !part ? part : tidy(fn(part))).filter((part, index) => index === 0 || part).join('/')
     : tidy(fn(input))
@@ -182,7 +181,7 @@ export const validateTemplate = (raw: string, kind: TemplateKind): TemplateIssue
 
 export const hasTemplateError = (value: string, kind: TemplateKind) => validateTemplate(value, kind).some(issue => issue.level === 'error')
 
-/** 依次套用所有修正（不含说明类） */
+/** Applies every fix except those of info issues. */
 export const fixTemplate = (input: string, kind: TemplateKind) => {
   let value = input
   if (!value.trim()) return value

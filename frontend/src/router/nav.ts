@@ -1,18 +1,16 @@
-// 侧栏、手机底部标签栏和路由共用的页面清单：导航名称统一两个字，页面标题可以更完整
+// Shared by the sidebar, the mobile tab bar and the router. Navigation labels are kept to two characters; page titles can be longer.
 export type NavGroup = 'workspace' | 'admin' | 'personal'
 
 export interface NavItem {
   name: string
   path: string
-  /** 导航里显示的名称 */
   label: string
-  /** 页面标题，用于浏览器标签 */
   title: string
   icon: string
   group: NavGroup
-  /** 拥有其中任一权限码的管理员可以访问 */
+  /** Any one of these codes grants access. */
   permissions?: string[]
-  /** 单键快捷键，由外壳统一处理 */
+  /** A single key without modifiers, handled by GlobalUploadInput. */
   shortcut?: string
 }
 

@@ -45,7 +45,8 @@ func (s *Server) updateMyAvatar(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-	// 先取得处理槽位再读入内存，与图片上传共用同一份像素预算。
+	// Avatars share the processing slot of image uploads, and take it before the
+	// file is read into memory.
 	ctx, release, err := images.AcquireProcessing(c.Request.Context())
 	if err != nil {
 		c.Header("Retry-After", "2")
@@ -89,7 +90,8 @@ func (s *Server) deleteMyAvatar(c *gin.Context) {
 	}
 }
 
-// getUserAvatar 允许读取自己的头像；读取他人头像需要与用户列表相同的 scope 和权限。
+// getUserAvatar requires the scope and permission of the user list for avatars
+// other than the caller's own.
 func (s *Server) getUserAvatar(c *gin.Context) {
 	id, ok := parsePositiveID(c, "id")
 	if !ok {
@@ -129,7 +131,7 @@ func (s *Server) getUserAvatar(c *gin.Context) {
 	header.Set("Content-Type", "image/webp")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	// 地址里的版本号和当前文件一致时可以长期缓存；换头像后地址随之变化。
+	// A new avatar has a new version and therefore a new URL.
 	if c.Query("v") == version {
 		header.Set("Cache-Control", "private, max-age=31536000, immutable")
 	} else {

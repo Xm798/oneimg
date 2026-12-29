@@ -1,4 +1,4 @@
-/** 管理员的功能权限码，分组与后端 models.Permission 一致（20 个） */
+/** Lists the same codes as permissionNames in backend/models/User.go. */
 export const PERMISSION_GROUPS = [
   {
     name: '用户', icon: 'ri-group-line', items: [

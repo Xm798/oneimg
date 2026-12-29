@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-// 原生下拉框，保留系统选项列表和键盘行为，只统一外观；选项写在默认插槽里
+// A native select, which keeps the system option list and keyboard behavior. Options go in the default slot.
 const props = withDefaults(defineProps<{
   size?: 'md' | 'sm'
   invalid?: boolean

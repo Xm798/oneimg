@@ -371,7 +371,6 @@ func TestProcessImageOriginalJPEGPreservesBytesButUsesVisualOrientation(t *testi
 		t.Fatalf("thumbnail size = %dx%d, want 200x300", got.X, got.Y)
 	}
 
-	// A clean JPEG without rotation (or Orientation=1) must not retain any Exif header at all.
 	cleanOrient1 := addJPEGOrientation(t, baseJPEG, 1)
 	cleanProcessed, err := svc.ProcessImage(
 		readSeekCloser{bytes.NewReader(cleanOrient1)},

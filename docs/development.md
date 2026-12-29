@@ -6,7 +6,7 @@
 
 ## 工具链与项目结构
 
-使用 Go 1.26.12、Node.js 22、pnpm 10。Go 构建需要 CGO 和 C / C++ 编译工具链；生产 Dockerfile 另外安装 WebP 开发库，运行镜像提供对应运行库。优先复用 Dockerfile 排除宿主机工具链差异，不随文档整理升级依赖。
+使用 Go 1.26.12、Node.js 22、pnpm 10。Go 构建需要 CGO 和 C / C++ 编译工具链；生产 Dockerfile 另外安装 WebP 开发库，运行镜像提供对应运行库。优先复用 Dockerfile 排除宿主机工具链差异。
 
 本地检查与构建前执行 `export GOTOOLCHAIN=go1.26.12`，并用 `go env GOVERSION` 确认实际版本。`go.mod` 声明的是最低版本，不会强制较新的本机工具链降级；例如 Go 1.27.4 仍受 [CVE-2026-97053](https://pkg.go.dev/vuln/GO-2026-7049) 影响，不能因版本号高于 1.26.12 就视为已修复。
 
@@ -53,7 +53,7 @@ printf '本次临时运行目录：%s\n' "${RUN_DIR}"
 
 访问 `http://localhost:8080`，初始密码位于打印目录下的 `data/.initial_admin_password`。此目录仅供本地开发；退出后只清理本次创建的临时数据，不清理项目或其他部署目录。
 
-需要前端热更新时，另开终端在 `frontend` 执行 `pnpm run dev`，访问 `http://localhost:3000`；Vite 将 `/api` 代理到 `localhost:8080`。若要验证 Passkey，应将开发后端 `APP_URL` 改为实际使用的 `http://localhost:3000` 后重启。完整媒体代理、视频和最终构建行为仍应通过后端 `8080` 的构建产物或隔离容器验证，不能只以 Vite 页面加载成功作为验收。
+需要前端热更新时，另开终端在 `frontend` 执行 `pnpm run dev`，访问 `http://localhost:3000`；Vite 将 `/api` 和常见图片扩展名的路径代理到 `localhost:8080`。若要验证 Passkey，应将开发后端 `APP_URL` 改为实际使用的 `http://localhost:3000` 后重启。完整媒体代理、视频和最终构建行为仍应通过后端 `8080` 的构建产物或隔离容器验证。
 
 ## 接口契约与客户端生成
 
@@ -70,7 +70,7 @@ cd ..
 
 ## 自动检查
 
-以下是维护者在相关代码变更后、发布前运行的自动检查顺序，不是某次发布已经通过的结果：
+相关代码变更后和发布前，按以下顺序运行自动检查：
 
 ```bash
 cd frontend
@@ -92,11 +92,11 @@ cd ..
 
 `gofmt -l` 无输出表示格式通过；有输出时对列出的文件运行 `gofmt -w` 后复查。`pnpm run lint` 使用 ESLint 检查正确性问题（不检查排版），出现警告即失败；禁用规则时须在注释中写明原因。应用代码只能通过 `src/api/client.ts` 发起请求，直接调用 `fetch` 会报错。单独调试某个单元测试可运行 `pnpm exec vitest tests/unit/router.test.ts`。`pnpm run build` 包含应用与单元测试的 TypeScript 类型检查；Playwright 会启动 `internal/securityfixture`，监听 `127.0.0.1:18089`，使用临时 SQLite / 媒体、固定测试账号，不复用已有服务。fixture 不是生产入口，不应映射到公网，也不会代替真实远端存储验收。
 
-浏览器回归覆盖上传页 / 图库恶意历史元数据、预览操作、移动端和历史 SVG 主动内容阻断。存储、上传、去重、公开读取、Range、动画 WebP、视频、本地导入、认证撤销等后端行为由相关 Go 回归覆盖；仍需按本次改动补充缺失用例。
+浏览器回归覆盖上传页 / 图库恶意历史元数据、预览操作、移动端、历史 SVG 主动内容阻断、登录跳转与会话失效、受限管理员的用户管理、存储表单与清理，以及上传和网络错误提示。存储、上传、去重、公开读取、Range、动画 WebP、视频、本地导入、认证撤销等后端行为由相关 Go 回归覆盖；仍需按本次改动补充缺失用例。
 
-`Security` 先构建一次前端、运行 ESLint 和单元测试并检查 OpenAPI 契约，产物供后续任务共用；随后并行执行 `gofmt` / `go vet` / govulncheck、SQLite 竞态测试、PostgreSQL 16、17、18 全量后端矩阵（17 执行竞态），以及在 Playwright 官方镜像中按浏览器拆分、分别连接 SQLite 与 PostgreSQL 17 的三浏览器检查；浏览器任务使用预编译的 fixture，镜像标签由 CI 从锁文件读取的 Playwright 版本决定。只改 `docs/` 或 Markdown 的 PR 跳过测试与矩阵，推送和标签始终全量执行。`Build` 以 `Security` 为门禁，再在原生 amd64 / arm64 runner 上分别构建镜像并合并为多架构清单，标签构建同样执行门禁；本地验证不触发发布。它们不验证部署者的真实代理、生产存储或目标机器内存上界。
+`Security` 先构建一次前端、运行 ESLint 和单元测试并检查 OpenAPI 契约，产物供后续任务共用；随后并行执行 `gofmt` / `go vet` / govulncheck、SQLite 竞态测试、PostgreSQL 16、17、18 全量后端矩阵（17 执行竞态），以及在 Playwright 官方镜像中按浏览器拆分、分别连接 SQLite 与 PostgreSQL 17 的三浏览器检查；浏览器任务使用预编译的 fixture，镜像标签由 CI 从锁文件读取的 Playwright 版本决定。只改 `docs/` 或 Markdown 的 PR 仍执行前端任务和 `gofmt` / `go vet` / govulncheck，跳过后端测试、数据库矩阵与浏览器检查；推送和标签始终全量执行。`Build` 以 `Security` 为门禁，再在原生 amd64 / arm64 runner 上分别构建镜像并合并为多架构清单，标签构建同样执行门禁；本地验证不触发发布。它们不验证部署者的真实代理、生产存储或目标机器内存上界。
 
-纯文档与工作流显示名称变更，可检查链接、命令与当前实现的一致性、工作流结构、变更范围和 `git diff --check`，无需访问真实存储或重复跑资源压力测试。其他改动按范围选择检查；报告时分别列明本次通过、未运行及环境受限项目，不引用旧结果冒充本次验证。
+纯文档与工作流显示名称变更，可检查链接、命令与当前实现的一致性、工作流结构、变更范围和 `git diff --check`，无需访问真实存储或重复跑资源压力测试。其他改动按范围选择检查，汇报要求见 [AGENTS.md](../AGENTS.md#验证与汇报)。
 
 ## 双数据库测试
 
@@ -224,6 +224,6 @@ README 只做入口；部署、使用、API、升级、开发分别维护对应�
 - 镜像使用固定版本拉取示例并说明架构。正文文档链接使用完整仓库 URL；对应 tag 没有的新指南链接到 `master`。
 - 发布前审核拟发布正文；按授权更新线上标题和正文，回读核对更新内容、链接和必要警告，不为了风格统一重写更早且已一致的 Release。
 
-交付时检查 Markdown 目标和标题锚点、文档导航、旧入口、命令、scope、配置来源、迁移范围与 `git diff --check`。Actions 保持短名称 `Build` / `Security`；仅为显示更名时不改文件名、job、触发器、权限或步骤，也不写死成功徽章。
+交付时检查 Markdown 目标和标题锚点、文档导航、旧入口、命令、scope、配置来源、迁移范围与 `git diff --check`。Actions 保持短名称 `Build` / `Security`，显示更名不改动文件名、job、触发器、权限或步骤；徽章使用真实状态。
 
-提交、推送、tag、发布和线上 Release 编辑遵循明确授权。推送到 `master` 会按现有机制触发镜像构建，不为文档整理另改发布机制或手动补触发。新增指南先合并到 `master` 并确认可访问，再更新引用它们的 Release；最后核对真实徽章文字、运行状态与线上正文。
+提交、推送、tag、发布和线上 Release 编辑遵循明确授权。推送到 `master` 会触发镜像构建。新增指南先合并到 `master` 并确认可访问，再更新引用它们的 Release；最后核对真实徽章文字、运行状态与线上正文。

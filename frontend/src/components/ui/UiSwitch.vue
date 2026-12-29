@@ -7,7 +7,7 @@ const model = defineModel<boolean>({ default: false })
 </script>
 
 <template>
-  <!-- 没有可见文字时请传 aria-label -->
+  <!-- Requires an aria-label when there is no visible text. -->
   <SwitchRoot
     v-model="model"
     :disabled="disabled"

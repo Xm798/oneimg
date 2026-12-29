@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { UiButton, UiDialog, UiDrawer, UiField, UiInput, UiMenu, UiMenuItem, UiMenuLabel, UiMenuRadioGroup, UiMenuRadioItem, UiMenuSegmented, UiMenuSeparator, UiPopover, UiSegmented, UiSelect, UiSwitch, confirm, toast } from '@/components/ui'
 import { useTheme } from '@/composables/useTheme'
 
-// 开发环境专用预览页（/_ui），用来核对基础组件在浅色 / 深色下的外观和键盘交互
+// Development-only page (/_ui) for checking the base components in both themes and with the keyboard.
 
 const swatches = ['bg', 'sheet', 'raised', 'panel', 'hover', 'line', 'line-2', 'ink', 'text', 'muted', 'faint', 'accent', 'accent-2', 'accent-soft', 'sakura', 'sakura-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'btn', 'btn-ink']
 const variants = ['default', 'primary', 'accent', 'ghost', 'danger', 'danger-solid'] as const

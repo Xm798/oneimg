@@ -30,7 +30,8 @@ type avatarUser struct {
 	AvatarURL *string `json:"avatar_url"`
 }
 
-// loginAs 创建用户并返回给请求附加会话 Cookie 和 CSRF 头的函数。
+// loginAs creates user and returns a function that adds the session cookies and
+// the CSRF header to a request.
 func loginAs(t *testing.T, router *gin.Engine, system *app.System, cfg *config.Config, user models.User) (models.User, func(*http.Request)) {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte("correct-password"), bcrypt.MinCost)

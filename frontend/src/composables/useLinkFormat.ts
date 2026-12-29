@@ -16,7 +16,7 @@ const STORAGE_KEY = 'link-format'
 
 export const linkFormatLabel = (format: string) => LINK_FORMATS.find(item => item.value === format)?.label ?? 'URL'
 
-// 上次选择的链接格式在各页面之间共用，并记在浏览器里
+// Shared by all pages.
 const format = ref<LinkFormat>(readChoice(STORAGE_KEY, LINK_FORMATS.map(item => item.value), 'url'))
 watch(format, value => writeStorage(STORAGE_KEY, value))
 

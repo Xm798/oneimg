@@ -34,7 +34,7 @@ var (
 	ErrNewEndpointCredentials = errors.New("credentials required for new endpoint")
 )
 
-// StorageDomainError 表示直链域名无效，Message 可以直接展示给用户。
+// StorageDomainError rejects a direct-link domain. Message is shown to the user.
 type StorageDomainError struct {
 	Message string
 }
@@ -238,7 +238,8 @@ func validateStorageInput(input StorageInput, allowDefault bool) (StorageInput, 
 	return input, nil
 }
 
-// normalizeStorageDomain 校验并规范 S3/R2 的直链域名；其他类型不经存储域名访问，不能保存该字段。
+// normalizeStorageDomain rejects a direct-link domain on types other than S3 and
+// R2, whose objects are never served from it.
 func normalizeStorageDomain(input *StorageInput) error {
 	raw, exists := input.Config[publicurl.ConfigKey]
 	if !exists {
@@ -344,7 +345,8 @@ func (s *StorageService) Update(id int, input StorageInput) (models.Buckets, err
 	return existing, nil
 }
 
-// SetDisabled 停用或启用存储。停用只拒绝新上传，不改动已有记录、授权和物理对象。
+// SetDisabled only affects new uploads: records, permissions and stored objects
+// stay as they are.
 func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, error) {
 	storageTopology.Lock()
 	defer storageTopology.Unlock()
@@ -373,7 +375,8 @@ func (s *StorageService) SetDisabled(id int, disabled bool) (models.Buckets, err
 	return bucket, nil
 }
 
-// Delete 删除存储及其图片记录、标签关联和用户授权。purgeObjects 为 false 时保留远端物理对象。
+// Delete keeps the stored objects unless purgeObjects is set, and removes only
+// the bucket, its image records, their tag links and the user permissions for it.
 func (s *StorageService) Delete(ctx context.Context, id int, purgeObjects bool) error {
 	s = s.WithContext(ctx)
 	if purgeObjects {
@@ -397,7 +400,7 @@ func (s *StorageService) withDeletableBucket(id int, fn func(bucket models.Bucke
 	if err := s.db.First(&bucket, id).Error; err != nil {
 		return err
 	}
-	// 删除前拒绝当前上传默认存储，避免上传默认值被静默改回本地存储。
+	// deleteBucketRecords would silently reset the upload default to local storage.
 	if err := ensureNotUploadDefault(s.db, id); err != nil {
 		return err
 	}

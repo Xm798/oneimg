@@ -4,9 +4,9 @@ import { RadioGroupItem, RadioGroupRoot } from 'reka-ui'
 export interface SegmentedOption {
   value: string
   label?: string
-  /** Remix Icon 类名，如 ri-sun-line */
+  /** Remix Icon class, such as ri-sun-line. */
   icon?: string
-  /** 只有图标时作为无障碍名称和悬停提示 */
+  /** Accessible name and tooltip of an option without a label. */
   title?: string
 }
 
@@ -19,7 +19,7 @@ const model = defineModel<string>()
 </script>
 
 <template>
-  <!-- 单选语义：方向键切换，Tab 只停在当前项；组本身请传 aria-label -->
+  <!-- Requires an aria-label on the group. -->
   <RadioGroupRoot
     v-model="model"
     :disabled="disabled"

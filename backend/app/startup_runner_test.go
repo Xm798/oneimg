@@ -60,8 +60,7 @@ func TestInitializeDatabaseSkipsSharedPhysicalObjectFullScan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed two images sharing the same physical object, with storage_bytes and
-	// search keys populated so the second boot represents a normal steady-state restart.
+	// storage_bytes is set, so that the second boot has nothing to backfill.
 	storedBytes := int64(256)
 	for _, name := range []string{"shared-a.png", "shared-b.png"} {
 		image := models.Image{
@@ -122,7 +121,6 @@ func TestInitializeDatabaseSkipsSharedPhysicalObjectFullScan(t *testing.T) {
 		}
 	}
 
-	// Verify schema migration markers remain untouched.
 	var markers []database.SchemaMigration
 	if err := db.DB.Order("id").Find(&markers).Error; err != nil {
 		t.Fatal(err)
@@ -166,7 +164,6 @@ func TestInitializeDatabaseRepairsOldBuildRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Add a normal user, a second admin, an S3 bucket, and a removed telegram bucket.
 	strongHash, err := bcrypt.GenerateFromPassword([]byte("strong-non-default-pass"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +248,6 @@ func TestInitializeDatabaseRepairsOldBuildRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Re-run full startup sequence and assert every invariant is repaired.
 	if _, err := InitializeDatabase(cfg, db); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +319,6 @@ func TestInitializeDatabaseRepairsOldBuildRegressions(t *testing.T) {
 		t.Fatalf("legacy telegram bucket should be preserved, count=%d err=%v", telegramCount, err)
 	}
 
-	// Simulate an S3 default with legacy public_image_domain and verify idempotent re-run.
 	if err := db.DB.Model(&models.Settings{}).Where("id = ?", setting.ID).Updates(map[string]any{
 		"default_storage":     s3Bucket.Id,
 		"public_image_domain": "img.example.com/",
@@ -462,14 +457,12 @@ func TestInitializeDatabasePostgresSingleConnectionPool(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 
-			// Cold start on empty schema under single-connection pool.
 			sys, err := initializeDatabaseContext(ctx, cfg, db)
 			if err != nil {
 				t.Fatalf("cold boot with maxOpen=%d maxIdle=%d failed: %v", tc.maxOpen, tc.maxIdle, err)
 			}
 			assertCoreBootState(t, sys.Database.DB)
 
-			// Warm restart through public InitializeDatabase entrypoint under 15s timeout.
 			done := make(chan error, 1)
 			go func() {
 				_, restartErr := InitializeDatabase(cfg, db)
@@ -484,7 +477,7 @@ func TestInitializeDatabasePostgresSingleConnectionPool(t *testing.T) {
 				t.Fatalf("warm boot with maxOpen=%d maxIdle=%d timed out", tc.maxOpen, tc.maxIdle)
 			}
 
-			// Verify the single pooled connection is returned and usable after startup completes.
+			// Times out if startup kept the only connection of the pool.
 			postCtx, postCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer postCancel()
 			var count int64

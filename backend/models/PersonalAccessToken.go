@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// StringList stores a JSON string array in SQLite.
 type StringList []string
 
 func (s StringList) Value() (driver.Value, error) {

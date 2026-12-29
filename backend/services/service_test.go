@@ -295,7 +295,7 @@ func TestSettingsUpdateRollsBackAtomically(t *testing.T) {
 
 func TestSettingsUpdateValidatesChangedPathAndNameTemplates(t *testing.T) {
 	db := newServiceTestDB(t)
-	// 升级前保存的旧值不合规，只要不改动就不阻止保存其他设置。
+	// Neither template passes the current validation.
 	setting := models.Settings{SEOTitle: "before", DefaultStorage: 1, DefaultPath: "/uploads/{yaer}", FileName: "{date}"}
 	if err := db.Create(&setting).Error; err != nil {
 		t.Fatal(err)
@@ -506,7 +506,7 @@ func TestStorageDeleteRejectsCurrentDefaultStorage(t *testing.T) {
 	if !errors.Is(err, ErrStorageInUseAsDefault) {
 		t.Fatalf("error = %v, want ErrStorageInUseAsDefault", err)
 	}
-	// 拒绝发生在物理删除之前：不可删除的 unsupported 类型不会触发 ErrStorageDelete。
+	// Purging the unsupported type would have failed with ErrStorageDelete.
 	for model, id := range map[any]int{&models.Buckets{}: bucket.Id, &models.Image{}: image.Id} {
 		var count int64
 		if err := db.Model(model).Where("id = ?", id).Count(&count).Error; err != nil {
@@ -578,7 +578,7 @@ func TestStorageDeleteWithoutPurgeKeepsObjectsAndRemovesRecords(t *testing.T) {
 	if err := db.Create(&models.Settings{DefaultStorage: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	// unsupported 类型无法执行物理删除；若未传 purge 仍尝试删除对象会返回 ErrStorageDelete。
+	// An attempt to delete objects of an unsupported type fails with ErrStorageDelete.
 	bucket := models.Buckets{Id: 4, Name: "keep-objects", Type: "unsupported", Capacity: 1024}
 	if err := db.Create(&bucket).Error; err != nil {
 		t.Fatal(err)
@@ -718,7 +718,6 @@ func TestImageStoragesIncludesUnavailableUploadTargets(t *testing.T) {
 		}
 	}
 
-	// 普通用户无任何存储权限：上传选项只剩默认存储，图库仍需拿到自己媒体所在存储。
 	user := models.User{ID: 7, Role: models.RoleUser}
 	_, options, err := NewStorageService(db).UploadOptions(user)
 	if err != nil {

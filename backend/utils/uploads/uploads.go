@@ -47,7 +47,6 @@ func PosterPathForKey(key string) string {
 	return "/" + dir + "/" + posterName
 }
 
-// IsPosterFileName reports whether name uses the derived animated poster suffix.
 func IsPosterFileName(name string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), ".poster.webp")
 }
@@ -99,9 +98,8 @@ func findDuplicateUploadResult(ctx context.Context, userID int, bucket *models.B
 	}, nil
 }
 
-// objectDir 生成对象所在目录：\ 按 / 处理，去掉首尾 / 以及 "."、".." 目录段。
-// 本地存储始终写在 uploads 目录下，保证文件位于持久化挂载内，本地 CDN 域名也能生效；
-// 远端存储保持配置的前缀不变。
+// objectDir treats \ as / and drops empty, "." and ".." segments. Local files always
+// go under uploads, the persistent mount and the only path that CDNDomain serves.
 func objectDir(dir, storageType string) string {
 	parts := strings.Split(strings.ReplaceAll(dir, `\`, "/"), "/")
 	kept := make([]string, 0, len(parts))
@@ -125,7 +123,6 @@ func ensureLeadingSlash(path string) string {
 	return "/" + path
 }
 
-// 辅助函数
 func PathJoin(parts ...string) string {
 	return strings.Join(parts, "/")
 }

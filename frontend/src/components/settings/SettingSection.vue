@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// 设置分组：标题、说明和带边框的设置列表（账户设置、系统设置共用）
 defineProps<{
   title: string
   description?: string
-  /** 锚点 id，侧边子导航用它滚动定位 */
+  /** Scroll target of the section navigation. */
   id?: string
 }>()
 </script>
